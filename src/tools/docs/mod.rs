@@ -285,6 +285,8 @@ pub fn mark_tainted(ctx: &Ctx) {
 pub struct Text {
     pub parts: Vec<(Option<u32>, String)>,
     pub cut: bool,
+    /// A PDF's read was stopped by its deadline.
+    pub timed_out: bool,
 }
 
 /// Text of a txt/md/csv/pdf/docx file. PDFs are read within `limits`.
@@ -302,6 +304,7 @@ pub async fn file_text(name: &str, bytes: Vec<u8>, limits: PdfLimits) -> Result<
                     .map(|p| (Some(p.number), p.text))
                     .collect(),
                 cut: got.cut,
+                timed_out: got.timed_out,
             })
         }
         "docx" => {

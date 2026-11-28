@@ -30,6 +30,8 @@ pub const MAX_DEPTH: usize = 8;
 const MAX_VISIT: usize = 20_000;
 /// Text kept from the whole folder at most.
 pub const MAX_TOTAL_CHARS: usize = 3_000_000;
+/// Text kept from one file at most.
+pub const MAX_FILE_CHARS: usize = 300_000;
 /// Passages returned.
 pub const TOP_K: usize = 6;
 /// BM25 candidates re-ranked with vectors.
@@ -147,9 +149,12 @@ pub struct Cached {
     pub size: u64,
     pub mtime: u64,
     pub chunks: Vec<Chunk>,
-    /// Why the file could not be read (it is not tried again until it changes).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Why the file could not be read this time (not saved: it is tried again).
+    #[serde(skip)]
     pub error: Option<String>,
+    /// Read only in part because of the time limit (not saved either).
+    #[serde(skip)]
+    pub partial: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -174,27 +179,47 @@ pub fn load_cache(file: &Path) -> Cache {
         .unwrap_or_default()
 }
 
+/// Saves the complete reads of `cache` (not the failed or partial ones).
 fn save_cache(file: &Path, cache: &Cache) {
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Ok(bytes) = serde_json::to_vec(cache) {
+    let done = Cache {
+        version: cache.version,
+        files: cache
+            .files
+            .iter()
+            .filter(|(_, c)| c.error.is_none() && !c.partial)
+            .map(|(k, c)| (k.clone(), c.clone()))
+            .collect(),
+    };
+    if let Ok(bytes) = serde_json::to_vec(&done) {
         let _ = crate::config::write_atomic(file, &bytes);
     }
 }
 
-/// The chunks of a document, each with its PDF page.
-pub fn chunks_of(t: &Text) -> Vec<Chunk> {
-    t.parts
-        .iter()
-        .flat_map(|(page, text)| {
-            chunk::chunk(text).into_iter().map(|c| Chunk {
-                page: *page,
-                text: c,
-                vec: None,
-            })
-        })
-        .collect()
+/// The chunks of a document, each with its PDF page; at most `max` characters
+/// of its text are used.
+pub fn chunks_of(t: &Text, max: usize) -> Vec<Chunk> {
+    let mut left = max;
+    let mut out = Vec::new();
+    for (page, text) in &t.parts {
+        if left == 0 {
+            break;
+        }
+        let (text, _) = super::cap(text, left);
+        left -= text.chars().count();
+        out.extend(chunk::chunk(text).into_iter().map(|c| Chunk {
+            page: *page,
+            text: c,
+            vec: None,
+        }));
+    }
+    out
+}
+
+fn chars_of(c: &Cached) -> usize {
+    c.chunks.iter().map(|c| c.text.chars().count()).sum()
 }
 
 // ---------- ranking (pure) ----------
@@ -258,6 +283,16 @@ fn read_found(f: &Found) -> Result<Vec<u8>, String> {
 }
 
 pub async fn run(ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, ToolError> {
+    run_with(ctx, pc, args, super::engine()).await
+}
+
+/// [`run`] with the engine for vectors given (`None`: BM25 only).
+pub async fn run_with(
+    ctx: &Ctx,
+    pc: &Pc,
+    args: &Value,
+    engine: Option<Arc<dyn Engine>>,
+) -> Result<Done, ToolError> {
     let question = arg(args, "question").to_string();
     let (raw, rules) = (arg(args, "folder").to_string(), pc.rules.clone());
     let t = blocking(move || safety::resolve(&raw, &rules)).await?;
@@ -292,7 +327,8 @@ pub async fn run(ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, ToolError> {
         files: BTreeMap::new(),
     };
     let start = Instant::now();
-    let (mut chars, mut not_read, mut unread_time) = (0usize, 0usize, 0usize);
+    let (mut chars, mut not_read) = (0usize, 0usize);
+    let (mut unread_time, mut unread_cap) = (0usize, 0usize);
     for f in &walked.files {
         let key = f.path.to_string_lossy().into_owned();
         if let Some(c) = old
@@ -300,12 +336,16 @@ pub async fn run(ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, ToolError> {
             .remove(&key)
             .filter(|c| c.size == f.size && c.mtime == f.mtime)
         {
-            chars += c.chunks.iter().map(|c| c.text.len()).sum::<usize>();
+            chars += chars_of(&c);
             cache.files.insert(key, c);
             continue;
         }
         let left = READ_TIME.saturating_sub(start.elapsed());
-        if left.is_zero() || chars >= MAX_TOTAL_CHARS {
+        if chars >= MAX_TOTAL_CHARS {
+            unread_cap += 1;
+            continue;
+        }
+        if left.is_zero() {
             unread_time += 1;
             continue;
         }
@@ -314,7 +354,7 @@ pub async fn run(ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, ToolError> {
             Ok(bytes) => {
                 let limits = PdfLimits {
                     max_pages: 300,
-                    max_chars: 300_000,
+                    max_chars: MAX_FILE_CHARS,
                     timeout: left.min(Duration::from_secs(30)),
                     glyphs: false,
                 };
@@ -328,17 +368,22 @@ pub async fn run(ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, ToolError> {
             Ok(text) => Cached {
                 size: f.size,
                 mtime: f.mtime,
-                chunks: chunks_of(&text),
+                chunks: chunks_of(&text, MAX_FILE_CHARS),
                 error: None,
+                partial: text.timed_out,
             },
             Err(e) => Cached {
                 size: f.size,
                 mtime: f.mtime,
                 chunks: Vec::new(),
                 error: Some(e),
+                partial: false,
             },
         };
-        chars += entry.chunks.iter().map(|c| c.text.len()).sum::<usize>();
+        if entry.partial {
+            unread_time += 1;
+        }
+        chars += chars_of(&entry);
         cache.files.insert(key, entry);
     }
     // The flat list of passages: (file index in the walk, chunk index).
@@ -368,7 +413,7 @@ pub async fn run(ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, ToolError> {
     let lexical: Vec<usize> = short.iter().map(|x| x.0).collect();
     let mut ranking = "bm25";
     let mut top: Vec<usize> = lexical.iter().copied().take(TOP_K).collect();
-    if let Some(engine) = super::engine() {
+    if let Some(engine) = engine {
         // Without a BM25 match, the vectors look at the first passages.
         let pool: Vec<usize> = if lexical.is_empty() {
             (0..flat.len().min(200)).collect()
@@ -449,7 +494,12 @@ pub async fn run(ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, ToolError> {
     }
     if unread_time > 0 {
         notes.push(format!(
-            "{unread_time} files were not read yet (time limit); asking again reads them"
+            "{unread_time} files were not read (fully) yet because of the time limit; asking again reads them"
+        ));
+    }
+    if unread_cap > 0 {
+        notes.push(format!(
+            "{unread_cap} files were not read: the folder has more text than the limit; ask about a smaller folder"
         ));
     }
     if walked.too_large > 0 {

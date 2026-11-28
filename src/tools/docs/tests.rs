@@ -572,9 +572,6 @@ async fn tables_go_to_a_new_xlsx_that_never_replaces_one() {
     assert_eq!(std::fs::read(&first).unwrap(), b"keep me");
     let bytes = std::fs::read(&out).unwrap();
     assert!(bytes.starts_with(b"PK\x03\x04"));
-    if let Some(keep) = std::env::var_os("LEMON_DOCS_KEEP_XLSX") {
-        std::fs::write(keep, &bytes).unwrap();
-    }
     let r = result(&evs);
     assert_eq!(
         (
@@ -605,4 +602,230 @@ async fn tables_go_to_a_new_xlsx_that_never_replaces_one() {
     let (content, _) = exec(&ctx, "pdf_tables_to_excel", json!({"path": s(&p)})).await;
     assert!(content.contains("no_tables"), "{content}");
     assert!(!dir.join("docs").join("text - tables.xlsx").exists());
+}
+
+// ---------- tables from hand-made glyphs ----------
+
+/// Glyphs of `text` (one per character, 5 pt wide, size 10) from `x` to the
+/// right, or to the left (`rtl`, logical order, as an RTL writer draws it).
+fn word(out: &mut Vec<extract::Glyph>, x: f64, y: f64, text: &str, rtl: bool) {
+    for (i, ch) in text.chars().enumerate() {
+        let gx = if rtl {
+            x - (i as f64 + 1.0) * 5.0
+        } else {
+            x + i as f64 * 5.0
+        };
+        out.push(extract::Glyph {
+            x: gx,
+            y,
+            w: 5.0,
+            size: 10.0,
+            text: ch.to_string(),
+        });
+    }
+}
+
+#[test]
+fn an_arabic_table_runs_right_to_left() {
+    let mut g = Vec::new();
+    // Columns drawn right to left: «الاسم» ends at x 400, «العدد» at x 200.
+    word(&mut g, 400.0, 100.0, "الاسم", true);
+    word(&mut g, 200.0, 100.0, "العدد", true);
+    word(&mut g, 400.0, 120.0, "تفاح أحمر", true);
+    word(&mut g, 195.0, 120.0, "3", false);
+    let t = tables::find_tables(1, &g);
+    assert_eq!(t.len(), 1, "{t:?}");
+    assert!(t[0].rtl);
+    assert_eq!(t[0].rows, [["الاسم", "العدد"], ["تفاح أحمر", "3"]]);
+}
+
+#[test]
+fn an_empty_cell_stays_in_its_column_and_prose_is_no_table() {
+    let mut g = Vec::new();
+    for (y, row) in [
+        (100.0, ["Name", "Qty", "Price"]),
+        (120.0, ["Apple", "", "1.50"]),
+        (140.0, ["Pear", "10", "2.25"]),
+    ] {
+        for (x, cell) in [72.0, 200.0, 330.0].into_iter().zip(row) {
+            word(&mut g, x, y, cell, false);
+        }
+    }
+    let t = tables::find_tables(1, &g);
+    assert_eq!(t.len(), 1);
+    assert_eq!(
+        t[0].rows,
+        [
+            ["Name", "Qty", "Price"],
+            ["Apple", "", "1.50"],
+            ["Pear", "10", "2.25"]
+        ]
+    );
+    // Two columns of running text are not a table.
+    let mut g = Vec::new();
+    for y in [100.0, 112.0, 124.0] {
+        word(
+            &mut g,
+            50.0,
+            y,
+            "This is a long line of running text in a column",
+            false,
+        );
+        word(
+            &mut g,
+            320.0,
+            y,
+            "and this is the other column of the same page",
+            false,
+        );
+    }
+    assert!(tables::find_tables(1, &g).is_empty());
+}
+
+// ---------- vectors (a fake bge-m3) and the cache ----------
+
+/// An engine with only `bge-m3`: a text's vector counts «budget» and (a fifth
+/// of) «penalty». It records how many texts each embed call got.
+#[derive(Default)]
+struct FakeEmbed {
+    calls: Mutex<Vec<usize>>,
+}
+
+impl crate::engine::Engine for FakeEmbed {
+    fn kind(&self) -> crate::engine::EngineKind {
+        crate::engine::EngineKind::Ollama
+    }
+    fn models(&self) -> BoxFut<'_, Vec<crate::engine::ModelInfo>> {
+        Box::pin(async {
+            Ok(vec![crate::engine::ModelInfo {
+                id: "bge-m3".into(),
+                source: crate::engine::ModelSource::Ollama,
+                size: None,
+                capabilities: None,
+                path: None,
+            }])
+        })
+    }
+    fn ensure_running<'a>(&'a self, _m: &'a str) -> BoxFut<'a, ()> {
+        Box::pin(async { anyhow::bail!("no chat here") })
+    }
+    fn chat_stream(&self, _r: crate::engine::ChatRequest) -> BoxFut<'_, crate::engine::ChatStream> {
+        Box::pin(async { anyhow::bail!("no chat here") })
+    }
+    fn embed<'a>(&'a self, _m: &'a str, input: Vec<String>) -> BoxFut<'a, Vec<Vec<f32>>> {
+        self.calls.lock().unwrap().push(input.len());
+        Box::pin(async move {
+            Ok(input
+                .iter()
+                .map(|t| {
+                    let t = t.to_lowercase();
+                    vec![
+                        t.matches("budget").count() as f32,
+                        0.2 * t.matches("penalty").count() as f32,
+                        0.01,
+                    ]
+                })
+                .collect())
+        })
+    }
+    fn unload(&self) -> BoxFut<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn status(&self) -> BoxFut<'_, crate::engine::EngineStatus> {
+        Box::pin(async { anyhow::bail!("no status") })
+    }
+}
+
+fn first_hit(content: &str) -> &str {
+    let i = content.find("[1] ").expect(content);
+    &content[i..]
+}
+
+#[tokio::test]
+async fn vectors_rerank_the_shortlist_and_are_cached() {
+    let (ctx, _, dir) = setup(true, true);
+    write_docs(&dir);
+    std::fs::write(dir.join("docs").join("broken.docx"), b"not a zip").unwrap();
+    let pc = ctx.pc.clone().unwrap();
+    let args = json!({"folder": s(&dir.join("docs")), "question": "budget penalty"});
+    // BM25 alone: «penalty» twice beats «budget» once.
+    let d = folder::run_with(&ctx, &pc, &args, None).await.unwrap();
+    assert!(
+        d.content.contains("ranking: bm25.") && d.content.contains("1 files could not be read"),
+        "{}",
+        d.content
+    );
+    assert!(
+        first_hit(&d.content).contains("contract.pdf"),
+        "{}",
+        d.content
+    );
+    // With vectors the question is closer to the budget note: fused, the tie goes to it.
+    let fake = Arc::new(FakeEmbed::default());
+    let d = folder::run_with(&ctx, &pc, &args, Some(fake.clone()))
+        .await
+        .unwrap();
+    assert!(
+        d.content.contains("ranking: bm25 + bge-m3"),
+        "{}",
+        d.content
+    );
+    assert!(first_hit(&d.content).contains("notes.txt"), "{}", d.content);
+    assert_eq!(
+        *fake.calls.lock().unwrap(),
+        [3],
+        "the question + 2 shortlisted passages"
+    );
+    let key = safety::key(&s(&dir.join("docs"))).unwrap();
+    let cache = folder::load_cache(&folder::cache_path(&dir.join("data"), &key));
+    assert_eq!(
+        cache.files.len(),
+        2,
+        "the broken file is not cached, so it is tried again"
+    );
+    let with_vec = cache
+        .files
+        .values()
+        .flat_map(|c| &c.chunks)
+        .filter(|c| c.vec.is_some())
+        .count();
+    assert_eq!(with_vec, 2);
+    // Next time only the question is embedded.
+    folder::run_with(&ctx, &pc, &args, Some(fake.clone()))
+        .await
+        .unwrap();
+    assert_eq!(*fake.calls.lock().unwrap(), [3, 1]);
+}
+
+#[test]
+fn chunks_keep_their_page_and_a_file_is_capped() {
+    let t = Text {
+        parts: vec![(Some(1), "a ".repeat(400)), (Some(2), "b ".repeat(400))],
+        ..Default::default()
+    };
+    let all = folder::chunks_of(&t, usize::MAX);
+    assert!(all.iter().any(|c| c.page == Some(2)));
+    let capped = folder::chunks_of(&t, 500);
+    assert!(capped.iter().all(|c| c.page == Some(1)));
+    assert!(capped.iter().map(|c| c.text.chars().count()).sum::<usize>() <= 500);
+}
+
+/// Print the pages and tables of a real PDF:
+/// `LAC_PDF=C:\path\file.pdf cargo test docs_pdf_live -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn docs_pdf_live() {
+    let bytes = std::fs::read(std::env::var("LAC_PDF").expect("set LAC_PDF")).unwrap();
+    let got = extract::pdf_pages(bytes, |_| true, limits(true))
+        .await
+        .unwrap();
+    for p in &got.pages {
+        println!("--- page {} ---\n{}", p.number, p.text);
+        for t in tables::find_tables(p.number, &p.glyphs) {
+            println!("table (rtl {}):", t.rtl);
+            for r in &t.rows {
+                println!("  {}", r.join(" | "));
+            }
+        }
+    }
 }

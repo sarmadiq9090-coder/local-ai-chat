@@ -65,17 +65,12 @@ pub fn is_supported(name: &str) -> bool {
 pub async fn extract(name: &str, bytes: Vec<u8>) -> anyhow::Result<Extracted> {
     let ext = extension(name).unwrap_or_default();
     if ext == "pdf" {
-        let job = tokio::task::spawn_blocking(move || {
-            let pages = pdf_extract::Document::load_mem(&bytes)
-                .ok()
-                .map(|d| d.get_pages().len() as u32);
-            pdf_extract::extract_text_from_mem(&bytes).map(|t| (t, pages))
-        });
-        let (raw, pages) = tokio::time::timeout(PDF_TIMEOUT, job)
-            .await
-            .map_err(|_| anyhow::anyhow!("could not read PDF: it took too long"))?
-            .context("PDF extraction failed")?
-            .map_err(|e| anyhow::anyhow!("could not read PDF: {e}"))?;
+        let job = tokio::task::spawn_blocking(move || pdf_text(&bytes));
+        let (raw, pages) =
+            tokio::time::timeout(PDF_TIMEOUT + std::time::Duration::from_secs(5), job)
+                .await
+                .map_err(|_| anyhow::anyhow!("could not read PDF: it took too long"))?
+                .context("PDF extraction failed")??;
         let (text, warning) = fix_arabic_pdf(&raw);
         let text = pdf_paragraphs(&normalize(&text));
         let warning = scanned_warning(text.chars().count(), pages).or(warning);
@@ -97,6 +92,44 @@ pub async fn extract(name: &str, bytes: Vec<u8>) -> anyhow::Result<Extracted> {
 
 /// The longest a PDF may take to read ([`extract`], and [`pdf_pages`] by default).
 pub const PDF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// [`extract`] refuses a PDF with more text than this (about 2,500 pages).
+pub const PDF_MAX_CHARS: usize = 5_000_000;
+
+/// The whole text of a PDF (what `pdf_extract::extract_text_from_mem` gives:
+/// one `PlainTextOutput` over every page) and its page count, within
+/// [`PDF_TIMEOUT`] and [`PDF_MAX_CHARS`]. Blocking.
+fn pdf_text(bytes: &[u8]) -> anyhow::Result<(String, Option<u32>)> {
+    let deadline = std::time::Instant::now() + PDF_TIMEOUT;
+    let mut doc = pdf_extract::Document::load_mem(bytes)
+        .map_err(|e| anyhow::anyhow!("could not read PDF: {e}"))?;
+    if doc.is_encrypted() {
+        doc.decrypt("")
+            .map_err(|e| anyhow::anyhow!("could not read PDF: {e}"))?;
+    }
+    let pages = Some(doc.get_pages().len() as u32);
+    let mut text = String::new();
+    let mut budget = PDF_MAX_CHARS;
+    let r = {
+        let mut dev = PageDev {
+            inner: pdf_extract::PlainTextOutput::new(&mut text),
+            height: 0.0,
+            glyphs: None,
+            budget: &mut budget,
+            deadline,
+        };
+        pdf_extract::output_doc(&doc, &mut dev)
+    };
+    match r {
+        Ok(()) => Ok((text, pages)),
+        Err(_) if budget == 0 => {
+            bail!("could not read PDF: it has more than {PDF_MAX_CHARS} characters of text")
+        }
+        Err(_) if std::time::Instant::now() > deadline => {
+            bail!("could not read PDF: it took too long")
+        }
+        Err(e) => bail!("could not read PDF: {e}"),
+    }
+}
 
 /// One glyph as drawn on a page: top-left origin, PDF points (for tables).
 #[derive(Clone, Debug, PartialEq)]
@@ -134,6 +167,8 @@ pub struct PdfPages {
     pub pages: Vec<PdfPage>,
     pub total: u32,
     pub cut: bool,
+    /// The deadline stopped the read (a later read may get further).
+    pub timed_out: bool,
     pub warning: Option<&'static str>,
 }
 
@@ -274,6 +309,7 @@ fn pdf_pages_blocking(
         });
         if stopped {
             out.cut = true;
+            out.timed_out = std::time::Instant::now() > deadline;
             break;
         }
     }
