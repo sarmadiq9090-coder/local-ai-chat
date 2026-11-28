@@ -11,6 +11,12 @@ use wry::{WebContext, WebViewBuilder};
 use crate::config::Paths;
 use crate::single_instance::WINDOW_TITLE;
 
+const WEBVIEW2_MISSING: &str = "يحتاج Lemon إلى مكوّن Microsoft Edge WebView2 Runtime وهو غير مثبّت على هذا الجهاز.
+ثبّته مجانًا من موقع Microsoft: https://go.microsoft.com/fwlink/p/?LinkId=2124703 ثم افتح Lemon من جديد.
+
+Lemon needs the Microsoft Edge WebView2 Runtime, which is not installed on this PC.
+Install it free from Microsoft: https://go.microsoft.com/fwlink/p/?LinkId=2124703 then open Lemon again.";
+
 /// Sent to the window thread from the server thread.
 enum AppEvent {
     /// Quit (the updater; not in the Store build).
@@ -21,6 +27,12 @@ enum AppEvent {
 }
 
 pub fn run(url: &str, paths: &Paths) -> anyhow::Result<()> {
+    // Windows 10 can lack the WebView2 Runtime (Windows 11 always has it): say what to install
+    // instead of failing with a bare error.
+    if let Err(e) = wry::webview_version() {
+        crate::single_instance::show_error(WEBVIEW2_MISSING);
+        anyhow::bail!("WebView2 Runtime not available: {e}");
+    }
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     #[cfg(not(feature = "store"))]
     {
