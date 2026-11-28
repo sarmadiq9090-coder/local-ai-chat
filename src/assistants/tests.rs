@@ -1288,3 +1288,39 @@ async fn windows_pack_seeds_searches_and_is_read_only() {
     assert!(store.get(&a.id).unwrap().is_none());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn windows_pack_that_failed_to_index_is_not_up_to_date() {
+    use super::winkb;
+    let (store, dir) = temp_store();
+    // The engine fails while embedding: the pack must not look ready.
+    assert!(
+        store
+            .ensure_windows_pack(&backend(true), |_| {})
+            .await
+            .is_err()
+    );
+    let a = store.get(winkb::ASSISTANT_ID).unwrap();
+    assert_eq!(winkb::status_json(a.as_ref())["up_to_date"], false);
+    // The next try with a working engine seeds it.
+    let a = store
+        .ensure_windows_pack(&backend(false), |_| {})
+        .await
+        .unwrap();
+    assert!(a.docs.iter().all(|d| d.chunks > 0));
+    assert_eq!(winkb::status_json(Some(&a))["up_to_date"], true);
+
+    // A refresh after an app update that fails keeps it marked as outdated.
+    let mut old = store.get(&a.id).unwrap().unwrap();
+    old.extra.insert("pack_hash".into(), json!("old"));
+    store.write(&old).unwrap();
+    assert!(
+        store
+            .ensure_windows_pack(&backend(true), |_| {})
+            .await
+            .is_err()
+    );
+    let a = store.get(winkb::ASSISTANT_ID).unwrap();
+    assert_eq!(winkb::status_json(a.as_ref())["up_to_date"], false);
+    let _ = std::fs::remove_dir_all(dir);
+}

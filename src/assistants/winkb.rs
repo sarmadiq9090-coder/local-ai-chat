@@ -268,7 +268,9 @@ impl AssistantStore {
         a.strict = true;
         a.deep = false;
         a.extra.insert("builtin".into(), json!(BUILTIN));
-        a.extra.insert("pack_hash".into(), json!(hash));
+        // Stored only once the index is built, so a failed seed (engine down,
+        // model missing) is reported as not up to date and tried again.
+        a.extra.remove("pack_hash");
 
         // Replace the documents wholesale (an older pack may have other ids).
         let docs_dir = self.dir_of(ASSISTANT_ID).join("docs");
@@ -299,6 +301,8 @@ impl AssistantStore {
         a.updated_at = now;
         self.write(&a)?;
         self.reindex_locked(be, &mut a, &mut progress).await?;
+        a.extra.insert("pack_hash".into(), json!(hash));
+        self.write(&a)?;
         Ok(a)
     }
 }
