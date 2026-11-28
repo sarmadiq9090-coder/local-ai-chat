@@ -379,6 +379,10 @@ impl Settings {
             })
         });
         self.kiwi_allowed_folders.truncate(20);
+        let mut seen_src = std::collections::HashSet::new();
+        self.web_sources_off.retain(|n| {
+            crate::tools::web::sources::Source::by_name(n).is_some() && seen_src.insert(n.clone())
+        });
         // Keep the built-in prompt in the UI language; never touch a custom one.
         let (own, other) = if self.language == "en" {
             (DEFAULT_PROMPT_EN, DEFAULT_PROMPT_AR)

@@ -542,12 +542,12 @@ fn parse_arxiv(xml: &str, src: &'static str) -> Vec<Hit> {
 /// Words that mark a kind of question (lowercase, Arabic without diacritics).
 const CODE_WORDS: &[&str] = &[
     "error", "exception", "traceback", "stack trace", "compile", "undefined", "null pointer",
-    "segfault", "npm", "pip ", "cargo", "python", "javascript", "typescript", "rust", "java",
-    "c++", "c#", "golang", "sql", "regex", "api", "library", "github", "git ", "docker",
+    "segfault", "npm", "pip", "cargo", "python", "javascript", "typescript", "rust", "java",
+    "c++", "c#", "golang", "sql", "regex", "api", "library", "github", "git", "docker",
     "function", "bug", "خطأ برمجي", "برمجة", "كود", "مكتبة", "دالة",
 ];
 const WORD_WORDS: &[&str] = &[
-    "meaning of", "define ", "definition", "synonym", "etymology", "معنى", "مرادف", "جمع كلمة",
+    "meaning of", "define", "definition", "synonym", "etymology", "معنى", "مرادف", "جمع كلمة",
     "مفرد", "اشتقاق", "ما معنى",
 ];
 const SCIENCE_WORDS: &[&str] = &[
@@ -555,13 +555,24 @@ const SCIENCE_WORDS: &[&str] = &[
     "دراسة", "ورقة علمية", "بحث علمي", "أبحاث", "ابحاث", "مجلة علمية",
 ];
 
+/// `q` lowercased with every character that is not a letter, digit, `+` or `#`
+/// turned into a space and padded, so [`has_any`] matches whole words only.
+fn words_of(q: &str) -> String {
+    let w: String = q
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '+' || c == '#' { c } else { ' ' })
+        .collect();
+    format!(" {} ", w.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 fn has_any(q: &str, words: &[&str]) -> bool {
-    words.iter().any(|w| q.contains(w))
+    words.iter().any(|w| q.contains(&format!(" {w} ")))
 }
 
 /// `source: auto`: 1–3 sources for the kind of question.
 pub fn route(query: &str) -> Vec<Source> {
-    let q = format!(" {} ", query.to_lowercase());
+    let q = words_of(query);
     let code_like = has_any(&q, CODE_WORDS)
         || query.contains("::")
         || query.contains("()")

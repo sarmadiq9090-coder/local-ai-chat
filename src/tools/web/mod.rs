@@ -201,6 +201,7 @@ pub fn note_turn(conversation: &str, messages: &[Value]) {
             .join("\n"),
         _ => String::new(),
     };
+    research::new_turn(conversation);
     let mut all = LINKS.lock().unwrap();
     if all.len() > 200 {
         all.clear();

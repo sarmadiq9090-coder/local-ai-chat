@@ -99,7 +99,13 @@ export async function openMemory() {
 
 // ---------- settings ----------
 
-const SOURCE_GROUPS = ["knowledge", "code", "science"];
+// name → group, from GET /web/sources (the Rust source list is the only list).
+let knownSources = new Map();
+async function loadSources() {
+  const r = await api.getWebSources();
+  knownSources = new Map((r?.sources || []).map(x => [x.name, x.group]));
+  return r;
+}
 
 function renderSettings({ form, draft, contribute } = {}) {
   if (!form) return;
@@ -111,10 +117,11 @@ function renderSettings({ form, draft, contribute } = {}) {
   const off = new Set(Array.isArray(s.web_sources_off) ? s.web_sources_off : []);
   const srcBox = el("div", { class: "web-sources kt-sub" });
   contribute?.(() => ({ memory_enabled: memBox.checked, web_search: webBox.checked, web_sources_off: [...off] }));
-  api.getWebSources().then(r => {
+  loadSources().then(r => {
     const all = r?.sources || [];
+    const groups = [...new Set(all.map(x => x.group))];
     srcBox.replaceChildren(el("span", { class: "kt-note" }, t("web_sources")),
-      ...SOURCE_GROUPS.map(g => {
+      ...groups.map(g => {
         const items = all.filter(x => x.group === g);
         if (!items.length) return null;
         return el("fieldset", { class: "web-group" }, el("legend", {}, t(`web_group_${g}`)),
@@ -156,7 +163,7 @@ function card({ title, body, yes, no = t("web_no") }, signal) {
 }
 
 const quote = text => el("blockquote", { class: "kt-path mem-quote", dir: "auto" }, text || "");
-const srcName = n => (/^(wikipedia|wiktionary|wikidata|github|stackoverflow|scholar)$/.test(n) ? t(`web_src_${n}`) : String(n || ""));
+const srcName = n => (knownSources.has(n) ? t(`web_src_${n}`) : String(n || ""));
 const fmtTime = unix => formatDate(new Date(unix * 1000), { timeStyle: "short" });
 
 function failedLine(s, name) {
@@ -171,20 +178,25 @@ const links = results => Array.isArray(results) && results.length
     el("span", { class: "kt-note" }, " · ", srcName(r.source)), r.agree ? el("span", { class: "kt-ok" }, " ✓ ", t("web_agree")) : null)))
   : null;
 
-/** Sends `text` as the user's next message (the composer's own path). */
-function sendAsUser(text) {
+/** Sends `text` as the user's next message (the composer's own path), only in conversation `convId`
+ *  and never while a reply is streaming (#send is the stop button then). */
+function sendAsUser(text, convId) {
   const input = $("#input");
   const send = $("#send");
   if (!input || !send) return;
+  if (state.streaming) { toast(t("web_wait_reply")); return; }
+  if ((state.current?.id ?? null) !== convId) { toast(t("web_other_chat")); return; }
   input.value = text;
   input.dispatchEvent(new Event("input"));
   send.click();
 }
 
 async function continueResearch(id, source, box) {
+  if (state.streaming) { toast(t("web_wait_reply")); return; }
+  const convId = state.current?.id ?? null;
   try {
     const r = await api.continueResearch(id, source);
-    const go = () => sendAsUser(source ? t("web_retry_msg", { source: srcName(source), id }) : t("web_continue_msg", { id }));
+    const go = () => sendAsUser(source ? t("web_retry_msg", { source: srcName(source), id }) : t("web_continue_msg", { id }), convId);
     const wait = source && r?.until ? r.until * 1000 - Date.now() : 0;
     if (wait <= 0) return go();
     // Pressed before the source is free again: count down, then go once (never faster than the limit).
@@ -283,5 +295,5 @@ export default {
     on("settings-open", renderSettings);
     on("settings", refreshBlock);
   },
-  start: refreshBlock,
+  start: () => Promise.all([refreshBlock(), loadSources().catch(() => {})]),
 };

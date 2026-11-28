@@ -193,6 +193,11 @@ fn auto_picks_sources_by_kind_of_question() {
     assert_eq!(sources::route("ما معنى كلمة سراب"), [Wiktionary, Wikipedia]);
     assert_eq!(sources::route("دراسة عن التعرف على الكلام العربي"), [Scholar, Wikipedia]);
     assert_eq!(sources::route("عاصمة العراق"), [Wikipedia, Wikidata]);
+    // Whole words only: "capital" is not "api", "trust" is not "rust".
+    assert_eq!(sources::route("What is the capital of France?"), [Wikipedia, Wikidata]);
+    assert_eq!(sources::route("Can I trust the Gitlin report"), [Wikipedia, Wikidata]);
+    assert_eq!(sources::route("pip install fails on python 3.13"), [StackOverflow, Github]);
+    assert_eq!(sources::route("c++ templates"), [StackOverflow, Github]);
     assert_eq!(sources::word_of("ما معنى كلمة «سراب»؟"), "سراب");
     assert_eq!(sources::word_of("what does serendipity mean"), "serendipity");
     assert_eq!(sources::lang_of("بغداد"), "ar");
@@ -354,4 +359,39 @@ async fn live_fetch_url() {
     let r = fetch::read(&d, "https://github.com/octocat/Hello-World").await.unwrap();
     println!("readme: {}", r.text.trim());
     std::fs::remove_dir_all(d).unwrap();
+}
+
+#[tokio::test]
+async fn one_research_round_per_message() {
+    let d = temp();
+    let (ctx, _) = ctx(false);
+    let mut ctx = ctx;
+    ctx.conversation_id = "round-test".into();
+    ctx.tainted.store(true, std::sync::atomic::Ordering::SeqCst); // a card, declined: no network
+    note_turn("round-test", &[json!({ "role": "user", "content": "q" })]);
+    let c = cfg(d.clone(), &[]);
+    let e = run_with(Tool::Research, &ctx, &c, &json!({ "question": "capital of Iraq" })).await.err().unwrap();
+    assert_eq!(e.code, "declined");
+    let e = run_with(Tool::Research, &ctx, &c, &json!({ "question": "Iraq capital city" })).await.err().unwrap();
+    assert_eq!(e.code, "needs_user", "a second round in the same turn");
+    note_turn("round-test", &[json!({ "role": "user", "content": "again" })]);
+    let e = run_with(Tool::Research, &ctx, &c, &json!({ "question": "capital of Iraq" })).await.err().unwrap();
+    assert_eq!(e.code, "declined", "a new message allows one round again");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn every_source_has_ui_strings_and_settings_are_sanitized() {
+    let strings = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/features/memory/strings.js"),
+    )
+    .unwrap();
+    for s in Source::ALL {
+        for key in [format!("web_src_{}:", s.name()), format!("web_group_{}:", s.group())] {
+            assert_eq!(strings.matches(&key).count(), 2, "{key} in ar and en");
+        }
+    }
+    let st: crate::config::Settings =
+        serde_json::from_value(json!({ "web_sources_off": ["github", "nope", "github", "scholar"] })).unwrap();
+    assert_eq!(st.sanitized().web_sources_off, ["github", "scholar"]);
 }

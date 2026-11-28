@@ -72,6 +72,14 @@ pub struct State {
     pub approved: Option<Approval>,
 }
 
+/// Conversations that already ran a research round in the current turn.
+static RAN: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// A new turn may run one research round again (called by `web::note_turn`).
+pub fn new_turn(conversation: &str) {
+    RAN.lock().unwrap().remove(conversation);
+}
+
 static STATES: LazyLock<Mutex<HashMap<String, State>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 const MAX_STATES: usize = 50;
 
@@ -194,6 +202,18 @@ pub fn rank(passages: &[Passage], query: &Query, n: usize) -> Vec<(usize, Vec<St
 }
 
 pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Result<Done, ToolError> {
+    {
+        let mut ran = RAN.lock().unwrap();
+        if ran.len() > 500 {
+            ran.clear();
+        }
+        if !ran.insert(ctx.conversation_id.clone()) {
+            return Err(ToolError::new(
+                "needs_user",
+                "one research round per message; the user can press «أكمل البحث» for another",
+            ));
+        }
+    }
     let id_arg = args.get("research_id").and_then(Value::as_str);
     let resumed = if id_arg.is_some() || STATES.lock().unwrap().values().any(|s| s.conversation == ctx.conversation_id && s.approved.is_some()) {
         Some(take_approved(&ctx.conversation_id, id_arg)?)
