@@ -4,7 +4,7 @@ title: الشاشة الزرقاء (Your device ran into a problem)
 topic: error
 applies_to: [win11-24h2, win11-25h2, win10-22h2]
 settings_uri: ms-settings:recovery
-aliases: [الشاشة الزرقاء, bsod, blue screen, your pc ran into a problem, اعادة تشغيل متكررة, stop code, Your PC ran into a problem, شاشة سوداء]
+aliases: [الشاشة الزرقاء, bsod, blue screen, your pc ran into a problem, اعادة تشغيل متكررة, stop code, your device ran into a problem, شاشة سوداء]
 last_checked: 2026-11-28
 unverified: false
 checked_against: [https://support.microsoft.com/en-us/windows/troubleshooting-windows-unexpected-restarts-and-stop-code-errors-60b01860-58f2-be66-7516-5c45a66ae3c6]
