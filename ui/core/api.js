@@ -89,8 +89,11 @@ export const recall = (body, signal) => request("POST", "/api/app/recall", body,
 /** Stream a chat completion. Yields ChatEvent objects ({type: "loading" | "content" | "reasoning" | "tool_calls" | "done", ...}). */
 export const chatStream = (payload, signal) => streamPost("/api/app/engine/chat", payload, signal);
 
-/** Download a catalog model (bundled engine). Yields {status: "downloading", completed, total} | {status: "verifying"} | {status: "success", model}. */
-export const pullCatalog = (id, signal) => streamPost("/api/app/engine/pull", { id }, signal);
+/** Background downloads of catalog models (the server owns them; closing a dialog doesn't stop them). → {jobs: [{id, name, state, done, total, speed, error, code}]} */
+export const listDownloads = () => request("GET", "/api/app/downloads");
+/** Start (or join) the download of catalog entry `id` (chat, embedding, speech or image model). → {job} */
+export const startDownload = id => request("POST", "/api/app/downloads", { id });
+export const cancelDownload = id => request("POST", "/api/app/downloads/cancel", { id });
 
 /** Pull an Ollama model by tag. Yields Ollama's {status, digest?, total?, completed?}. */
 export const pullModel = (model, signal) => streamPost("/api/app/engine/pull", { engine: "ollama", model }, signal);

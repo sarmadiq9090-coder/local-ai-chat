@@ -308,7 +308,10 @@ downloads: `disk_full`, `checksum`, `network`, `io`, `busy` (409: already downlo
 | POST | `/api/app/engine/install` | – | Portable build only (no route in the Store build). NDJSON: `{ status: "downloading", completed, total }` … `{ status: "verifying" }` … `{ status: "extracting" }` … `{ status: "success" }` or a final `{ error, code }` (download codes; `busy` 409). Closing the response pauses (the partial zip is resumed next time). On success the bundled engine becomes the `engine` setting |
 | GET | `/api/app/engine/models` | `?engine=` | `{ engine, models: EngineModel[] }` — llama: GGUF files in `<exe dir>\models\starter\` (`source: "starter"`, read-only) and `%LOCALAPPDATA%\LocalAiChat\models\` (`"user"`); ollama: `/api/tags` |
 | GET | `/api/app/engine/catalog` | – | `Catalog` — the pinned models (`src/engine/catalog.rs`) with install state and the pick for this PC |
-| POST | `/api/app/engine/pull` | `{ id }` (catalog id) or `{ engine: "ollama", model }` (Ollama tag; refused in Store mode) | NDJSON. Catalog: `{ status: "downloading", completed, total }` … `{ status: "verifying" }` … `{ status: "success", model }` or a final `{ error, code }`. Ollama: Ollama's own `{ status, total?, completed? }` lines. Closing the response stops the download (a catalog `.part` file is kept and resumed next time) |
+| POST | `/api/app/engine/pull` | `{ engine: "ollama", model }` (Ollama tag; refused in Store mode) | NDJSON: Ollama's own `{ status, total?, completed? }` lines; closing the response stops the pull. Catalog models download in the background: `POST /downloads` (below) |
+| GET | `/api/app/downloads` | – | `{ jobs: Job[] }` — background downloads of catalog models, oldest first. `Job = { id, name, state: "queued" \| "downloading" \| "verifying" \| "done" \| "failed" \| "canceled", done, total, speed, error?, code? }` (`done`/`total` bytes of all the entry's files, `speed` bytes/s, `code` a download code). Finished jobs stay listed until the same id starts again |
+| POST | `/api/app/downloads` | `{ id }` (any catalog id: chat, embed, speech or the image model) | `{ job }` — queues the download (one runs at a time) or returns the job already queued/running. The server owns it: closing dialogs or the page does not stop it. Files: the model (and its `mmproj-` vision file) in the models folder, the image model in `models\images\`; each resumable, size + SHA-256 checked. After a vision entry finishes, its running model is stopped so the next request starts it with `--mmproj`. Unknown id → 404 |
+| POST | `/api/app/downloads/cancel` | `{ id }` | `{ ok }` — stops the job (a queued one never starts; the `.part` is kept, a new `POST /downloads` resumes it) |
 | DELETE | `/api/app/engine/delete` | `{ engine?, model }` | `{ "ok": true }` — llama: removes a user-downloaded GGUF (and its `mmproj-`/`.part` files) after stopping it; the starter model → 400 `read_only` |
 | POST | `/api/app/engine/chat` | `{ engine?, model, messages, temperature?, num_ctx?, max_tokens?, think?, tools? }` | NDJSON `ChatEvent` lines (below). `messages` are OpenAI-style objects (a user `content` may be parts: `[{type:"text",text},{type:"image_url",image_url:{url:"data:image/jpeg;base64,…"}}]` for a model with `"vision"`; Ollama gets them as `content` + `images`); with the bundled engine an absent `think` means thinking off. Unknown llama model → 404 `model_not_found` before streaming; later failures are an `{ error, code }` line. Closing the response stops the generation |
 | POST | `/api/app/engine/unload` | `?engine=` (default llama) | `{ "ok": true }` — frees the model memory now (the next request loads it again) |
@@ -564,7 +567,7 @@ after 5 idle minutes). It runs on the GPU (Vulkan, `-dev N`) only with our Vulka
 (llama.cpp's device list read fresh, so a loaded chat model counts); otherwise on the CPU. The
 chat model is never stopped for speech.
 The models are the catalog's `kind: "speech"` entries (`whisper-large-v3-turbo`, `whisper-medium`,
-`whisper-small`, `.bin` files), downloaded and deleted through `/engine/pull` and `/engine/delete`
+`whisper-small`, `.bin` files), downloaded and deleted through `/downloads` and `/engine/delete`
 like the others; `/engine/catalog` reports each installed when its file is complete. Which one runs:
 the `voice_model` setting (`"auto"` or an id); `"auto"` = turbo with a usable GPU, medium on a CPU
 with 8 physical cores or more, else small. When that model is not downloaded, the best downloaded
@@ -620,9 +623,7 @@ does nothing. The next chat message loads the model again.
   `entry` is the catalog entry (name, licence, licence_url, model {file,size,sha256}, desc {ar,en}).
   `gate.mode`: `"gpu"` (discrete GPU with ≥ 3.5 GiB), `"cpu"` (≥ 8 logical cores; about 30-90 s per
   image) or `"off"` with `reason` `"arch"` (not x64) | `"ram"` (< 7 GiB) | `"weak"` (neither).
-- `POST /imagegen/pull` → NDJSON like `/engine/pull`: `{"status":"downloading","completed","total"}`,
-  `{"status":"verifying"}`, `{"status":"success"}`, or `{"error","code"}`. Closing it stops the
-  download (the `.part` is kept for resume). 409 `busy` when a download runs.
+- The model downloads in the background: `POST /downloads {id: entry.id}`.
 - `DELETE /imagegen/model` → `{ok:true}` (deletes the model and its `.part`; 409 while drawing).
 - `POST /imagegen/generate {prompt, size?, steps?, model?}` → `{file, path, prompt, width, height, mode, seconds}`.
   `size`: `"square"` (512×512, default) | `"portrait"` (512×768) | `"landscape"` (768×512); `steps` 1-4

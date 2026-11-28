@@ -1,12 +1,8 @@
 //! Optional image generation (`crate::imagegen`): status, model download/delete,
 //! generate, and the made images. See `docs/API.md`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
-
 use axum::{
     Json, Router,
-    body::Body,
     extract::{Path, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
@@ -14,10 +10,9 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
 
 use crate::engine::EngineKind;
-use crate::engine::download::{self, DlError};
+use crate::engine::download;
 use crate::error::{ApiError, ApiResult};
 use crate::imagegen::{self, ImageError, Status};
 use crate::server::AppState;
@@ -25,7 +20,6 @@ use crate::server::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/imagegen/status", get(status))
-        .route("/imagegen/pull", post(pull))
         .route("/imagegen/model", delete(remove))
         .route("/imagegen/generate", post(generate))
         .route("/imagegen/images/{name}", get(image))
@@ -47,73 +41,7 @@ fn api_err(e: ImageError) -> ApiError {
     ApiError::new(status, e.message).with_code(e.code)
 }
 
-// ---------- model download ----------
-
-static PULLING: AtomicBool = AtomicBool::new(false);
-
-struct PullGuard;
-
-impl Drop for PullGuard {
-    fn drop(&mut self) {
-        PULLING.store(false, Ordering::SeqCst);
-    }
-}
-
-/// NDJSON progress like `/engine/pull`; closing the response stops the download.
-async fn pull(State(s): State<AppState>) -> ApiResult<Response> {
-    if PULLING.swap(true, Ordering::SeqCst) {
-        return Err(ApiError::new(StatusCode::CONFLICT, "already downloading").with_code("busy"));
-    }
-    let guard = PullGuard;
-    let e = imagegen::entry();
-    let dest = imagegen::models_dir(&s.paths).join(e.model.file);
-    let (tx, rx) = mpsc::channel::<Value>(64);
-    let http = s.ollama.http().clone();
-    tokio::spawn(async move {
-        let _guard = guard;
-        if std::fs::metadata(&dest).is_ok_and(|m| m.len() == e.model.size) {
-            let _ = tx.send(json!({ "status": "success" })).await;
-            return;
-        }
-        let total = e.model.size;
-        let mut last = Instant::now() - Duration::from_secs(1);
-        let progress = |done: u64| {
-            if done == total {
-                let _ = tx.try_send(json!({ "status": "verifying" }));
-            } else if last.elapsed() >= Duration::from_millis(250) {
-                last = Instant::now();
-                let _ = tx.try_send(json!({ "status": "downloading", "completed": done, "total": total }));
-            }
-        };
-        let url = e.url(e.model.file);
-        match download::fetch(&http, &url, &dest, total, e.model.sha256, progress, tx.closed()).await {
-            Ok(()) => {
-                let _ = tx.send(json!({ "status": "success" })).await;
-            }
-            Err(DlError::Canceled) => {}
-            Err(err) => {
-                eprintln!("imagegen download: {err}");
-                let _ = tx
-                    .send(json!({ "error": err.to_string(), "code": err.code() }))
-                    .await;
-            }
-        }
-    });
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
-        let v = rx.recv().await?;
-        let mut line = serde_json::to_vec(&v).unwrap_or_default();
-        line.push(b'\n');
-        Some((Ok::<_, std::io::Error>(line), rx))
-    });
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/x-ndjson"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
-        Body::from_stream(stream),
-    )
-        .into_response())
-}
+// The model downloads in the background: `POST /downloads {id}` (routes/downloads.rs).
 
 async fn remove(State(s): State<AppState>) -> ApiResult<Json<Value>> {
     if imagegen::busy() {

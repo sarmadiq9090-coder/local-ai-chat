@@ -18,7 +18,7 @@
 //   "installed" marker; "Other…" allows any tag; download with progress; re-index offer on change.
 // Cross-feature deps: sidebar (closeMobileSidebar), models (loadModels, fmtSize, modelInstalled, loadCaps,
 //   supportsThinking; catalog.js rateModel via embed-catalog.js; its strings rateShort_*, arabic_*,
-//   suggestSize, suggestArabic), chat (send: suggested questions).
+//   suggestSize, suggestArabic; downloads.js: bge-m3 in the background + its one-click offer), chat (send: suggested questions).
 // Events: listens to "current", "models", "language"; emits "current", "focus-composer", "assistants".
 
 import { state, on, emit } from "../../core/state.js";
@@ -28,6 +28,7 @@ import { icon } from "../../core/icons.js";
 import { t, registerStrings, getLanguage, formatNumber, localizeDigits, parseNumber } from "../../core/i18n.js";
 import { closeMobileSidebar } from "../sidebar/sidebar.js";
 import { loadModels, modelInstalled, loadCaps, supportsThinking, fmtSize, currentEngine, openModelManager } from "../models/models.js";
+import { offerCatalog, startDownload, jobOf, isActive, jobText, jobPct } from "../models/downloads.js";
 import { send } from "../chat/chat.js";
 import strings, { NOT_IN_KNOWLEDGE, REPLY_LANGUAGE } from "./strings.js";
 import { EMBED_CATALOG, findEmbed, describeEmbed, rateEmbed, DEFAULT_EMBED, arabicKey } from "./embed-catalog.js";
@@ -181,8 +182,13 @@ async function enableWindows() {
   }
 }
 
+/** Bundled engine: the missing embedding model (bge-m3) gets the one-click download dialog
+ *  (models/downloads.js). True when it was offered. */
+const offerEmbed = name => currentEngine() === "llama" && /^bge-m3/i.test(String(name)) && (offerCatalog("bge-m3"), true);
+
 /** Windows Helper needs the embedding model: there is no assistant editor yet, so open Models. */
 function winModelMissing(name) {
+  if (offerEmbed(name)) return;
   toast(t("asst_winModelMissing", { name }), "error", 9000);
   openModelManager();
 }
@@ -428,11 +434,11 @@ async function reindexFromChat(a, signal) {
     const finals = await streamOp(`/${enc(a.id)}/reindex`, { signal });
     ok = finals.some(f => f.assistant);
     const err = finals.find(f => f.error);
-    if (err) toast(err.missing_model ? t("asst_modelMissing", { name: err.missing_model }) : t("asst_failed", { error: err.error }), "error", 8000);
+    if (err && !(err.missing_model && offerEmbed(err.missing_model))) toast(err.missing_model ? t("asst_modelMissing", { name: err.missing_model }) : t("asst_failed", { error: err.error }), "error", 8000);
     else if (ok) toast(t("asst_reindexed"), "success");
   } catch (e) {
     if (e.name === "AbortError") throw e;
-    toast(e.missingModel ? t("asst_modelMissing", { name: e.missingModel }) : t("asst_failed", { error: e.message }), "error", 8000);
+    if (!(e.missingModel && offerEmbed(e.missingModel))) toast(e.missingModel ? t("asst_modelMissing", { name: e.missingModel }) : t("asst_failed", { error: e.message }), "error", 8000);
   }
   loadAssistants();
   return ok;
@@ -518,7 +524,7 @@ export async function buildTurn(a, messages, signal) {
           catch (e2) { if (e2.name === "AbortError") throw e2; toast(t("asst_searchFailed", { error: e2.message }), "error", 7000); }
         }
       } else {
-        toast(e.missingModel ? t("asst_modelMissing", { name: e.missingModel }) : t("asst_searchFailed", { error: e.message }), "error", 7000);
+        if (!(e.missingModel && offerEmbed(e.missingModel))) toast(e.missingModel ? t("asst_modelMissing", { name: e.missingModel }) : t("asst_searchFailed", { error: e.message }), "error", 7000);
       }
     }
   }
@@ -753,8 +759,22 @@ export function openEditor(a) {
     const ok = m && modelInstalled(m);
     embedState.className = "asst-embed-state " + (ok ? "ok" : "missing");
     embedState.textContent = ok ? t("asst_embedInstalled") : t("asst_embedMissing");
-    pullBtn.hidden = ok || !m || !!pullCtl || !pullable(m);
+    pullBtn.hidden = ok || !m || !!pullCtl || !pullable(m) || (currentEngine() === "llama" && isActive(jobOf("bge-m3")));
   };
+  // Bundled engine: bge-m3 downloads in the background (models/downloads.js); this box follows the job.
+  const followJob = () => {
+    const j = jobOf("bge-m3");
+    const active = currentEngine() === "llama" && isActive(j);
+    if (!pullCtl) pullBox.hidden = !active;
+    if (active) { setBar(pullBar, jobPct(j)); pullText.textContent = jobText(j); }
+    renderEmbedState();
+  };
+  let shown = false;
+  const offJob = on("downloads", () => {
+    if (!pullBox.isConnected) { if (shown) offJob(); return; }
+    shown = true;
+    followJob();
+  });
   embed.addEventListener("input", renderEmbedState);
 
   // --- embedding model picker (catalog + verdict for this PC) ---
@@ -840,13 +860,14 @@ export function openEditor(a) {
   pullBtn.addEventListener("click", async () => {
     const m = embed.value.trim();
     if (!m || pullCtl) return;
+    if (currentEngine() === "llama") { await startDownload("bge-m3"); followJob(); return; }
     pullCtl = new AbortController();
     pullBox.hidden = false;
     renderEmbedState();
     setBar(pullBar, 0);
     pullText.textContent = t("asst_pulling");
     try {
-      for await (const p of (currentEngine() === "llama" ? api.pullCatalog("bge-m3", pullCtl.signal) : api.pullModel(m, pullCtl.signal))) {
+      for await (const p of api.pullModel(m, pullCtl.signal)) {
         let text = p.status || "";
         if (p.total) {
           const pct = Math.min(100, ((p.completed || 0) / p.total) * 100);
@@ -865,7 +886,7 @@ export function openEditor(a) {
       renderEmbedState();
     }
   });
-  renderEmbedState();
+  followJob();
   renderEmbedPicker();
   // The tag box is for "Other…": hidden while a catalog model is picked (typing never hides it).
   embed.hidden = !!findEmbed(embed.value);
@@ -1000,7 +1021,7 @@ export function openEditor(a) {
     } catch (e) {
       if (e.name === "AbortError") { cancelled = true; toast(t("asst_cancelled")); }
       else if (e.code === "no_text_scanned" || e.code === "no_text") toast(t(`asst_err_${e.code}`, { name: "" }), "error", 9000);
-      else toast(e.missingModel ? missingMsg(e.missingModel) : t("asst_failed", { error: e.message }), "error", 8000);
+      else if (!(e.missingModel && offerEmbed(e.missingModel))) toast(e.missingModel ? missingMsg(e.missingModel) : t("asst_failed", { error: e.message }), "error", 8000);
       return false;
     } finally {
       opCtl = null;
@@ -1143,7 +1164,7 @@ export function openEditor(a) {
         await refresh();
         await loadDigest();
       } catch (e) {
-        toast(e.missingModel ? missingMsg(e.missingModel) : t("asst_failed", { error: e.message }), "error", 8000);
+        if (!(e.missingModel && offerEmbed(e.missingModel))) toast(e.missingModel ? missingMsg(e.missingModel) : t("asst_failed", { error: e.message }), "error", 8000);
       } finally { dgSave.disabled = false; }
     });
     dgRegen.addEventListener("click", async () => {
@@ -1170,7 +1191,7 @@ export function openEditor(a) {
         handleFinals(finals, true);
       } catch (e) {
         if (e.name === "AbortError") { cancelled = true; toast(t("asst_cancelled")); }
-        else toast(e.missingModel ? missingMsg(e.missingModel) : t("asst_failed", { error: e.message }), "error", 8000);
+        else if (!(e.missingModel && offerEmbed(e.missingModel))) toast(e.missingModel ? missingMsg(e.missingModel) : t("asst_failed", { error: e.message }), "error", 8000);
       } finally {
         dgCtl = null;
         dgProg.hidden = true;

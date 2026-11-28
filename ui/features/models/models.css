@@ -117,3 +117,7 @@
 @media (max-width: 800px) {
   .think-toggle span:last-child { display: none; }
 }
+
+/* Background download indicator inside the sidebar's «الموديلات» button (downloads.js). */
+.dl-indicator { margin-inline-start: auto; font-size: 12px; color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dl-offer-facts { display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }

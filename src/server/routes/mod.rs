@@ -12,6 +12,7 @@ mod assistants;
 pub(crate) mod attach;
 mod conversations;
 mod crash;
+mod downloads;
 mod engine;
 mod export;
 mod memory;
@@ -58,5 +59,6 @@ pub fn router() -> Router<AppState> {
         .merge(memory::router())
         .merge(web::router())
         .merge(imagegen::router())
+        .merge(downloads::router())
         .merge(tasks::router())
 }

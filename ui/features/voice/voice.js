@@ -14,7 +14,7 @@
 //  • «محادثة صوتية»: listen → send → read the reply aloud → listen again, until Esc,
 //    the button, silence or an error/stopped reply;
 //  • Settings: a «تحويل الكلام إلى نص» section picks the speech model (auto by hardware).
-// Cross-feature deps: chat/chat.js send() (the turn), models/models.js openModelManager()
+// Cross-feature deps: chat/chat.js send() (the turn), models/downloads.js offerCatalog(), models/models.js openModelManager()
 // and fmtSize(), settings "settings-open" (contribute). Buttons are added to chat's DOM
 // (#box .box-row, .msg.ai .actions) and the sidebar search box (#search) from here.
 
@@ -23,6 +23,7 @@ import { $, el, openModal, toast } from "../../core/dom.js";
 import { getLanguage, registerStrings, t } from "../../core/i18n.js";
 import { send } from "../chat/chat.js";
 import { fmtSize, openModelManager } from "../models/models.js";
+import { offerCatalog } from "../models/downloads.js";
 import { Segmenter, insertAt, isNoise, joinSegments } from "./segments.js";
 import strings from "./strings.js";
 
@@ -328,6 +329,8 @@ async function ready() {
   if (!voiceStatus) return false;
   if (!voiceStatus.engine) { toast(t("voice_engineMissing"), "error", 8000); return false; }
   if (!voiceStatus.model) {
+    // One click: the recommended speech model downloads in the background (models/downloads.js).
+    if (await offerCatalog(voiceStatus.model_id, { title: t("voice_modelTitle") })) return false;
     notice(t("voice_modelTitle"), el("p", { dir: "auto" }, t("voice_modelText", { name: modelName(voiceStatus.model_id), size: fmtSize(voiceStatus.model_size) })),
       { label: t("voice_openModels"), run: openModelManager });
     return false;

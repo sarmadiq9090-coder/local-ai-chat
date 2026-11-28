@@ -23,6 +23,7 @@
 pub mod catalog;
 pub mod devices;
 pub mod download;
+pub mod downloads;
 // The portable build fetches the pinned engine on first run; the Store package ships it.
 #[cfg(not(feature = "store"))]
 pub mod install;

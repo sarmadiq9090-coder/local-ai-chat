@@ -49,7 +49,7 @@ pub struct Text {
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct CatalogEntry {
-    /// Stable catalog id (`POST /engine/pull {id}`).
+    /// Stable catalog id (`POST /downloads {id}`).
     pub id: &'static str,
     pub name: &'static str,
     pub kind: Kind,
