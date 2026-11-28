@@ -211,6 +211,7 @@ refused. With an empty key list (current builds) only the sha256 is checked. Sam
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/app/update/check` | – | `UpdateCheck`. Query: `force=1` bypasses the 10-min cache; `local=1` skips the network (cached result or just `current`). Network problems never give a 5xx: `available: false` + `error`. GitHub refuses the check or has no release / repo (HTTP 403, 404, 429) → `available: false`, `error` + `code: "unreachable"` (the UI shows a neutral "can't be reached right now, we'll try again later" text, on a manual check only). |
+| POST | `/api/app/update/ack` | – | `{ok: true}`. The UI showed the `just_updated` notice: forget it. `GET /update/check` only reads it (any caller may ask, none consumes it), so call this after displaying it. |
 | POST | `/api/app/update/install` | – | NDJSON stream: `{ "status": "downloading", "downloaded": number, "total": number \| null }` … `{ "status": "verifying" }` … `{ "status": "restarting" }`, or a final `{ "error": string, "code"?: "signature" }` (no update, insecure URL, download failed or too large, checksum mismatch, signature missing/invalid → `code: "signature"`, swap failed — the current exe is left in place). After `restarting` the exe was swapped (old one → `local-ai-chat.old.exe`), the new exe was started with `--after-update` (plus `--serve <port>` in dev mode) and this process exits ~1 s later. |
 
 ```ts
@@ -222,7 +223,7 @@ type UpdateCheck = {
   published_at?: string;      // ISO 8601
   error?: string;             // check failed (offline, rate limit, bad release)
   code?: "unreachable";       // with error: HTTP 403/404/429 from the update server
-  just_updated?: string;      // set once after a restart into a new version (from --after-update)
+  just_updated?: string;      // after a restart into a new version (from --after-update); stays until POST /update/ack
 };
 ```
 
@@ -389,8 +390,8 @@ places them. Nothing here reads or sends page content.
 | POST | `/online/show` | `{site, rect: {x, y, w, h, scale}}` (CSS px of the UI page + `devicePixelRatio`) | `{ok: true}`. Creates the site's pane on first use, places and shows it, hides the others. 404 unknown site; 400 `not_embedded` or a bad rectangle; 409 `no_window` in `--serve` mode. |
 | POST | `/online/bounds` | `{x, y, w, h, scale}` | `{ok: true}`. Moves the panes (layout changed). 400 / 409 as above. |
 | POST | `/online/hide` | — | `{ok: true}`. Hides every pane (local mode, or a Lemon dialog is open). 409 `no_window`. |
-| POST | `/online/clear` | — | `{ok: true}`. "Sign out and clear data": closes every pane and switches to a new, empty profile at once; the old profile folder is deleted when WebView2 lets go of it, or at the next start. Then an event `cleared`. 409 `no_window`. |
-| GET | `/online/events?after=<seq>` | — | Long poll, up to 25 s: `{seq, kind, site}` with `seq > after`, or the current one on timeout. `kind`: `none`, `google` (a pane tried to open Google sign-in, which was refused; the pane reloads its home page), `cleared`. |
+| POST | `/online/clear` | — | `{ok: true}`. "Sign out and clear data": closes every pane and switches to a new, empty set of profiles at once (one profile per service, so sign-ins are never shared between sites); the old folders are deleted when WebView2 lets go of them, or at the next start. Then an event: `cleared` (deleted), `cleared_pending` (signed out, files still locked, deletion retried) or `clear_failed` (nothing changed). 409 `no_window`. |
+| GET | `/online/events?after=<seq>` | — | Long poll, up to 25 s: `{seq, kind, site}` with `seq > after`, or the current one on timeout. `kind`: `none`, `google` (a pane tried to open Google sign-in, which was refused; the pane reloads its home page), `cleared`, `cleared_pending`, `clear_failed`. |
 ## Kiwi tools (experimental) — `/api/app/tools/...`
 
 Setting `kiwi_tools` (off by default), bundled engine only. Code: `src/tools/`, `src/server/routes/tools.rs`,

@@ -27,6 +27,12 @@ const PRIVACY = { ar: "https://fastkiwi.app/ar/privacy/", en: "https://fastkiwi.
 
 let version = ""; // filled from /update/check?local=1 at start
 
+/** The mailto: link for a body text. RFC 6068: line breaks in the body are CRLF (%0D%0A), also when measuring the length. Pure. */
+export function mailtoFor(text) {
+  const body = String(text).replace(/\r\n|\r|\n/g, "\r\n");
+  return `mailto:${SUPPORT_EMAIL}?subject=${SUBJECT}&body=${encodeURIComponent(body)}`;
+}
+
 /**
  * The report e-mail for one response. Pure.
  * Returns { text, mailto, truncated, kept }: `text` is what the mail body holds (shown to
@@ -36,7 +42,7 @@ export function buildReport({ model, version: v, reply }) {
   const head = [t("rep_mail_head"), "", t("rep_mail_model", { model: model || "?" }), t("rep_mail_version", { version: v || "?" }), "", t("rep_mail_reply")];
   const tail = ["", t("rep_mail_why")];
   const compose = piece => [...head, piece, ...tail].join("\n");
-  const url = text => `mailto:${SUPPORT_EMAIL}?subject=${SUBJECT}&body=${encodeURIComponent(text)}`;
+  const url = mailtoFor;
   const chars = [...(reply || "")];
   let keep = Math.min(chars.length, MAX_REPLY_CHARS);
   let text = compose(chars.slice(0, keep).join(""));

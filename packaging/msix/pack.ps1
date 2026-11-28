@@ -38,26 +38,31 @@ $version = $info['version']
 $priconfig = (Resolve-Path (Join-Path $PSScriptRoot 'priconfig.xml')).Path
 
 $tmpRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
-$parts = Join-Path $tmpRoot 'msix-parts'
-Remove-Item $parts -Recurse -Force -ErrorAction SilentlyContinue
+# A folder of our own per run: never a shared name, so nothing of the user's (or of a
+# parallel run) is deleted, and `finally` removes only what this run created.
+$parts = Join-Path $tmpRoot ("msix-parts-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $parts, $Out | Out-Null
 
-foreach ($arch in $info['archs'] -split ' ') {
-    $dir = (Resolve-Path (Join-Path $Layouts $arch)).Path
-    # resources.pri: lets Windows pick the right logo for each display scale.
-    # Indexed from a staging folder with only Assets\ and the manifest, so makepri
-    # does not scan the engine and the multi-GB model files.
-    $stage = Join-Path $parts "pri-$arch"
-    New-Item -ItemType Directory -Force $stage | Out-Null
-    Copy-Item (Join-Path $dir 'Assets') (Join-Path $stage 'Assets') -Recurse
-    Copy-Item (Join-Path $dir 'AppxManifest.xml') $stage
-    Invoke-Tool $makepri @('new', '/pr', $stage, '/cf', $priconfig, '/mn', (Join-Path $stage 'AppxManifest.xml'), '/of', (Join-Path $dir 'resources.pri'), '/o')
-    Remove-Item $stage -Recurse -Force
-    # Validates the manifest against the schema while packing.
-    Invoke-Tool $makeappx @('pack', '/d', $dir, '/p', (Join-Path $parts "Lemon_${version}_$arch.msix"), '/o')
-}
+try {
+    foreach ($arch in $info['archs'] -split ' ') {
+        $dir = (Resolve-Path (Join-Path $Layouts $arch)).Path
+        # resources.pri: lets Windows pick the right logo for each display scale.
+        # Indexed from a staging folder with only Assets\ and the manifest, so makepri
+        # does not scan the engine and the multi-GB model files.
+        $stage = Join-Path $parts "pri-$arch"
+        New-Item -ItemType Directory -Force $stage | Out-Null
+        Copy-Item (Join-Path $dir 'Assets') (Join-Path $stage 'Assets') -Recurse
+        Copy-Item (Join-Path $dir 'AppxManifest.xml') $stage
+        Invoke-Tool $makepri @('new', '/pr', $stage, '/cf', $priconfig, '/mn', (Join-Path $stage 'AppxManifest.xml'), '/of', (Join-Path $dir 'resources.pri'), '/o')
+        Remove-Item $stage -Recurse -Force
+        # Validates the manifest against the schema while packing.
+        Invoke-Tool $makeappx @('pack', '/d', $dir, '/p', (Join-Path $parts "Lemon_${version}_$arch.msix"), '/o')
+    }
 
-$bundle = Join-Path $Out "Lemon_$version.msixbundle"
-Invoke-Tool $makeappx @('bundle', '/d', $parts, '/p', $bundle, '/bv', $version, '/o')
-Copy-Item (Join-Path $Layouts 'identity.txt') (Join-Path $Out 'identity.txt')
-Get-ChildItem $Out | Format-Table Name, Length | Out-String | Write-Host
+    $bundle = Join-Path $Out "Lemon_$version.msixbundle"
+    Invoke-Tool $makeappx @('bundle', '/d', $parts, '/p', $bundle, '/bv', $version, '/o')
+    Copy-Item (Join-Path $Layouts 'identity.txt') (Join-Path $Out 'identity.txt')
+    Get-ChildItem $Out | Format-Table Name, Length | Out-String | Write-Host
+} finally {
+    Remove-Item $parts -Recurse -Force -ErrorAction SilentlyContinue
+}

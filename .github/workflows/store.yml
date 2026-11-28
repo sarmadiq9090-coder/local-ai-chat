@@ -85,6 +85,8 @@ jobs:
           path: .
       - name: Download the pinned models (size + SHA-256 checked against catalog.rs)
         run: python -I packaging/msix/fetch_models.py --out models
+      - name: Packaging path checks
+        run: python -I packaging/msix/test_make_layout.py
       - name: Lay out the packages (identity.json -> AppxManifest.xml)
         shell: pwsh
         run: |

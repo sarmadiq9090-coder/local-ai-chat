@@ -114,7 +114,25 @@ def shipped_models():
         sys.exit("catalog.rs must have exactly one starter chat model")
     if len(embeds) != 1:
         sys.exit("catalog.rs must have exactly one embedding model")
-    return [starters[0], embeds[0]]
+    models = [starters[0], embeds[0]]
+    for m in models:
+        under(os.getcwd(), m["file"])  # reject a bad catalog file name early
+    return models
+
+
+MODEL_FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.gguf")
+
+
+def under(root, name):
+    """root/name, only if `name` is a plain *.gguf file name and the resolved path stays
+    under `root` (a catalog entry such as "../x.gguf" must not escape either folder)."""
+    if not MODEL_FILE_RE.fullmatch(name) or ".." in name:
+        sys.exit(f"catalog file name {name!r} is not a plain .gguf file name")
+    base = os.path.realpath(root)
+    path = os.path.realpath(os.path.join(base, name))
+    if os.path.dirname(path) != base:
+        sys.exit(f"{name!r} resolves outside {root}")
+    return path
 
 
 def file_sha256(path):
@@ -167,7 +185,7 @@ def main(argv=None):
         sys.exit("give --models DIR (or --placeholder-models for a local test)")
     if args.models and not args.placeholder_models:
         for m in models:
-            check_model(m, os.path.join(args.models, m["file"]), args.skip_sha)
+            check_model(m, under(args.models, m["file"]), args.skip_sha)
 
     os.makedirs(args.out, exist_ok=True)
     made = []
@@ -192,12 +210,12 @@ def main(argv=None):
         starter_dir = os.path.join(dest, "models", "starter")
         os.makedirs(starter_dir)
         for m in models:
-            target = os.path.join(starter_dir, m["file"])
+            target = under(starter_dir, m["file"])
             if args.placeholder_models:
                 with open(target, "wb") as f:
                     f.write(b"PLACEHOLDER - not a model (local packaging test only)\n")
             else:
-                shutil.copyfile(os.path.join(args.models, m["file"]), target)
+                shutil.copyfile(under(args.models, m["file"]), target)
         # Licences: Lemon's own, and every crate's, engine's and model's (tools/make_notices.py).
         shutil.copyfile(os.path.join(ROOT, "LICENSE"), os.path.join(dest, "LICENSE.txt"))
         shutil.copyfile(os.path.join(ROOT, "THIRD-PARTY-NOTICES.txt"), os.path.join(dest, "THIRD-PARTY-NOTICES.txt"))
