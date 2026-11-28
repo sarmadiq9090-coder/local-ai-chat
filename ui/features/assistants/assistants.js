@@ -23,7 +23,7 @@
 
 import { state, on, emit } from "../../core/state.js";
 import * as api from "../../core/api.js";
-import { $, el, iconButton, toast, openModal, confirmDialog } from "../../core/dom.js";
+import { $, el, iconButton, toast, openModal, confirmDialog, setStatus } from "../../core/dom.js";
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, getLanguage, formatNumber, localizeDigits, parseNumber } from "../../core/i18n.js";
 import { closeMobileSidebar } from "../sidebar/sidebar.js";
@@ -35,6 +35,10 @@ import { EMBED_CATALOG, findEmbed, describeEmbed, rateEmbed, DEFAULT_EMBED, arab
 registerStrings("assistants", strings);
 
 const BASE = "/api/app/assistants";
+const WIN_ID = "kiwi-windows"; // built-in read-only «مساعد ويندوز» (src/assistants/winkb.rs)
+// The only links the "Open this setting" button may use; src/window.rs checks the same rule.
+const MS_SETTINGS = /^ms-settings:[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const isSettingsUri = u => typeof u === "string" && u.length <= 76 && MS_SETTINGS.test(u);
 // Same list as the server's `extract::is_supported` (src/assistants/extract.rs).
 const FILE_EXTS = ["txt", "md", "csv", "json", "xml", "yml", "yaml", "toml", "html", "css", "js", "ts", "py",
   "rs", "go", "java", "c", "cpp", "h", "cs", "php", "rb", "sh", "ps1", "sql", "ini", "log", "pdf"];
@@ -130,6 +134,56 @@ export async function loadAssistants() {
   renderChip();
   renderWelcome();
   emit("assistants");
+  refreshWindowsPack();
+}
+
+let packChecked = false;
+
+/** After an app update the pack may have changed: re-seed «مساعد ويندوز» quietly, once per session. */
+async function refreshWindowsPack() {
+  if (packChecked || !findAssistant(WIN_ID)) return;
+  packChecked = true;
+  try {
+    const st = await call("GET", "/builtin/windows");
+    if (st.installed && !st.up_to_date) await streamOp("/builtin/windows", {});
+    await reloadQuiet();
+  } catch (e) { console.warn("windows pack refresh failed", e); }
+}
+
+async function reloadQuiet() {
+  const res = await fetch(BASE);
+  if (res.ok) { assistants = (await res.json()) || []; renderList(); renderChip(); }
+}
+
+/** Turn on the built-in Windows assistant (indexes the embedded articles with the embedding model). */
+async function enableWindows() {
+  setStatus(t("asst_winPreparing", { done: localizeDigits(0), total: localizeDigits(0) }));
+  try {
+    const finals = await streamOp("/builtin/windows", {}, p =>
+      setStatus(t("asst_winPreparing", { done: localizeDigits(p.done), total: localizeDigits(p.total) })));
+    const err = finals.find(f => f.error);
+    setStatus("");
+    if (err) {
+      toast(err.missing_model ? t("asst_modelMissing", { name: err.missing_model }) : t("asst_winFailed", { error: err.error }), "error", 8000);
+      return;
+    }
+    packChecked = true;
+    await loadAssistants();
+    toast(t("asst_winReady"));
+    startChat(WIN_ID);
+  } catch (e) {
+    setStatus("");
+    toast(e.missingModel ? t("asst_modelMissing", { name: e.missingModel }) : t("asst_winFailed", { error: e.message }), "error", 8000);
+  }
+}
+
+async function removeWindows() {
+  if (!await confirmDialog(t("asst_winRemoveConfirm"), { title: t("asst_winRemove"), okText: t("delete"), danger: true })) return;
+  try {
+    await call("DELETE", `/${enc(WIN_ID)}`);
+    if (state.assistantId === WIN_ID) { state.current = null; emit("current"); }
+    await loadAssistants();
+  } catch (e) { toast(e.message, "error"); }
 }
 
 const findAssistant = id => assistants.find(a => a.id === id) || null;
@@ -146,7 +200,7 @@ function initAssistants() {
   convs?.parentNode.insertBefore(section, convs);
 
   chipEl = el("button", { class: "asst-chip", type: "button", hidden: true, title: t("asst_chipTitle"),
-    onclick: () => { const a = findAssistant(state.assistantId); if (a) openEditor(a); } });
+    onclick: () => { const a = findAssistant(state.assistantId); if (a && !a.builtin) openEditor(a); } });
   $("#top .top-start")?.append(chipEl);
 
   state.assistantId = null;
@@ -172,8 +226,11 @@ function initAssistants() {
 
 function renderList() {
   if (!listEl) return;
+  const offer = assistants.some(a => a.id === WIN_ID) ? [] : [
+    el("button", { class: "asst-win-offer", type: "button", title: t("asst_winEnableTip"), onclick: enableWindows },
+      el("span", { class: "asst-icon" }, "🪟"), el("span", {}, t("asst_winEnable")))];
   if (!assistants.length) {
-    listEl.replaceChildren(el("div", { class: "asst-empty" }, t("asst_none")));
+    listEl.replaceChildren(el("div", { class: "asst-empty" }, t("asst_none")), ...offer);
     return;
   }
   listEl.replaceChildren(...assistants.map(a => {
@@ -187,9 +244,11 @@ function renderList() {
     },
     el("span", { class: "asst-icon" }, a.icon || "🤖"),
     el("span", { class: "asst-name", dir: "auto" }, a.name),
-    iconButton("edit", t("asst_edit"), e => { e.stopPropagation(); openEditor(a); }, "icon-btn asst-edit"));
+    a.builtin
+      ? iconButton("trash", t("asst_winRemove"), e => { e.stopPropagation(); removeWindows(); }, "icon-btn asst-edit")
+      : iconButton("edit", t("asst_edit"), e => { e.stopPropagation(); openEditor(a); }, "icon-btn asst-edit"));
     return item;
-  }));
+  }).concat(offer));
 }
 
 function renderChip() {
@@ -399,6 +458,9 @@ async function deepContext(a, messages, model, signal) {
   return call("POST", `/${enc(a.id)}/context`, { messages: turns, model: model || state.model || null }, signal);
 }
 
+/** `settings_uri` of the document called `docName` (articles of «مساعد ويندوز»), if any. */
+const settingsUriOf = (a, docName) => (a.builtin ? a.docs?.find(d => d.name === docName)?.settings_uri : null);
+
 const snippetOf = text => (text.length > SNIPPET_CHARS ? text.slice(0, SNIPPET_CHARS) + "…" : text);
 
 /**
@@ -460,6 +522,7 @@ export async function buildTurn(a, messages, signal) {
       n: i + 1,
       doc_name: r.doc_name,
       snippet: snippetOf(r.text),
+      ...(isSettingsUri(settingsUriOf(a, r.doc_name)) ? { settings_uri: settingsUriOf(a, r.doc_name) } : {}),
       score: Math.round(r.score * 1000) / 1000,
       ...(r.kind === "digest" ? { kind: "digest" } : {}),
     })),
@@ -527,7 +590,11 @@ export function sourcesEl(sources) {
         el("span", { class: "asst-src-name", dir: "auto" }, s.doc_name),
         s.kind === "digest" ? el("span", { class: "asst-badge" }, t("asst_kindDigest")) : null,
         el("span", { class: "asst-src-score", dir: "ltr" }, localizeDigits(Number(s.score).toFixed(2)))),
-      el("div", { class: "asst-src-snippet", dir: "auto" }, s.snippet)))));
+      el("div", { class: "asst-src-snippet", dir: "auto" }, s.snippet),
+      isSettingsUri(s.settings_uri)
+        // No target: the custom scheme goes through the window's navigation handler (src/window.rs).
+        ? el("a", { class: "asst-setting-btn", href: s.settings_uri, title: t("asst_openSettingTip") }, t("asst_openSetting"))
+        : null))));
   queueMicrotask(() => {
     const body = details.previousElementSibling;
     if (body?.classList.contains("body") && isNotInKnowledge(answerText(body))) details.remove();

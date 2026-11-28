@@ -177,6 +177,18 @@
   unicode-bidi: plaintext; text-align: start; margin-block-start: 2px;
 }
 
+/* Built-in Windows assistant: enable row and "Open this setting" button */
+.asst-win-offer {
+  display: flex; align-items: center; gap: 8px; inline-size: 100%; padding: 6px 10px; margin-block-start: 4px;
+  background: none; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); cursor: pointer; font: inherit; text-align: start;
+}
+.asst-win-offer:hover { color: var(--text); border-color: var(--accent); }
+.asst-setting-btn {
+  display: inline-block; margin-block-start: 6px; padding: 3px 10px; border: 1px solid var(--accent);
+  border-radius: 6px; color: var(--accent); text-decoration: none; font-size: 12px;
+}
+.asst-setting-btn:hover { background: var(--accent); color: var(--on-accent); }
+
 @media (max-width: 800px) {
   .asst-chip { max-inline-size: 16ch; }
   .asst-chip-model { display: none; }
