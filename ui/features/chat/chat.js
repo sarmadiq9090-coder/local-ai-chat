@@ -23,6 +23,7 @@ import { fenceFor } from "../exporter/exporter.js";
 import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
 import { toolsEnabled, toolChat, toolsEl } from "../tools/tools.js";
 import { reportButton } from "../report/report.js";
+import { withNotebook, updateNotebook, pauseNotebook } from "./notebook.js";
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, localizeDigits } from "../../core/i18n.js";
 import strings from "./strings.js";
@@ -455,11 +456,14 @@ export function stopGeneration() {
 }
 
 async function generate(conv) {
+  pauseNotebook(); // the reply has priority on the engine
   const model = state.model;
   const s = state.settings || {};
+  // «دفتر ليمون»: older messages may be folded into conv.notebook (notebook.js).
+  const toSend = system => { const nb = withNotebook(conv, system); return buildChatMessages(nb.messages, nb.system); };
   const payload = {
     model,
-    messages: buildChatMessages(conv.messages, s.system_prompt),
+    messages: toSend(s.system_prompt),
     temperature: Number(s.temperature ?? 0.7),
     num_ctx: Number(s.num_ctx ?? 8192),
   };
@@ -498,7 +502,7 @@ async function generate(conv) {
     // Assistants (RAG): retrieve knowledge and use the assistant's system prompt/model (features/assistants).
     const rag = conv.assistant_id ? await prepareAssistantTurn(conv, controller.signal) : null;
     if (rag) {
-      payload.messages = buildChatMessages(conv.messages, rag.system); // the empty `ai` is skipped
+      payload.messages = toSend(rag.system); // the empty `ai` is skipped
       if (rag.model) {
         payload.model = ai.model = conv.model = rag.model;
         payload.think = supportsThinking(rag.model) ? !!s.think : undefined;
@@ -549,6 +553,8 @@ async function generate(conv) {
       scrollToBottom();
     }
     await persistConversation(conv);
+    // Quietly fold old messages into the notebook while the user reads (never awaited).
+    if (!ai.error && !ai.stopped) updateNotebook(conv, payload.model, payload.num_ctx);
   }
 }
 
