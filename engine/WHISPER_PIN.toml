@@ -47,3 +47,33 @@ ship = [
 
 # Never shipped (left in the zip): whisper-cli and the other tools, SDL2.dll, the
 # parakeet and llama libraries, and the tests.
+
+# ---------- our own builds (.github/workflows/whisper-build.yml) ----------
+#
+# The official zips are CPU only (or CUDA: NVIDIA only, 735 MB) and need the Visual
+# C++ runtime. This build of the same commit adds the Vulkan GPU backend (NVIDIA,
+# AMD, Intel) and links the C runtime statically (/MT, GGML_OPENMP=OFF): no
+# redistributable. The CPU variants stay as the fallback (no Vulkan driver, or not
+# enough free VRAM). Lemon tries the GPU only when `ggml-vulkan.dll` is in the
+# engine folder (src/voice).
+#
+# Status: workflow written, NOT run yet. `size`/`sha256` are placeholders until the
+# first CI run; fetch_whisper.py refuses a placeholder pin unless the digest is given
+# on the command line (`--build vulkan-x64 --zip <file> --sha256 <hex>`). The zip is
+# flat (zip_dir ""). A local CPU-only build with the same flags (the dev PC has no
+# Vulkan SDK) imports only KERNEL32/ADVAPI32/WS2_32 and transcribes as fast as the
+# official zip.
+
+[builds.vulkan-x64]
+artifact = "whisper-vulkan-x64"
+file = "whisper-b5907-vulkan-x64.zip"
+vulkan_sdk = "1.4.363.1"
+size = 0
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+zip_dir = ""
+ship = [
+  "whisper-server.exe", "whisper.dll", "ggml.dll", "ggml-base.dll", "ggml-vulkan.dll",
+  "ggml-cpu-x64.dll", "ggml-cpu-sse42.dll", "ggml-cpu-sandybridge.dll", "ggml-cpu-haswell.dll",
+  "ggml-cpu-skylakex.dll", "ggml-cpu-icelake.dll", "ggml-cpu-alderlake.dll",
+  "ggml-cpu-cannonlake.dll", "ggml-cpu-cascadelake.dll",
+]
