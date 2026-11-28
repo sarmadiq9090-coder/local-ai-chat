@@ -21,6 +21,13 @@
 //!   0 = never) both instances are stopped to free RAM and VRAM.
 //! - Embeddings use a second instance (`--embeddings --pooling cls`, for
 //!   bge-m3) started on demand.
+//! - There is one chat instance. A request for another model (say a digest job
+//!   while the user chats) waits until every running stream on the current
+//!   one has ended, then switches; an active stream is never cut.
+//! - The engine folder is `<exe dir>\engine`, or the copy that the portable
+//!   build downloads on first run (`super::install`) into `<data>\engine`
+//!   when the exe folder is read-only; [`LlamaEngine::set_engine_dir`]
+//!   switches to it without a restart.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -35,7 +42,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::{Mutex, OnceCell, RwLock};
+use tokio::sync::{Mutex, OwnedRwLockReadGuard, RwLock};
 
 use super::devices::{self, Device};
 use super::job::Job;
@@ -83,6 +90,15 @@ impl LlamaConfig {
             .and_then(|e| e.parent().map(Path::to_path_buf))
             .unwrap_or_default();
         let mut engine_dir = exe_dir.join("engine");
+        // A portable install whose own folder was read-only got the engine here.
+        let downloaded = paths
+            .models_dir
+            .parent()
+            .map(|local| local.join("engine"))
+            .filter(|d| d.join(SERVER_EXE).is_file());
+        if let Some(d) = downloaded.filter(|_| !engine_dir.join(SERVER_EXE).is_file()) {
+            engine_dir = d;
+        }
         if cfg!(debug_assertions)
             && let Some(dir) = std::env::var_os(ENGINE_DIR_ENV).filter(|v| !v.is_empty())
         {
@@ -229,7 +245,8 @@ fn valid_model_id(id: &str) -> bool {
 type LogTail = Arc<StdMutex<VecDeque<String>>>;
 
 struct Instance {
-    child: Child,
+    /// None only for the scripted servers of the tests.
+    child: Option<Child>,
     port: u16,
     key: String,
     model: PathBuf,
@@ -239,14 +256,19 @@ struct Instance {
 
 impl Instance {
     fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        match &mut self.child {
+            Some(c) => matches!(c.try_wait(), Ok(None)),
+            None => true,
+        }
     }
     fn base(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
     }
     async fn stop(mut self) {
-        let _ = self.child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
+        if let Some(c) = &mut self.child {
+            let _ = c.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(5), c.wait()).await;
+        }
     }
 }
 
@@ -287,20 +309,32 @@ struct EngineMemory {
     fa_off: Vec<String>,
 }
 
+/// Tests: start a scripted server (returns its port) instead of llama-server.
+#[cfg(test)]
+pub(crate) type ScriptedStart = Arc<dyn Fn(&Path) -> u16 + Send + Sync>;
+
 pub struct LlamaEngine {
     cfg: LlamaConfig,
+    /// `cfg.engine_dir`, or the folder a first-run download filled.
+    engine_dir: StdMutex<PathBuf>,
     settings: Arc<RwLock<Settings>>,
     http: reqwest::Client,
     job: Option<Job>,
     chat: Mutex<Option<Instance>>,
+    /// Streams on the chat instance hold a read lease; switching its model
+    /// takes the write side, so it waits for them (lock order: gate, then slot).
+    chat_gate: Arc<RwLock<()>>,
     embed: Mutex<Option<Instance>>,
     activity: Arc<Activity>,
     last_error: StdMutex<Option<String>>,
     memory: StdMutex<EngineMemory>,
-    devices: OnceCell<Vec<Device>>,
+    /// Probed once the engine is present.
+    devices: Mutex<Option<Vec<Device>>>,
     idle_override: StdMutex<Option<Duration>>,
     me: Weak<LlamaEngine>,
     watcher: Once,
+    #[cfg(test)]
+    scripted: StdMutex<Option<ScriptedStart>>,
 }
 
 impl LlamaEngine {
@@ -317,11 +351,13 @@ impl LlamaEngine {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         Arc::new_cyclic(|me| Self {
+            engine_dir: StdMutex::new(cfg.engine_dir.clone()),
             cfg,
             settings,
             http,
             job,
             chat: Mutex::new(None),
+            chat_gate: Arc::new(RwLock::new(())),
             embed: Mutex::new(None),
             activity: Arc::new(Activity {
                 active: AtomicUsize::new(0),
@@ -329,10 +365,12 @@ impl LlamaEngine {
             }),
             last_error: StdMutex::new(None),
             memory: StdMutex::new(memory),
-            devices: OnceCell::new(),
+            devices: Mutex::new(None),
             idle_override: StdMutex::new(None),
             me: me.clone(),
             watcher: Once::new(),
+            #[cfg(test)]
+            scripted: StdMutex::new(None),
         })
     }
 
@@ -340,17 +378,43 @@ impl LlamaEngine {
         &self.cfg
     }
 
-    /// GPUs as llama.cpp sees them (probed once; empty if the probe fails).
+    /// The engine folder in use.
+    pub fn engine_dir(&self) -> PathBuf {
+        self.engine_dir.lock().unwrap().clone()
+    }
+
+    pub fn server_exe(&self) -> PathBuf {
+        self.engine_dir().join(SERVER_EXE)
+    }
+
+    /// Use the engine in `dir` from now on (after the first-run download).
+    pub fn set_engine_dir(&self, dir: PathBuf) {
+        *self.engine_dir.lock().unwrap() = dir;
+    }
+
+    /// GPUs as llama.cpp sees them (probed once the engine is present; empty
+    /// if the probe fails).
     pub async fn devices(&self) -> Vec<Device> {
-        self.devices
-            .get_or_init(|| async {
-                devices::list_devices(&self.cfg.server_exe())
-                    .await
-                    .inspect_err(|e| eprintln!("engine: --list-devices failed: {e:#}"))
-                    .unwrap_or_default()
-            })
+        let mut cached = self.devices.lock().await;
+        if let Some(d) = cached.as_ref() {
+            return d.clone();
+        }
+        let exe = self.server_exe();
+        if !exe.is_file() {
+            return Vec::new();
+        }
+        let list = devices::list_devices(&exe)
             .await
-            .clone()
+            .inspect_err(|e| eprintln!("engine: --list-devices failed: {e:#}"))
+            .unwrap_or_default();
+        *cached = Some(list.clone());
+        list
+    }
+
+    /// Tests: start servers through `f` instead of spawning llama-server.
+    #[cfg(test)]
+    pub(crate) fn set_scripted(&self, f: ScriptedStart) {
+        *self.scripted.lock().unwrap() = Some(f);
     }
 
     /// Tests: unload after `d` instead of the setting.
@@ -360,7 +424,11 @@ impl LlamaEngine {
 
     /// PID of the running chat server (tests).
     pub(crate) async fn chat_pid(&self) -> Option<u32> {
-        self.chat.lock().await.as_ref().and_then(|i| i.child.id())
+        self.chat
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|i| i.child.as_ref()?.id())
     }
 
     fn resolve_model(&self, id: &str) -> anyhow::Result<PathBuf> {
@@ -467,8 +535,47 @@ impl LlamaEngine {
         }
     }
 
+    /// [`Self::ensure`] for the chat instance, plus a lease that keeps it
+    /// from being switched to another model until dropped. A switch waits
+    /// for every lease (running streams) to end.
+    async fn ensure_chat(
+        &self,
+        model: &str,
+        ctx: u32,
+    ) -> anyhow::Result<(String, String, OwnedRwLockReadGuard<()>)> {
+        let path = self.resolve_model(model)?;
+        // Fast path: the running server fits; share it with other streams.
+        {
+            let lease = self.chat_gate.clone().read_owned().await;
+            let mut g = self.chat.lock().await;
+            if let Some(i) = g.as_mut()
+                && i.model == path
+                && i.ctx >= ctx
+                && i.alive()
+            {
+                return Ok((i.base(), i.key.clone(), lease));
+            }
+        }
+        // Switch (or first start): wait until no stream uses the instance.
+        let excl = self.chat_gate.clone().write_owned().await;
+        let out = self.ensure(&self.chat, Role::Chat, model, ctx).await;
+        let lease = excl.downgrade();
+        out.map(|(base, key)| (base, key, lease))
+    }
+
     async fn start(&self, role: Role, model: &Path, ctx: u32) -> anyhow::Result<Instance> {
-        let exe = self.cfg.server_exe();
+        #[cfg(test)]
+        if let Some(f) = self.scripted.lock().unwrap().clone() {
+            return Ok(Instance {
+                child: None,
+                port: f(model),
+                key: "scripted".into(),
+                model: model.to_path_buf(),
+                ctx,
+                flash_attn: true,
+            });
+        }
+        let exe = self.server_exe();
         anyhow::ensure!(exe.is_file(), "engine not found: {}", exe.display());
         let fp = self.fingerprint().await;
         let mut fa = !self.memory.lock().unwrap().fa_off.contains(&fp);
@@ -522,7 +629,7 @@ impl LlamaEngine {
         });
         let mut cmd = Command::new(exe);
         cmd.args(&args)
-            .current_dir(&self.cfg.engine_dir)
+            .current_dir(self.engine_dir())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -546,7 +653,7 @@ impl LlamaEngine {
             tokio::spawn(pump(err, tail.clone(), file, key.clone()));
         }
         let mut inst = Instance {
-            child,
+            child: Some(child),
             port,
             key,
             model: model.to_path_buf(),
@@ -570,7 +677,7 @@ impl LlamaEngine {
         let url = format!("{}/health", inst.base());
         let mut delay = Duration::from_millis(100);
         loop {
-            if let Ok(Some(status)) = inst.child.try_wait() {
+            if let Some(Ok(Some(status))) = inst.child.as_mut().map(Child::try_wait) {
                 anyhow::bail!("engine exited during start ({status})");
             }
             let ok = self
@@ -717,9 +824,7 @@ impl Engine for LlamaEngine {
         Box::pin(async move {
             let _busy = Busy::new(&self.activity);
             let ctx = self.chat_ctx(None).await;
-            self.ensure(&self.chat, Role::Chat, model, ctx)
-                .await
-                .map(|_| ())
+            self.ensure_chat(model, ctx).await.map(|_| ())
         })
     }
 
@@ -728,7 +833,8 @@ impl Engine for LlamaEngine {
             // Taken first so idle unload cannot stop the server under us.
             let busy = Busy::new(&self.activity);
             let ctx = self.chat_ctx(req.num_ctx).await;
-            let (base, key) = self.ensure(&self.chat, Role::Chat, &req.model, ctx).await?;
+            // The lease lives as long as the stream: no switch cuts it.
+            let (base, key, lease) = self.ensure_chat(&req.model, ctx).await?;
             let mut body = json!({
                 "model": req.model,
                 "messages": req.messages,
@@ -760,7 +866,7 @@ impl Engine for LlamaEngine {
             if !resp.status().is_success() {
                 anyhow::bail!("engine: {}", super::error_text(resp).await);
             }
-            Ok(super::sse::chat_events(resp, busy))
+            Ok(super::sse::chat_events(resp, (busy, lease)))
         })
     }
 
@@ -818,7 +924,7 @@ impl Engine for LlamaEngine {
             };
             Ok(EngineStatus {
                 kind: Some(EngineKind::Llama),
-                available: self.cfg.server_exe().is_file(),
+                available: self.server_exe().is_file(),
                 running,
                 model,
                 embed_model,
@@ -833,6 +939,7 @@ impl Engine for LlamaEngine {
 #[cfg(test)]
 mod unit {
     use super::*;
+    use crate::engine::ChatEvent;
 
     fn strings(a: &[OsString]) -> Vec<String> {
         a.iter().map(|s| s.to_string_lossy().into_owned()).collect()
@@ -1004,6 +1111,164 @@ mod unit {
             .await
             .expect("status waited for the embedding load")
             .unwrap();
+    }
+
+    /// A scripted llama-server: each chat streams five "x" pieces, 100 ms apart.
+    async fn scripted_server() -> u16 {
+        use axum::{Router, body::Body, routing::post};
+        use futures_util::StreamExt as _;
+        async fn chat() -> axum::response::Response {
+            let pieces = futures_util::stream::iter(0..6).then(|i| async move {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let line = if i < 5 {
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}
+
+"
+                    .to_string()
+                } else {
+                    "data: [DONE]
+
+"
+                    .to_string()
+                };
+                Ok::<_, std::io::Error>(line)
+            });
+            axum::response::Response::new(Body::from_stream(pieces))
+        }
+        let app = Router::new().route("/v1/chat/completions", post(chat));
+        let l = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        port
+    }
+
+    fn req(model: &str) -> ChatRequest {
+        ChatRequest {
+            model: model.into(),
+            messages: vec![json!({"role": "user", "content": "hi"})],
+            ..ChatRequest::default()
+        }
+    }
+
+    /// BH-6: a request for another model waits for the running stream and
+    /// never cuts it.
+    #[tokio::test]
+    async fn a_model_switch_waits_for_the_running_stream() {
+        use futures_util::StreamExt as _;
+        use std::sync::atomic::AtomicBool;
+
+        let dir = std::env::temp_dir().join(format!("lemon-sw-{}", uuid::Uuid::new_v4()));
+        let models = dir.join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        for m in ["a.gguf", "b.gguf"] {
+            std::fs::write(models.join(m), b"").unwrap();
+        }
+        let cfg = LlamaConfig {
+            engine_dir: dir.join("engine"),
+            model_dirs: vec![(ModelSource::User, models)],
+            state_file: dir.join("engine.json"),
+            log_file: dir.join("engine.log"),
+        };
+        let e = LlamaEngine::new(
+            cfg,
+            Arc::new(RwLock::new(Settings::default())),
+            reqwest::Client::new(),
+        );
+        let port = scripted_server().await;
+        let a_done = Arc::new(AtomicBool::new(false));
+        let starts: Arc<StdMutex<Vec<(String, bool)>>> = Arc::default();
+        {
+            let (a_done, starts) = (a_done.clone(), starts.clone());
+            e.set_scripted(Arc::new(move |m: &Path| {
+                let name = m.file_name().unwrap().to_string_lossy().into_owned();
+                starts
+                    .lock()
+                    .unwrap()
+                    .push((name, a_done.load(Ordering::SeqCst)));
+                port
+            }));
+        }
+
+        let mut a = e.chat_stream(req("a.gguf")).await.unwrap();
+        assert!(matches!(
+            a.next().await,
+            Some(Ok(ChatEvent::Content { .. }))
+        ));
+        // A digest job asks for another model while the user's answer streams.
+        let b = tokio::spawn({
+            let e = e.clone();
+            async move {
+                let s = e.chat_stream(req("b.gguf")).await?;
+                Ok::<_, anyhow::Error>(s.collect::<Vec<_>>().await)
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!b.is_finished(), "the switch did not wait");
+        // The running stream ends normally.
+        let mut text = "x".to_string();
+        while let Some(ev) = a.next().await {
+            match ev.expect("the running stream was cut") {
+                ChatEvent::Content { text: t } => text.push_str(&t),
+                ChatEvent::Done { .. } => a_done.store(true, Ordering::SeqCst),
+                _ => {}
+            }
+        }
+        assert_eq!(text, "xxxxx");
+        drop(a);
+        let evs = tokio::time::timeout(Duration::from_secs(5), b)
+            .await
+            .expect("the switch never happened")
+            .unwrap()
+            .unwrap();
+        assert!(evs.iter().all(|e| e.is_ok()), "{evs:?}");
+        let started = starts.lock().unwrap().clone();
+        assert_eq!(
+            started,
+            [("a.gguf".to_string(), false), ("b.gguf".to_string(), true)]
+        );
+        assert_eq!(e.status().await.unwrap().model.as_deref(), Some("b.gguf"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Two streams on the running model share it (no restart, no waiting).
+    #[tokio::test]
+    async fn streams_on_the_same_model_share_the_instance() {
+        use futures_util::StreamExt as _;
+        let dir = std::env::temp_dir().join(format!("lemon-sh-{}", uuid::Uuid::new_v4()));
+        let models = dir.join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::write(models.join("a.gguf"), b"").unwrap();
+        let cfg = LlamaConfig {
+            engine_dir: dir.join("engine"),
+            model_dirs: vec![(ModelSource::User, models)],
+            state_file: dir.join("engine.json"),
+            log_file: dir.join("engine.log"),
+        };
+        let e = LlamaEngine::new(
+            cfg,
+            Arc::new(RwLock::new(Settings::default())),
+            reqwest::Client::new(),
+        );
+        let port = scripted_server().await;
+        let n = Arc::new(AtomicUsize::new(0));
+        {
+            let n = n.clone();
+            e.set_scripted(Arc::new(move |_: &Path| {
+                n.fetch_add(1, Ordering::SeqCst);
+                port
+            }));
+        }
+        let a = e.chat_stream(req("a.gguf")).await.unwrap();
+        let b = tokio::time::timeout(Duration::from_secs(1), e.chat_stream(req("a.gguf")))
+            .await
+            .expect("a second stream on the same model waited")
+            .unwrap();
+        let (x, y) = tokio::join!(a.collect::<Vec<_>>(), b.collect::<Vec<_>>());
+        assert_eq!((x.len(), y.len()), (6, 6));
+        assert_eq!(n.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

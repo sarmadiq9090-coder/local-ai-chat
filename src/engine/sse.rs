@@ -131,31 +131,31 @@ impl SseDecoder {
     }
 }
 
-/// Turn a streaming HTTP response into [`ChatEvent`]s. `guard` is dropped when
-/// the stream ends or the caller drops it (used to track activity).
+/// Turn a streaming HTTP response into [`ChatEvent`]s. `guard` is dropped as
+/// soon as the last event (`Done` or an error) is handed out, or when the
+/// caller drops the stream (it tracks activity and the chat instance lease).
 pub(crate) fn chat_events<G: Send + 'static>(resp: reqwest::Response, guard: G) -> ChatStream {
     let bytes = resp.bytes_stream();
-    let state = (bytes, SseDecoder::default(), false, guard);
-    stream::unfold(state, |(mut bytes, mut dec, ended, guard)| async move {
-        if ended {
-            return None;
-        }
+    let state = (bytes, SseDecoder::default(), Some(guard));
+    stream::unfold(state, |(mut bytes, mut dec, guard)| async move {
+        // `None`: the stream has ended.
+        guard.as_ref()?;
         loop {
             match bytes.next().await {
                 Some(Ok(chunk)) => {
                     let evs = dec.push(&chunk);
                     if !evs.is_empty() {
-                        let end = dec.done;
-                        return Some((stream::iter(evs), (bytes, dec, end, guard)));
+                        let guard = if dec.done { None } else { guard };
+                        return Some((stream::iter(evs), (bytes, dec, guard)));
                     }
                 }
                 Some(Err(e)) => {
                     let evs = vec![Err(anyhow::anyhow!("engine stream: {e}"))];
-                    return Some((stream::iter(evs), (bytes, dec, true, guard)));
+                    return Some((stream::iter(evs), (bytes, dec, None)));
                 }
                 None => {
                     let evs = dec.finish();
-                    return Some((stream::iter(evs), (bytes, dec, true, guard)));
+                    return Some((stream::iter(evs), (bytes, dec, None)));
                 }
             }
         }
