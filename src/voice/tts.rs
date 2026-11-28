@@ -39,6 +39,8 @@ pub const MAX_CHARS: usize = 4000;
 const PIECE_CHARS: usize = 300;
 /// Quiet between pieces.
 const GAP_MS: u32 = 250;
+/// Quiet before the first piece.
+const LEAD_MS: u32 = 200;
 const IDLE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug)]
@@ -330,7 +332,8 @@ fn synthesize(model: PathBuf, text: String) -> Result<Vec<u8>, TtsError> {
     }
     let loaded = guard.as_mut().expect("loaded above");
     let gap = vec![0f32; (RATE * GAP_MS / 1000) as usize];
-    let mut samples = Vec::new();
+    // A little quiet first: players (and whisper) clip the first syllable otherwise.
+    let mut samples = vec![0f32; (RATE * LEAD_MS / 1000) as usize];
     for (i, ids) in parts.into_iter().enumerate() {
         if i > 0 {
             samples.extend_from_slice(&gap);

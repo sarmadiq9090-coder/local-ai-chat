@@ -192,8 +192,9 @@ function speakWindows(job, text, voice) {
 }
 
 /** Speak a reply's paragraphs; resolves when done or stopped. */
-function speak(content, btn) {
+async function speak(content, btn) {
   stopSpeaking();
+  if (!localArabic()) await refreshStatus(); // the voice may have been downloaded since
   const arVoice = localArabic() ? "local" : voiceFor("ar");
   const en = voiceFor("en");
   // The voice of the paragraph's main script; a mixed paragraph falls back to the other one.
@@ -460,6 +461,7 @@ async function dictate(field = $("#input")) {
   field.dispatchEvent(new Event("input", { bubbles: true })); // chat: grow the box; search: filter
 }
 
+let voiceOffered = false; // voice chat offered the Arabic voice download this session
 let waiting = null; // voice mode: { resolve } while the text waits for review or the cancel chance
 
 /** Put the recognised text into the composer for the user to check and send. */
@@ -510,8 +512,10 @@ async function speakLastReply(before) {
 
 async function startVoiceMode() {
   if (voiceMode || rec || !(await ready())) return;
-  // Replies are read aloud: without an Arabic voice, offer Lemon's own one first.
-  if (!localArabic() && !voiceFor("ar") && canDownloadVoice()) { offerVoiceDownload(); return; }
+  // Replies are read aloud: without an Arabic voice, offer Lemon's own one (once; the
+  // next click starts voice chat anyway, English replies still get a Windows voice).
+  if (!localArabic()) await refreshStatus();
+  if (!voiceOffered && !localArabic() && !voiceFor("ar") && canDownloadVoice()) { voiceOffered = true; offerVoiceDownload(); return; }
   voiceMode = true;
   setMode();
   while (voiceMode) {
