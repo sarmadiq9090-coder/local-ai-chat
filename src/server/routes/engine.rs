@@ -307,6 +307,11 @@ async fn catalog_list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
             v["total_size"] = json!(e.total_size());
             v["installed"] = json!(have.is_some());
             v["source"] = json!(have.map(|m| m.source));
+            // voice: the speech model is not a .gguf, so the engine's list never has it.
+            if e.kind == catalog::Kind::Speech && crate::voice::model_path(&s.paths).is_some() {
+                v["installed"] = json!(true);
+                v["source"] = json!(ModelSource::User);
+            }
             v["partial"] = json!(std::fs::metadata(part).map_or(0, |m| m.len()));
             v["downloading"] = json!(active.contains(e.id));
             v
@@ -452,7 +457,8 @@ async fn remove(State(s): State<AppState>, Json(b): Json<DeleteBody>) -> ApiResu
     let valid = !model.is_empty()
         && !model.contains(['/', '\\', ':'])
         && !model.contains("..")
-        && model.to_ascii_lowercase().ends_with(".gguf");
+        && (model.to_ascii_lowercase().ends_with(".gguf")
+            || catalog::by_file(model).is_some_and(|e| e.kind == catalog::Kind::Speech));
     if !valid {
         return Err(ApiError::bad_request("not a model file name"));
     }
@@ -473,6 +479,9 @@ async fn remove(State(s): State<AppState>, Json(b): Json<DeleteBody>) -> ApiResu
         });
     }
     s.engines.llama.release(model).await;
+    if catalog::by_file(model).is_some_and(|e| e.kind == catalog::Kind::Speech) {
+        crate::voice::stop().await; // the speech server holds its model file open
+    }
     std::fs::remove_file(&path)?;
     for extra in [
         s.paths.models_dir.join(catalog::mmproj_name(model)),

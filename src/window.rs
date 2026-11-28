@@ -79,6 +79,8 @@ pub fn run(url: &str, paths: &Paths) -> anyhow::Result<()> {
             wry::NewWindowResponse::Deny
         })
         .build(&window)?;
+    #[cfg(windows)]
+    allow_microphone(&_webview, url);
     let mut online =
         crate::online::host::Host::new(paths.webview_dir.with_file_name("webview-online"));
 
@@ -123,6 +125,45 @@ fn app_icon() -> Option<tao::window::Icon> {
 /// `target` has exactly the app's origin (scheme + host + port). A prefix
 /// check would accept `http://127.0.0.1:5123@evil.com/` or
 /// `http://127.0.0.1:51234/` for an app on port 5123.
+/// Voice chat (`ui/features/voice`): grant the microphone to Lemon's own page without
+/// WebView2's prompt (the random port makes a new origin, so it would ask on every start).
+/// Every other permission, and every other origin (e.g. the sandboxed preview frame),
+/// keeps WebView2's default. Not used for the online panes (`online/host.rs`).
+#[cfg(windows)]
+fn allow_microphone(view: &wry::WebView, app_url: &str) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    };
+    use webview2_com::PermissionRequestedEventHandler;
+    use windows_core::PWSTR;
+    use wry::WebViewExtWindows;
+
+    let app_url = app_url.to_string();
+    let handler = PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else {
+            return Ok(());
+        };
+        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+        let mut uri = PWSTR::null();
+        // SAFETY: valid out pointers; the URI string is freed by take_pwstr.
+        let uri = unsafe {
+            args.PermissionKind(&mut kind)?;
+            args.Uri(&mut uri)?;
+            webview2_com::take_pwstr(uri)
+        };
+        if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE && is_app_url(&app_url, &uri) {
+            unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)? };
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY: called on the window thread that owns the webview.
+    if let Err(e) = unsafe { view.webview().add_PermissionRequested(&handler, &mut token) } {
+        eprintln!("window: microphone permission handler not set: {e}");
+    }
+}
+
 fn is_app_url(app_url: &str, target: &str) -> bool {
     match (reqwest::Url::parse(app_url), reqwest::Url::parse(target)) {
         (Ok(app), Ok(t)) => {

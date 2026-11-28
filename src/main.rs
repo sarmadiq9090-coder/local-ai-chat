@@ -31,6 +31,7 @@ mod system;
 mod tools;
 #[cfg(not(feature = "store"))]
 mod update;
+mod voice;
 mod window;
 
 // The Store build has no self-updater (src/update.rs), the only user of this crate.

@@ -32,6 +32,8 @@ pub enum Kind {
     Chat,
     /// Embedding model for assistants (RAG).
     Embed,
+    /// Speech-to-text model for voice chat (whisper.cpp `.bin`, run by `crate::voice`).
+    Speech,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -103,6 +105,7 @@ const APACHE: &str = "Apache-2.0";
 const QWEN_LICENCE: &str = "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE";
 const GEMMA_LICENCE: &str = "https://ai.google.dev/gemma/docs/gemma_4_license";
 const MIT_BGE: &str = "https://huggingface.co/BAAI/bge-m3/blob/main/LICENSE";
+const MIT_WHISPER: &str = "https://github.com/openai/whisper/blob/main/LICENSE";
 
 /// Pinned entries, checked against the HF API on 2026-11-28.
 pub const CATALOG: &[CatalogEntry] = &[
@@ -322,6 +325,33 @@ pub const CATALOG: &[CatalogEntry] = &[
             en: "An indexing model for assistants (searching your documents), excellent in Arabic. Not for chat.",
         },
     },
+    CatalogEntry {
+        id: "whisper-large-v3-turbo",
+        name: "Whisper large-v3 turbo",
+        kind: Kind::Speech,
+        repo: "ggerganov/whisper.cpp",
+        revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
+        model: CatalogFile {
+            file: "ggml-large-v3-turbo-q5_0.bin",
+            size: 574_041_195,
+            sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+        },
+        mmproj: None,
+        params: "809M",
+        moe: false,
+        thinking: false,
+        // Not a chat context: whisper decodes 30 s windows.
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "ok",
+        licence: "MIT",
+        licence_url: MIT_WHISPER,
+        desc: Text {
+            ar: "نموذج تحويل الكلام إلى نص للمحادثة الصوتية (يعمل على المعالج، بلا إنترنت). لا يصلح للمحادثة.",
+            en: "A speech-to-text model for voice chat (runs on the CPU, offline). Not for chat.",
+        },
+    },
 ];
 
 pub fn by_id(id: &str) -> Option<&'static CatalogEntry> {
@@ -434,7 +464,12 @@ mod tests {
                 assert_eq!(f.sha256.len(), 64, "{}", f.file);
                 assert!(f.sha256.chars().all(|c| c.is_ascii_hexdigit()));
                 assert!(f.size > 0);
-                assert!(f.file.ends_with(".gguf") && !f.file.contains(['/', '\\']));
+                let ext = if e.kind == Kind::Speech {
+                    ".bin"
+                } else {
+                    ".gguf"
+                };
+                assert!(f.file.ends_with(ext) && !f.file.contains(['/', '\\']));
             }
             assert!(e.licence_url.starts_with("https://"));
             assert!(!e.desc.ar.is_empty() && !e.desc.en.is_empty());
@@ -448,6 +483,13 @@ mod tests {
         );
         assert_eq!(by_file("qwen3.5-4b-q4_k_m.GGUF").unwrap().id, "qwen3.5-4b");
         assert_eq!(e.mmproj_name(), "mmproj-Qwen3.5-4B-Q4_K_M.gguf");
+        // Exactly one speech model (voice chat looks it up by kind).
+        let speech: Vec<_> = CATALOG.iter().filter(|e| e.kind == Kind::Speech).collect();
+        assert_eq!(speech.len(), 1);
+        assert_eq!(
+            by_file("ggml-large-v3-turbo-q5_0.bin").unwrap().kind,
+            Kind::Speech
+        );
     }
 
     #[test]

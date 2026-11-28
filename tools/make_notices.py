@@ -264,7 +264,7 @@ def catalog_models():
         lic = lic.strip('"') if lic.startswith('"') else consts[lic]
         out.append({"id": get(r'id: "([^"]+)"'), "name": get(r'name: "([^"]+)"'),
                     "kind": get(r"kind: Kind::(\w+)"), "repo": get(r'repo: "([^"]+)"'),
-                    "file": get(r'file: "([^"]+\.gguf)"'), "licence": lic,
+                    "file": get(r'file: "([^"]+\.(?:gguf|bin))"'), "licence": lic,
                     "starter": get(r"starter: (true|false)") == "true"})
     return out
 
