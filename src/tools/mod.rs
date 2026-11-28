@@ -28,6 +28,7 @@ pub mod pc;
 pub mod readfile;
 pub mod reminder;
 pub mod tafqit;
+pub mod write;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -64,6 +65,10 @@ pub enum Tool {
     CompareFiles,
     PdfPages,
     PdfTablesToExcel,
+    CreateDocx,
+    CreateXlsx,
+    CreatePptx,
+    TranslateFile,
 }
 
 impl Tool {
@@ -92,6 +97,13 @@ impl Tool {
         Tool::PC.contains(&self)
     }
 
+    /// The writing tools («الكتابة», see [`write`]); offered with the PC tools.
+    pub const WRITE: [Tool; 4] = write::TOOLS;
+
+    pub fn is_write(self) -> bool {
+        Tool::WRITE.contains(&self)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Tool::SearchFiles => "search_files",
@@ -112,6 +124,10 @@ impl Tool {
             Tool::CompareFiles => "compare_files",
             Tool::PdfPages => "pdf_pages",
             Tool::PdfTablesToExcel => "pdf_tables_to_excel",
+            Tool::CreateDocx => "create_docx",
+            Tool::CreateXlsx => "create_xlsx",
+            Tool::CreatePptx => "create_pptx",
+            Tool::TranslateFile => "translate_file",
         }
     }
 
@@ -120,6 +136,7 @@ impl Tool {
             .into_iter()
             .chain(Tool::PC)
             .chain(docs::TOOLS)
+            .chain(Tool::WRITE)
             .find(|t| t.name() == name)
     }
 
@@ -146,6 +163,7 @@ impl Tool {
                  is asked first."
             }
             t if docs::is_docs(t) => docs::description(t),
+            t if t.is_write() => write::description(t),
             t => pc::description(t),
         }
     }
@@ -198,6 +216,7 @@ impl Tool {
                 "additionalProperties": false
             }),
             t if docs::is_docs(t) => docs::schema(t),
+            t if t.is_write() => write::schema(t),
             t => pc::schema(t),
         }
     }
@@ -207,6 +226,20 @@ impl Tool {
 #[cfg(test)]
 pub fn definitions() -> Value {
     definitions_for(false)
+}
+
+/// [`definitions_for`], plus the writing tools ([`write`]) with the PC tools.
+pub fn turn_definitions(pc_tools: bool) -> Value {
+    let mut defs = definitions_for(pc_tools);
+    if pc_tools && let Value::Array(list) = &mut defs {
+        list.extend(Tool::WRITE.iter().map(|t| {
+            json!({
+                "type": "function",
+                "function": { "name": t.name(), "description": t.description(), "parameters": t.schema() }
+            })
+        }));
+    }
+    defs
 }
 
 /// [`definitions`], plus the PC tools when `pc_tools`.
@@ -380,11 +413,14 @@ pub fn wrap_data(label_ar: &str, label_en: &str, body: &str) -> String {
 /// The system prompt part that introduces the tools (put before the user's own).
 pub fn system_note(now: &reminder::LocalTime, pc_tools: bool) -> String {
     let tail = if pc_tools {
-        "With the PC tools you can also list_folder, find_files, read_file (any file the user \
+        &format!(
+            "With the PC tools you can also list_folder, find_files, read_file (any file the user \
          asks for), open_path, create_folder, copy_path, move_path, rename_path, delete_path (to \
          the Recycle Bin), launch_app and undo_last. Change files only when the user asked for \
          that change; the user sees and approves every change on a card. Never say a change was \
-         made unless the tool result says so. There is no tool to run commands or send files.          Document tools: ask_folder (passages from a whole folder; cite the file and page),          compare_files, pdf_pages (cite «صفحة N») and pdf_tables_to_excel (a new .xlsx)."
+         made unless the tool result says so. There is no tool to run commands or send files.          Document tools: ask_folder (passages from a whole folder; cite the file and page),          compare_files, pdf_pages (cite «صفحة N») and pdf_tables_to_excel (a new .xlsx). {}",
+            write::NOTE
+        )
     } else {
         "There is no tool to delete, move, change or send files."
     };
@@ -664,7 +700,7 @@ pub async fn run_turn(
     let mut last_done: Option<ChatEvent> = None;
     for round in 0..=MAX_ROUNDS {
         req.tools = (round < MAX_ROUNDS)
-            .then(|| docs::with_docs(definitions_for(ctx.pc.is_some()), ctx.pc.is_some()));
+            .then(|| docs::with_docs(turn_definitions(ctx.pc.is_some()), ctx.pc.is_some()));
         let mut stream = engine.chat_stream(req.clone()).await?;
         let mut text = String::new();
         let mut parts = CallParts::default();
@@ -697,7 +733,11 @@ pub async fn run_turn(
         trace.push(assistant);
         for (i, call) in calls.iter().enumerate() {
             let content = if i < MAX_CALLS_PER_ROUND {
-                execute(call, ctx, tx).await?
+                let llm = write::Llm {
+                    engine: engine.clone(),
+                    model: req.model.clone(),
+                };
+                execute_with(call, ctx, tx, Some(&llm)).await?
             } else {
                 error_content(&ToolError::new(
                     "too_many_calls",
@@ -725,9 +765,20 @@ fn error_content(e: &ToolError) -> String {
 }
 
 /// Validate and run one call. Returns the tool message content for the model.
+#[cfg(test)]
 async fn execute(call: &Call, ctx: &Ctx, tx: &mpsc::Sender<Value>) -> anyhow::Result<String> {
+    execute_with(call, ctx, tx, None).await
+}
+
+/// [`execute`], with the turn's model for `translate_file`.
+async fn execute_with(
+    call: &Call,
+    ctx: &Ctx,
+    tx: &mpsc::Sender<Value>,
+    llm: Option<&write::Llm>,
+) -> anyhow::Result<String> {
     let result = check(call).and_then(|(t, a)| {
-        if (t.is_pc() || docs::is_docs(t)) && ctx.pc.is_none() {
+        if (t.is_pc() || docs::is_docs(t) || t.is_write()) && ctx.pc.is_none() {
             Err(ToolError::new(
                 "unknown_tool",
                 format!("there is no tool named `{}`", call.name),
@@ -754,6 +805,10 @@ async fn execute(call: &Call, ctx: &Ctx, tx: &mpsc::Sender<Value>) -> anyhow::Re
         Tool::AmountInWords => tafqit::run(&args),
         Tool::CreateReminder => reminder::run(ctx, &args).await,
         t if docs::is_docs(t) => docs::run(t, ctx, &args).await,
+        t if t.is_write() => match &ctx.pc {
+            Some(p) => write::run(t, ctx, p, llm, &args).await,
+            None => Err(ToolError::new("unknown_tool", "the PC tools are off")),
+        },
         t => match &ctx.pc {
             Some(p) => pc::run(t, ctx, p, &args).await,
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),

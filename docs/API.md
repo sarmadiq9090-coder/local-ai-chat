@@ -512,6 +512,35 @@ Read-aloud needs no backend (the UI uses `speechSynthesis`).
 | GET | `/voice/status` | — | `{engine: bool, model: bool, model_id, model_size, running: bool, build}` — `engine`: whisper-server is in the build layout |
 | POST | `/voice/transcribe` | `?lang=ar\|en` (UI language, optional); body: a 16-bit PCM WAV (1–2 channels, 8–48 kHz, 0.2–120 s; the UI sends 16 kHz mono) | `{text, language}` (whisper's language name, e.g. `"arabic"`). Auto-detects the language; if it detects neither Arabic nor English and `lang` is given, decodes again in `lang`. Errors: 400 `voice_bad_audio`, 503 `voice_engine_missing` / `voice_model_missing` / `voice_runtime_missing` (Visual C++ runtime not installed), 502 `voice_failed`, 413 over the size limit |
 
+## Writing «الكتابة» — Kiwi tools + `/api/app/writing/...`
+
+With the PC tools on (`kiwi_pc_tools`), `/tools/chat` also offers these tools (`src/tools/write/`).
+Every one shows a card first and only ever creates a new file (create-new; `exists` if the given
+`path` is taken). Without `path` the file goes to `Documents\Lemon\Writing\<title>.<ext>` (or
+`-2`, `-3`…). Each new file is recorded in the PC journal as `{op: "copy", path: <source or the
+file>, to: <the file>}`, so `undo_last` and `POST /tools/undo` move it to the Recycle Bin.
+The result carries `path`, `undoable`, `journal_id` (and `title` / `lang`); the model is told to
+open it with `open_path` (its own card).
+
+| Tool | Arguments | Notes |
+|---|---|---|
+| `create_docx` | `title` (1–200), `markdown` (1–100,000; headings, paragraphs, `-`/`1.` lists, `**bold**`, `*italic*`, `` `code` ``, fenced code, `\|` tables, `>` quotes), `path?` (`.docx`) | Arabic paragraphs get `w:bidi`, Arabic runs `w:rtl`; Arial (Consolas for code) |
+| `create_xlsx` | `sheets`: `[{name, rows: [[cell…]…]}]` (1–20 sheets, ≤ 5,000 rows, ≤ 100 cells per row, ≤ 100,000 cells; a cell is text ≤ 32,767, number, bool or null; "12.5" becomes a number, "0770…" stays text), `title?`, `path?` (`.xlsx`) | first row bold; a sheet with Arabic text is `rightToLeft`; names cleaned (≤ 31, no `[]:*?/\`, unique) |
+| `create_pptx` | `slides`: `[{title, bullets: [text…]}]` (1–60 slides, ≤ 12 bullets of ≤ 500), `title?`, `path?` (`.pptx`) | 16:9, text boxes; Arabic paragraphs `rtl="1"` right-aligned |
+| `translate_file` | `path` (`.txt`, `.md` or `.docx`, ≤ 20 MB, ≤ 60,000 characters of text), `to`: `"ar"` \| `"en"` | writes `<name>.<to>.<ext>` next to it; text in pieces of ~1,500 characters (code blocks kept); .docx per paragraph (the text goes into the paragraph's first run; every other part is copied; text boxes, headers and footers are not translated) |
+
+Cards: `{type: "tool_confirm", confirm_id, name: "create_docx", path, title, preview, chars}`,
+`{…, name: "create_xlsx", path, title, sheets: [{name, rows}]}`, `{…, name: "create_pptx", path,
+title, slides: [title…]}`, `{…, name: "translate_file", path (source), to (new file), lang}`.
+New error codes: `unsupported`, `too_long`, `model_error`, `unreadable`, `not_file`.
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | `/writing/templates` | — | `{templates: [{id, title, text}]}` (the user's own; `<data dir>\writing-templates.json`; missing = empty) |
+| PUT | `/writing/templates` | `{templates: [{id, title, text}]}` (the whole list; ≤ 100; `id` = `[A-Za-z0-9_-]{1,64}`, title 1–100, text 1–8,000) | the saved list; 400 `bad_template` |
+
+The built-in templates are `ui/features/writing/templates.json` (`[{id, title: {ar, en}, text: {ar, en}}]`).
+
 ## Static UI (everything else)
 
 Embedded `ui/` files. Every response has `X-Content-Type-Options: nosniff`. `/` (`index.html`) also
