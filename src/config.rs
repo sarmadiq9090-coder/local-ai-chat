@@ -101,6 +101,12 @@ pub struct Settings {
     pub mode: String,
     /// The first-run screen was shown and closed.
     pub firstrun_done: bool,
+    /// «أدوات كيوي (تجريبي)»: let the model call the Kiwi tools (file search with
+    /// InstaFind, read a found file, amount in words, create a reminder). Off by default.
+    pub kiwi_tools: bool,
+    /// InstaFind's `bahth.exe`, picked once by the user (used when the Store alias
+    /// `instafind.exe` is missing). Empty = not picked; any other file name is cleared.
+    pub instafind_path: String,
     /// Not stored: true while settings.json holds no `language` (the first-run
     /// default is in use). GET /settings reports it so the UI can keep the language
     /// an existing user already had; any save stores `language` and clears it.
@@ -130,6 +136,8 @@ impl Default for Settings {
             engine: "llama".into(),
             mode: "local".into(),
             firstrun_done: false,
+            kiwi_tools: false,
+            instafind_path: String::new(),
             language_unsaved: false,
         }
     }
@@ -317,6 +325,9 @@ impl Settings {
         }
         if self.mode != "online" {
             self.mode = "local".into();
+        }
+        if !crate::tools::instafind::is_instafind_exe(&self.instafind_path) {
+            self.instafind_path.clear();
         }
         // Keep the built-in prompt in the UI language; never touch a custom one.
         let (own, other) = if self.language == "en" {

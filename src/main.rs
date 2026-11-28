@@ -24,6 +24,7 @@ mod server;
 mod single_instance;
 mod storage;
 mod system;
+mod tools;
 mod update;
 mod window;
 
