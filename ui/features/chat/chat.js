@@ -462,7 +462,16 @@ async function generate(conv) {
   const s = state.settings || {};
   // «دفتر ليمون»: older messages may be folded into conv.notebook (notebook.js).
   let recalled = ""; // exact old passages for this question (filled below, notebook chats only)
-  const toSend = system => { const nb = withNotebook(conv, system, recalled); return buildChatMessages(nb.messages, nb.system); };
+  // Recalled passages ride on the newest user turn, not in the system prompt, so the cached
+  // prompt prefix (system + notebook + history) stays the same from one turn to the next.
+  const toSend = system => {
+    const nb = withNotebook(conv, system);
+    const out = buildChatMessages(nb.messages, nb.system);
+    const i = out.findLastIndex(m => m.role === "user");
+    if (recalled && i >= 0 && typeof out[i].content === "string")
+      out[i] = { ...out[i], content: `${out[i].content}\n\n(Passages from earlier in this chat that may help:\n${recalled})` };
+    return out;
+  };
   const payload = {
     model,
     messages: toSend(s.system_prompt),
@@ -500,11 +509,12 @@ async function generate(conv) {
     });
   };
 
+  let rag = null;
   try {
     recalled = await recallNotes(conv, controller.signal);
     if (recalled) payload.messages = toSend(s.system_prompt);
     // Assistants (RAG): retrieve knowledge and use the assistant's system prompt/model (features/assistants).
-    const rag = conv.assistant_id ? await prepareAssistantTurn(conv, controller.signal) : null;
+    rag = conv.assistant_id ? await prepareAssistantTurn(conv, controller.signal) : null;
     if (rag) {
       payload.messages = toSend(rag.system); // the empty `ai` is skipped
       if (rag.model) {
@@ -558,7 +568,15 @@ async function generate(conv) {
     }
     await persistConversation(conv);
     // Quietly fold old messages into the notebook while the user reads (never awaited).
-    if (!ai.error && !ai.stopped) updateNotebook(conv, payload.model, payload.num_ctx);
+    // After a fold, re-read the new prompt once (1 token) so the next reply starts at full speed.
+    // Plain chats only: assistant/tool turns build a different prompt.
+    const warm = !rag && !toolsEnabled()
+      ? async signal => {
+          const nb = withNotebook(conv, s.system_prompt);
+          for await (const _ of api.chatStream({ ...payload, messages: buildChatMessages(nb.messages, nb.system), max_tokens: 1 }, signal)) { /* drain */ }
+        }
+      : null;
+    if (!ai.error && !ai.stopped) updateNotebook(conv, payload.model, payload.num_ctx, warm);
   }
 }
 

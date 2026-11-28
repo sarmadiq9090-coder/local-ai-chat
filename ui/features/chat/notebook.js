@@ -124,10 +124,11 @@ export function pauseNotebook() {
  * Fold old messages into the notebook while the chat is idle. Never throws; does nothing
  * while a reply is streaming, for a chat that still fits, or when another update runs.
  */
-export async function updateNotebook(conv, model, numCtx) {
+export async function updateNotebook(conv, model, numCtx, warm = null) {
   if (running || !conv?.messages?.length || !model || !(numCtx > 0)) return;
   const controller = new AbortController();
   running = controller;
+  let folded = false;
   try {
     for (let rounds = 0; rounds < 6 && !controller.signal.aborted; rounds++) {
       if (state.streaming) break;
@@ -149,8 +150,11 @@ export async function updateNotebook(conv, model, numCtx) {
       text = text.trim();
       if (!text || controller.signal.aborted) break;
       conv.notebook = { text, upto: chunk.end, updated_at: Date.now() };
+      folded = true;
       await persistConversation(conv);
     }
+    // The prompt changed: let the engine cache it now, not at the user's next question.
+    if (folded && warm && !controller.signal.aborted && !state.streaming) await warm(controller.signal);
   } catch {
     // Silent by design: the chat still works without the notebook (the engine trims as a fallback).
   } finally {

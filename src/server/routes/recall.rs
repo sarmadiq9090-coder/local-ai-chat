@@ -25,6 +25,8 @@ const CHUNK_CHARS: usize = 900;
 const MAX_EXCERPT_CHARS: usize = 1200;
 /// Cosine + keyword boost below this is not shown (vectors); BM25-only needs a word hit.
 const MIN_SCORE: f32 = 0.45;
+/// BM25-only mode: share of the question's weighted words a passage must contain.
+const BM25_MIN_COVERAGE: f32 = 0.6;
 
 /// conversation id → (chunk text → unit vector)
 type Cache = HashMap<String, HashMap<String, Vec<f32>>>;
@@ -148,8 +150,15 @@ async fn recall(State(s): State<AppState>, Json(req): Json<RecallReq>) -> ApiRes
         let cands = hybrid(&chunks, &bm25, &|_| true, std::slice::from_ref(&qvec), std::slice::from_ref(&query));
         select(cands, req.k.clamp(1, 8), MIN_SCORE).into_iter().map(|(i, _)| i).collect()
     } else {
+        // Without vectors, a passage must hold most of the question's (idf-weighted) words.
         let lex = bm25.score(&crate::assistants::bm25::query_terms(&query));
-        let mut ranked: Vec<(usize, f32)> = lex.bm25.iter().copied().enumerate().filter(|x| x.1 > 0.0).collect();
+        let mut ranked: Vec<(usize, f32)> = lex
+            .bm25
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|&(i, s)| s > 0.0 && lex.coverage.get(i).copied().unwrap_or(0.0) >= BM25_MIN_COVERAGE)
+            .collect();
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
         ranked.into_iter().take(req.k.clamp(1, 8)).map(|x| x.0).collect()
     };
