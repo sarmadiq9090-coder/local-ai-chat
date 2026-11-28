@@ -31,8 +31,14 @@ pub fn router() -> Router<AppState> {
 
 async fn status(State(s): State<AppState>) -> Json<Value> {
     let st = s.settings.read().await;
-    let alias = instafind::store_alias();
-    let picked = instafind::picked_exe(&st.instafind_path);
+    let setting = st.instafind_path.clone();
+    drop(st);
+    let (alias, picked) = tokio::task::spawn_blocking(move || {
+        (instafind::store_alias(), instafind::picked_exe(&setting))
+    })
+    .await
+    .unwrap_or_default();
+    let st = s.settings.read().await;
     Json(json!({
         "enabled": st.kiwi_tools,
         "engine_ok": st.engine != "ollama",
@@ -101,6 +107,7 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         confirm: std::sync::Arc::new(tools::StreamConfirm(tx.clone())),
         reminders_dir: reminder::reminders_dir(),
         now,
+        tainted: Default::default(),
     };
     tokio::spawn(async move {
         if !loaded && tx.send(json!({ "type": "loading" })).await.is_err() {
