@@ -797,6 +797,50 @@ async fn pump<R: AsyncRead + Unpin>(
     }
 }
 
+/// `(request tokens, context size)` from llama-server's "request (8208 tokens) exceeds the
+/// available context size (8192 tokens)" error, else `None`.
+fn overflow_tokens(err: &str) -> Option<(usize, usize)> {
+    if !err.contains("exceeds the available context size") {
+        return None;
+    }
+    let mut nums = err.split(|c: char| !c.is_ascii_digit()).filter_map(|s| s.parse().ok());
+    // Skip the HTTP status code if it is in the text.
+    let mut first: usize = nums.next()?;
+    if first == 400 {
+        first = nums.next()?;
+    }
+    Some((first, nums.next()?))
+}
+
+/// Drop the oldest turns so the prompt fits in about 70 % of `have` tokens (the rest is
+/// room for the answer). Keeps the leading system messages and the last message; a kept
+/// part always starts with a user turn so tool calls never lose their call. `None` when
+/// nothing can be dropped.
+fn trim_history(msgs: &[Value], need: usize, have: usize) -> Option<Vec<Value>> {
+    let size = |m: &Value| m.to_string().len().max(1);
+    let total: usize = msgs.iter().map(size).sum();
+    let per_byte = need as f64 / total as f64;
+    let target = (have as f64 * 0.7) as usize;
+    let head = msgs.iter().take_while(|m| m["role"] == "system").count();
+    if msgs.len() <= head + 1 {
+        return None;
+    }
+    let mut est = need as f64;
+    let mut start = head;
+    // Drop at least one turn, then keep going until the estimate fits.
+    while start < msgs.len() - 1 && (start == head || est > target as f64) {
+        est -= size(&msgs[start]) as f64 * per_byte;
+        start += 1;
+    }
+    // Start the kept tail at a user message.
+    while start < msgs.len() - 1 && msgs[start]["role"] != "user" {
+        start += 1;
+    }
+    let mut out: Vec<Value> = msgs[..head].to_vec();
+    out.extend_from_slice(&msgs[start..]);
+    (out.len() < msgs.len()).then_some(out)
+}
+
 /// What a GGUF can do: from its catalog entry, else guessed from the name.
 pub(crate) fn capabilities(file: &str) -> Vec<String> {
     use super::catalog::{Kind, by_file};
@@ -887,18 +931,37 @@ impl Engine for LlamaEngine {
             // No switch sent (deep thinking off, or a model without one): ask the template to
             // answer directly. Templates without the flag (Gemma 4 E2B in WP5) ignore it.
             body["chat_template_kwargs"] = json!({ "enable_thinking": req.think.unwrap_or(false) });
-            let resp = self
-                .http
-                .post(format!("{base}/v1/chat/completions"))
-                .bearer_auth(&key)
-                .json(&body)
-                .send()
-                .await
-                .context("engine is not reachable")?;
-            if !resp.status().is_success() {
-                anyhow::bail!("engine: {}", super::error_text(resp).await);
+            // A long chat outgrows the context: drop the oldest turns and try again.
+            let mut tries = 0;
+            loop {
+                let resp = self
+                    .http
+                    .post(format!("{base}/v1/chat/completions"))
+                    .bearer_auth(&key)
+                    .json(&body)
+                    .send()
+                    .await
+                    .context("engine is not reachable")?;
+                if resp.status().is_success() {
+                    return Ok(super::sse::chat_events(resp, (busy, lease)));
+                }
+                let err = super::error_text(resp).await;
+                let fit = overflow_tokens(&err).and_then(|(need, have)| {
+                    let msgs = body["messages"].as_array()?;
+                    trim_history(msgs, need, have)
+                });
+                match fit {
+                    Some(msgs) if tries < 4 => {
+                        body["messages"] = Value::Array(msgs);
+                        tries += 1;
+                    }
+                    _ if overflow_tokens(&err).is_some() => anyhow::bail!(
+                        "engine: the message is too long for the context length ({ctx} tokens). \
+                         Raise «طول السياق» in Settings, or shorten the message or attachment."
+                    ),
+                    _ => anyhow::bail!("engine: {err}"),
+                }
             }
-            Ok(super::sse::chat_events(resp, (busy, lease)))
         })
     }
 
@@ -972,6 +1035,37 @@ impl Engine for LlamaEngine {
 mod unit {
     use super::*;
     use crate::engine::ChatEvent;
+
+    #[test]
+    fn overflow_error_is_parsed() {
+        let e = "400 Bad Request: request (8208 tokens) exceeds the available context size (8192 tokens), try increasing it";
+        assert_eq!(overflow_tokens(e), Some((8208, 8192)));
+        assert_eq!(overflow_tokens("request (9000 tokens) exceeds the available context size (4096 tokens)"), Some((9000, 4096)));
+        assert_eq!(overflow_tokens("400 Bad Request: something else"), None);
+    }
+
+    #[test]
+    fn trim_keeps_system_last_and_starts_at_user() {
+        let m = |r: &str, c: &str| json!({ "role": r, "content": c });
+        let long = "x".repeat(1000);
+        let msgs = vec![
+            m("system", "sys"),
+            m("user", &long), m("assistant", &long),
+            m("user", &long), json!({ "role": "assistant", "content": null, "tool_calls": [] }),
+            m("tool", &long), m("assistant", &long),
+            m("user", "last question"),
+        ];
+        let out = trim_history(&msgs, 8208, 8192).unwrap();
+        assert_eq!(out[0]["role"], "system");
+        assert_eq!(out.last().unwrap()["content"], "last question");
+        assert!(out.len() < msgs.len());
+        assert_eq!(out[1]["role"], "user");
+        // Far over budget: everything but system + last goes.
+        let out = trim_history(&msgs, 100_000, 8192).unwrap();
+        assert_eq!(out.len(), 2);
+        // Nothing to drop.
+        assert!(trim_history(&[m("system", "s"), m("user", "q")], 9000, 8192).is_none());
+    }
 
     fn strings(a: &[OsString]) -> Vec<String> {
         a.iter().map(|s| s.to_string_lossy().into_owned()).collect()
