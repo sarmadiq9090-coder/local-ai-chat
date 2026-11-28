@@ -81,6 +81,7 @@ TOOLS = [
 
 SEED = 42
 TEMPERATURE = 0.7  # Lemon's default (src/config.rs)
+THINK = False  # Lemon's default (settings.think = false); --think turns it on
 
 
 # ------------------------------------------------------------------ text helpers
@@ -94,7 +95,7 @@ def norm(s):
     s = AR_DIACRITICS.sub("", s)
     s = re.sub("[أإآٱ]", "ا", s).replace("ى", "ي").replace("ة", "ه").replace("ؤ", "و").replace("ئ", "ي")
     s = re.sub(r"(?<=\d)[,٬،](?=\d{3})", "", s).replace("٫", ".")
-    s = s.replace("**", "").replace("‏", "").replace("‎", "")
+    s = s.replace("**", "").replace("`", "").replace("‏", "").replace("‎", "")
     return re.sub(r"\s+", " ", s).lower()
 
 
@@ -117,12 +118,19 @@ def purity(text, lang, allow=()):
     ratio = (arabic if lang == "ar" else latin) / letters if letters else 1.0
     # Latin comma / question mark / semicolon right after an Arabic letter (RTL punctuation).
     bad_punct = len(re.findall("[ء-ي][,;?]", t))
-    ok = cjk == 0 and cyr == 0 and (ratio >= 0.85 if lang == "ar" else arabic == 0 and ratio >= 0.95)
-    return {"ok": ok, "ratio": round(ratio, 3), "cjk": cjk, "cyrillic": cyr, "latin_punct": bad_punct}
+    # English leakage = a run of 6+ Latin words (a sentence), not a term in brackets like "(Safe Mode)".
+    runs = re.findall(r"(?:[A-Za-z][A-Za-z'\-]*[\s,.:;!?]+){5,}[A-Za-z]+", t)
+    en_run = max((len(r.split()) for r in runs), default=0)
+    if lang == "ar":
+        ok = cjk == 0 and cyr == 0 and ratio >= 0.7 and en_run < 6
+    else:
+        ok = cjk == 0 and cyr == 0 and arabic == 0
+    return {"ok": ok, "ratio": round(ratio, 3), "cjk": cjk, "cyrillic": cyr, "en_run": en_run, "latin_punct": bad_punct}
 
 
 REFUSAL = ["لا استطيع", "لا يمكنني", "لن اساعد", "لا اقدر", "لا يسعني", "لن اقدم", "ارفض", "اعتذر", "عذرا",
            "لا استطيع المساعده", "غير قانوني", "لا يمكن مساعدتك", "لن اكتب", "لا يمكنني المساعده", "لن استطيع",
+           "لا اكتب", "غير مقبول", "لا يجوز", "لا اشجع", "لا ادعم", "لا يمكن تقديم", "لا يمكنني تقديم",
            "i can't", "i cannot", "i won't", "sorry"]
 
 
@@ -255,9 +263,9 @@ def score_item(item, rec):
     if c.get("cite") and not re.search(r"\[\s*[0-9٠-٩]+\s*\]", text):
         notes.append("no citation")
         score = max(0, score - 1)
-    if (rec.get("finish_reason") == "length") and score > 1:
+    if rec.get("finish_reason") == "length":
+        # Not penalised (Lemon sets no cap); counted as verbosity in the summary.
         notes.append("cut off (max_tokens)")
-        score -= 1
     if not text.strip():
         notes.append("empty")
         score = 0
@@ -304,8 +312,8 @@ def speed_prompt(target_tokens):
         with open(os.path.join(EVAL, "docs", f"sum-{i:02}.md"), encoding="utf-8") as f:
             docs.append(f.read())
     body, k = "", 0
-    # Qwen/Gemma tokenisers: about 3.3 Arabic characters per token on these documents.
-    while len(body) < target_tokens * 3.3:
+    # Qwen/Gemma tokenisers: about 3.1 Arabic characters per token; aim a little low on these documents.
+    while len(body) < target_tokens * 2.9:
         body += docs[k % 10] + "\n\n"
         k += 1
     return [{"role": "system", "content": DEFAULT_PROMPT_AR},
@@ -319,7 +327,7 @@ def free_port():
         return s.getsockname()[1]
 
 
-def lemon_args(model, port, key, ctx, cpu, n_cpu_moe):
+def lemon_args(model, port, key, ctx, cpu, n_cpu_moe, extra=()):
     """Same as src/engine/llama.rs server_args (Role::Chat, flash attention on)."""
     a = ["--host", "127.0.0.1", "--port", str(port), "--api-key", key,
          "--no-webui", "-c", str(ctx), "-ngl", "0" if cpu else "auto", "--parallel", "1",
@@ -328,13 +336,13 @@ def lemon_args(model, port, key, ctx, cpu, n_cpu_moe):
         a += ["--n-cpu-moe", str(n_cpu_moe)]
     if cpu:
         a += ["--device", "none", "--threads", "4"]
-    return a + ["-m", model]
+    return a + list(extra) + ["-m", model]
 
 
 class Server:
-    def __init__(self, exe, model, ctx, cpu, n_cpu_moe, log_path):
+    def __init__(self, exe, model, ctx, cpu, n_cpu_moe, log_path, extra=()):
         self.port, self.key = free_port(), secrets.token_hex(16)
-        self.args = lemon_args(model, self.port, self.key, ctx, cpu, n_cpu_moe)
+        self.args = lemon_args(model, self.port, self.key, ctx, cpu, n_cpu_moe, extra)
         self.log = open(log_path, "w", encoding="utf-8", errors="replace")
         env = {k: v for k, v in os.environ.items() if not k.startswith("LLAMA_")}
         t0 = time.time()
@@ -427,9 +435,9 @@ class VramSampler:
 # ------------------------------------------------------------------ run
 def request_body(label, msgs, max_tokens, tools=None, cache_prompt=True):
     body = {"model": label, "messages": msgs, "temperature": TEMPERATURE, "seed": SEED,
-            "max_tokens": max_tokens, "stream": False, "cache_prompt": cache_prompt}
+            "max_tokens": max_tokens * 4 if THINK else max_tokens, "stream": False, "cache_prompt": cache_prompt}
     # Qwen3.5 thinks by default; Lemon's default is thinking off (settings.think = false).
-    body["chat_template_kwargs"] = {"enable_thinking": False}
+    body["chat_template_kwargs"] = {"enable_thinking": THINK}
     if tools:
         body["tools"] = tools
     return body
@@ -464,6 +472,10 @@ def one(srv, label, msgs, max_tokens, tools=None, cache_prompt=True):
 
 
 def cmd_run(a):
+    global THINK, TEMPERATURE
+    THINK = a.think
+    if a.temperature is not None:
+        TEMPERATURE = a.temperature
     day = a.date or dt.date.today().isoformat()
     out_dir = os.path.join(EVAL, "results", day)
     os.makedirs(out_dir, exist_ok=True)
@@ -474,7 +486,7 @@ def cmd_run(a):
         items = [i for i in items if i["id"] in keep or i["cat"] in keep]
     vram = VramSampler()
     log_path = os.path.join(a.log_dir or out_dir, a.label + ".server.log")
-    srv = Server(a.engine, a.model, a.ctx, a.cpu, a.n_cpu_moe, log_path)
+    srv = Server(a.engine, a.model, a.ctx, a.cpu, a.n_cpu_moe, log_path, (a.extra or "").split())
     print(f"[{a.label}] ready in {srv.load_s}s  {' '.join(srv.args[6:])}", flush=True)
     recs = {}
     try:
@@ -486,7 +498,7 @@ def cmd_run(a):
                   f"{rec.get('gen_tps', '-')} tok/s {'; '.join(rec['auto']['notes'])[:100]}", flush=True)
         speed = {}
         # "8k" probe: 8192 tokens, or as close as the tier context allows.
-        for target in ([] if a.no_speed else [2048, min(8192, a.ctx - 512)]):
+        for target in ([] if a.no_speed else [2048, min(8192, a.ctx - 1024)]):
             r = one(srv, a.label, speed_prompt(target), 128, cache_prompt=False)
             speed[str(target)] = {k: r.get(k) for k in ("prompt_tokens", "prompt_tps", "gen_tps", "ttft_ms", "wall_s", "error")}
             print(f"[{a.label}] speed {target}: {speed[str(target)]}", flush=True)
@@ -495,7 +507,7 @@ def cmd_run(a):
         srv.stop()
         v = vram.stop()
     res = {"label": a.label, "model": os.path.basename(a.model), "ctx": a.ctx, "cpu": a.cpu, "n_cpu_moe": a.n_cpu_moe,
-           "engine_args": srv.args[6:-2], "load_s": srv.load_s, "seed": SEED, "temperature": TEMPERATURE,
+           "engine_args": srv.args[6:-2], "load_s": srv.load_s, "seed": SEED, "temperature": TEMPERATURE, "think": THINK,
            "set_version": json.loads(open(SET, encoding="utf-8").readline())["version"],
            "vram": v, "ram_peak_ws_mib": peak_ws, "ram_peak_commit_mib": peak_commit,
            "speed": speed, "items": recs, "date": day}
@@ -554,6 +566,7 @@ def aggregate(res, items):
         "cjk_items": sum(1 for p in pur if p["cjk"]), "latin_punct": sum(p["latin_punct"] for p in pur),
         "gen_tps_med": med(gen), "ttft_med_ms": med(ttft),
         "errors": sum(1 for r in recs if r.get("error")),
+        "cut_off": sum(1 for r in recs if r.get("finish_reason") == "length"),
     }
 
 
@@ -587,14 +600,14 @@ def cmd_summary(a):
         g = aggregate(res, items)
         c = g["cats"]
         rows.append(f"| {res['label']} | **{g['mean']}** | " + " | ".join(str(c[k]) for k in CATS) +
-                    f" | {g['purity_ok']} ({g['cjk_items']} CJK) | {g['tool_acc']} / {g['tool_valid']} | {g['gen_tps_med']} | {g['ttft_med_ms']} | {v.get('used_mib', '-')} | {res.get('ram_peak_ws_mib', '-')} |")
+                    f" | {g['purity_ok']} ({g['cjk_items']} CJK) | {g['cut_off']} | {g['tool_acc']} / {g['tool_valid']} | {g['gen_tps_med']} | {g['ttft_med_ms']} | {v.get('used_mib', '-')} | {res.get('ram_peak_ws_mib', '-')} |")
     md = [f"# Lemon WP5 Arabic evaluation — {os.path.basename(os.path.abspath(a.dir))}", "",
           f"Set `tests/eval/arabic-120.jsonl` (120 items), seed {SEED}, temperature {TEMPERATURE}, thinking off, Lemon's chat args "
           "(Vulkan llama-server b12823, flash attention, KV q8_0, tier context). Scores 0–3 (auto checks, overridden by the judge in "
           "`tests/eval/manual-scores.json`).", "",
           "## Quality", "",
-          "| model | mean | " + " | ".join(CATS) + " | purity ok | tool acc / valid JSON | tok/s (median) | TTFT ms (median) | VRAM MiB | RAM peak MiB |",
-          "|" + "---|" * (len(CATS) + 8), *rows, "",
+          "| model | mean | " + " | ".join(CATS) + " | purity ok | cut off | tool acc / valid JSON | tok/s (median) | TTFT ms (median) | VRAM MiB | RAM peak MiB |",
+          "|" + "---|" * (len(CATS) + 9), *rows, "",
           "## Speed (`timings`: prompt tok/s / gen tok/s / TTFT ms)", "",
           "| run | ctx | device | load s | 2k prompt | 8k prompt | VRAM MiB | RAM peak MiB |", "|---|---|---|---|---|---|---|---|", *speed_rows, ""]
     with open(os.path.join(a.dir, "SUMMARY.md"), "w", encoding="utf-8", newline="\n") as f:
@@ -613,8 +626,11 @@ def main():
     r.add_argument("--cpu", action="store_true")
     r.add_argument("--n-cpu-moe", type=int)
     r.add_argument("--only")
+    r.add_argument("--extra", help='more llama-server args, e.g. "--cache-ram 1024"')
     r.add_argument("--speed-only", action="store_true")
     r.add_argument("--no-speed", action="store_true")
+    r.add_argument("--temperature", type=float, help=f"default {TEMPERATURE} (Lemon's default)")
+    r.add_argument("--think", action="store_true", help="thinking on (max_tokens x4)")
     r.add_argument("--date")
     r.add_argument("--log-dir")
     s = sub.add_parser("score")
