@@ -9,8 +9,9 @@
 //! Model ids at run time are the bare `.gguf` file names, so an installed
 //! file is matched to its entry by name ([`by_file`]).
 //!
-//! Tiers and the starter flag are provisional until the Arabic evaluation
-//! (WP5) picks them.
+//! The starter flag, the Arabic ratings, the `tools` flags and the tiers come
+//! from the Arabic evaluation (WP5, `tests/eval/`, results in
+//! `tests/eval/results/2026-11-28/SUMMARY.md`).
 
 use serde::Serialize;
 
@@ -60,9 +61,13 @@ pub struct CatalogEntry {
     pub thinking: bool,
     /// Recommended context length for this model's tier.
     pub ctx: u32,
-    /// Shipped in the Store package (`<exe dir>\models\starter\`); WP5 decides.
+    /// Shipped in the Store package (`<exe dir>\models\starter\`); picked by WP5.
     pub starter: bool,
-    /// Our rough Arabic rating for the UI ("good" | "ok" | "weak"), not a benchmark.
+    /// Tool calls reliable enough for the experimental Kiwi tools (WP8): at least
+    /// 90 % right tool with right arguments in WP5, and no claimed actions without a call.
+    pub tools: bool,
+    /// Our Arabic rating for the UI ("good" | "ok" | "weak"), from WP5's mean score
+    /// (good >= 2.6, ok >= 2.2, weak below; 0-3 scale).
     pub arabic: &'static str,
     pub licence: &'static str,
     pub licence_url: &'static str,
@@ -118,6 +123,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: true,
         ctx: 8192,
         starter: false,
+        tools: false,
         arabic: "weak",
         licence: APACHE,
         licence_url: QWEN_LICENCE,
@@ -142,13 +148,14 @@ pub const CATALOG: &[CatalogEntry] = &[
         moe: false,
         thinking: true,
         ctx: 8192,
-        starter: true,
-        arabic: "ok",
+        starter: false,
+        tools: false,
+        arabic: "weak",
         licence: APACHE,
         licence_url: QWEN_LICENCE,
         desc: Text {
-            ar: "صغير وسريع ويعمل على أي جهاز، مناسب للأسئلة اليومية والكتابة القصيرة.",
-            en: "Small and fast, runs on any computer; fine for everyday questions and short writing.",
+            ar: "صغير جدًا وسريع، للأجهزة الضعيفة جدًا؛ عربيته محدودة وقد يخلط لغات أخرى في الرد.",
+            en: "Very small and fast, for very weak computers; limited Arabic and may mix in other languages.",
         },
     },
     CatalogEntry {
@@ -168,12 +175,13 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: true,
         ctx: 8192,
         starter: false,
+        tools: true,
         arabic: "ok",
         licence: APACHE,
         licence_url: QWEN_LICENCE,
         desc: Text {
-            ar: "أفضل اختيار لجهاز بذاكرة \u{2066}8 GB\u{2069}: سريع، يفهم العربية جيدًا، ويدعم وضع التفكير.",
-            en: "The best pick for an 8 GB computer: fast, understands Arabic well and supports thinking mode.",
+            ar: "نموذج متوسط يدعم وضع التفكير ويجيد الإجابة من المستندات؛ أبطأ على المعالج من Gemma 4 E2B.",
+            en: "A mid-size model with thinking mode, good at answering from documents; slower on the CPU than Gemma 4 E2B.",
         },
     },
     CatalogEntry {
@@ -193,12 +201,13 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: true,
         ctx: 16384,
         starter: false,
+        tools: false,
         arabic: "good",
         licence: APACHE,
         licence_url: QWEN_LICENCE,
         desc: Text {
-            ar: "أفضل توازن بين الجودة والسرعة لجهاز بذاكرة \u{2066}16 GB\u{2069} أو كرت شاشة \u{2066}8 GB\u{2069}، وعربيته جيدة.",
-            en: "The best balance of quality and speed for a 16 GB computer or an 8 GB graphics card; good Arabic.",
+            ar: "نموذج أكبر بوضع تفكير ودقة جيدة، يناسب كرت شاشة \u{2066}8 GB\u{2069}؛ بطيء على المعالج وحده.",
+            en: "A larger model with thinking mode and good accuracy, for an 8 GB graphics card; slow on the CPU alone.",
         },
     },
     CatalogEntry {
@@ -217,13 +226,14 @@ pub const CATALOG: &[CatalogEntry] = &[
         moe: false,
         thinking: false,
         ctx: 8192,
-        starter: false,
-        arabic: "ok",
+        starter: true,
+        tools: true,
+        arabic: "good",
         licence: APACHE,
         licence_url: GEMMA_LICENCE,
         desc: Text {
-            ar: "أصغر Gemma 4 من Google، مصمم للأجهزة الضعيفة ويدعم لغات كثيرة.",
-            en: "Google's smallest Gemma 4, made for weak computers, in many languages.",
+            ar: "النموذج المرفق مع Lemon: عربيته جيدة وسريع على أي جهاز، ويعمل بلا إنترنت من أول تشغيل.",
+            en: "The model that comes with Lemon: good Arabic and fast on any computer; works offline from the first start.",
         },
     },
     CatalogEntry {
@@ -243,12 +253,13 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         ctx: 16384,
         starter: false,
+        tools: false,
         arabic: "good",
         licence: APACHE,
         licence_url: GEMMA_LICENCE,
         desc: Text {
-            ar: "نموذج Google الخفيف لجهاز بذاكرة \u{2066}16 GB\u{2069}، كتابته طبيعية وعربيته جيدة.",
-            en: "Google's light model for a 16 GB computer; natural writing and good Arabic.",
+            ar: "أكبر من النموذج المرفق ومعرفته أوسع قليلًا، والأفضل مع كرت شاشة؛ بطيء على المعالج وحده.",
+            en: "Larger than the bundled model with slightly wider knowledge, best with a graphics card; slow on the CPU alone.",
         },
     },
     CatalogEntry {
@@ -268,6 +279,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         ctx: 32768,
         starter: false,
+        tools: true,
         arabic: "good",
         licence: APACHE,
         licence_url: GEMMA_LICENCE,
@@ -293,6 +305,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         thinking: false,
         ctx: 8192,
         starter: false,
+        tools: false,
         arabic: "good",
         licence: "MIT",
         licence_url: MIT_BGE,
@@ -314,7 +327,7 @@ pub fn by_file(file: &str) -> Option<&'static CatalogEntry> {
         .find(|e| e.model.file.eq_ignore_ascii_case(file))
 }
 
-/// The provisional starter model (WP5 decides; WP9 bundles it).
+/// The starter model (picked by WP5; WP9 bundles it).
 pub fn starter() -> Option<&'static CatalogEntry> {
     CATALOG.iter().find(|e| e.starter)
 }
@@ -366,26 +379,35 @@ pub struct Recommendation {
     pub ctx: u32,
 }
 
-/// Provisional tier defaults (WP5 replaces them with measured picks):
-/// under 7 GiB RAM → Qwen3.5 2B; 8 GB → Qwen3.5 4B at 8k; 16 GB → Qwen3.5 9B
-/// at 16k; 32 GB or more → Gemma 4 26B-A4B at 32k. A discrete card with
-/// 7 GiB or more holds the 9B fully, so it lifts the smaller tiers to it.
+/// Tier defaults measured by WP5 (`tests/eval/results/2026-11-28/SUMMARY.md`,
+/// RTX 2070 8 GB, i9-10900; CPU runs with 4 threads):
+/// - Gemma 4 E2B, the bundled starter, on every tier: the best mean score of
+///   the models that run well on the CPU (2.8 of 3, no Chinese/English drift,
+///   about 15 tok/s on 4 threads). Qwen3.5 4B/9B and Gemma 4 E4B scored no
+///   higher and run 2-3x slower on the CPU (4-8 tok/s).
+/// - Gemma 4 26B-A4B at 32k with 28 GiB of RAM or more AND a discrete card with
+///   7 GiB or more: the best score (2.9, tool calls 100 %) at about 18 tok/s with
+///   the experts on the CPU (`-ngl auto` fits them). On the CPU alone it makes
+///   6 tok/s and needs over 2 min for a 2k-token prompt, so not without a card.
 pub fn recommend(ram_bytes: u64, vram_mib: u64) -> Recommendation {
     const GIB: u64 = 1024 * 1024 * 1024;
-    let (tier, id) = match ram_bytes {
-        r if r < 7 * GIB => ("4", "qwen3.5-2b"),
-        r if r < 14 * GIB => ("8", "qwen3.5-4b"),
-        r if r < 28 * GIB => ("16", "qwen3.5-9b"),
-        _ => ("32", "gemma-4-26b-a4b"),
+    let tier = match ram_bytes {
+        r if r < 7 * GIB => "4",
+        r if r < 14 * GIB => "8",
+        r if r < 28 * GIB => "16",
+        _ => "32",
     };
-    let id = if vram_mib >= 7 * 1024 && matches!(tier, "4" | "8") {
-        "qwen3.5-9b"
+    let id = if tier == "32" && vram_mib >= 7 * 1024 {
+        "gemma-4-26b-a4b"
     } else {
-        id
+        STARTER_ID
     };
     let ctx = by_id(id).map_or(8192, |e| e.ctx);
     Recommendation { tier, id, ctx }
 }
+
+/// Catalog id of the bundled starter model.
+const STARTER_ID: &str = "gemma-4-e2b";
 
 #[cfg(test)]
 mod tests {
@@ -430,12 +452,33 @@ mod tests {
             }
         }
         // Windows reports a little less than the installed RAM.
-        assert_eq!(recommend(15_900_000_000, 0).id, "qwen3.5-9b");
-        assert_eq!(recommend(8 * GIB - 300_000_000, 0).id, "qwen3.5-4b");
-        assert_eq!(recommend(4 * GIB, 0).id, "qwen3.5-2b");
+        assert_eq!(recommend(15_900_000_000, 0).tier, "16");
+        assert_eq!(recommend(8 * GIB - 300_000_000, 0).tier, "8");
+        assert_eq!(recommend(4 * GIB, 0).tier, "4");
+        // The starter everywhere, except 32 GB with a real graphics card.
+        for (ram, vram) in [
+            (4, 0),
+            (8, 0),
+            (8, 8220),
+            (16, 0),
+            (16, 8220),
+            (64, 0),
+            (64, 6144),
+        ] {
+            assert_eq!(
+                recommend(ram * GIB, vram).id,
+                STARTER_ID,
+                "{ram} GB, {vram} MiB"
+            );
+        }
+        assert_eq!(
+            recommend(32 * GIB - 400_000_000, 8220).id,
+            "gemma-4-26b-a4b"
+        );
         assert_eq!(recommend(64 * GIB, 8220).tier, "32");
-        assert_eq!(recommend(8 * GIB, 8220).id, "qwen3.5-9b");
-        assert_eq!(recommend(16 * GIB, 0).ctx, 16384);
+        assert_eq!(recommend(64 * GIB, 8220).ctx, 32768);
+        assert_eq!(recommend(16 * GIB, 0).ctx, 8192);
+        assert_eq!(starter().unwrap().id, STARTER_ID);
     }
 
     #[test]
