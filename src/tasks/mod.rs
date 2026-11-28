@@ -241,12 +241,27 @@ pub trait Env: Send + Sync {
     -> BoxFut<'a, Prepared>;
 }
 
-/// A task's cards: the stream's card with a long timeout.
-struct TaskConfirm(StreamConfirm);
+/// A task's cards: the stream's card with a long timeout. Once answered, the
+/// card leaves the task at once (the tool may run for minutes after it).
+struct TaskConfirm {
+    stream: StreamConfirm,
+    task: Arc<Mutex<TaskFile>>,
+    dir: PathBuf,
+}
 
 impl Confirm for TaskConfirm {
     fn ask(&self, card: Value) -> BoxFut<'_, bool> {
-        self.0.ask_for(card, CARD_TIMEOUT)
+        Box::pin(async move {
+            let answer = self.stream.ask_for(card, CARD_TIMEOUT).await;
+            let mut t = lock(&self.task);
+            if t.status == Status::Waiting {
+                t.status = Status::Running;
+            }
+            t.pending = None;
+            t.updated = now();
+            let _ = save(&self.dir, &t);
+            answer
+        })
     }
 }
 
@@ -588,7 +603,11 @@ impl Runner {
                 return;
             }
             let (tx, rx) = mpsc::channel::<Value>(64);
-            let confirm: Arc<dyn Confirm> = Arc::new(TaskConfirm(StreamConfirm(tx.clone())));
+            let confirm: Arc<dyn Confirm> = Arc::new(TaskConfirm {
+                stream: StreamConfirm(tx.clone()),
+                task: task.clone(),
+                dir: self.dir.clone(),
+            });
             let prepared = match self.env.prepare(&snapshot, confirm).await {
                 Ok(p) => p,
                 Err(e) => {
@@ -613,11 +632,12 @@ impl Runner {
             let step_tainted = prepared.ctx.tainted.load(Ordering::SeqCst);
             drop(tx);
             drop(prepared);
-            let (text, trace) = collector.await.unwrap_or_default();
+            let (text, trace, tools_ran) = collector.await.unwrap_or_default();
             match r {
                 None => return self.end(task, Status::Cancelled),
                 Some(Err(e)) => {
-                    if chatting() && retries < MAX_RETRIES {
+                    // A retry replays the step: only when no tool ran in it (never run a command twice).
+                    if chatting() && retries < MAX_RETRIES && tools_ran == 0 {
                         retries += 1;
                         lock(task).note("the model was busy with your chat; this step runs again");
                         self.store(task);
@@ -657,14 +677,15 @@ impl Runner {
 }
 
 /// Reads one step's events into the task (log, open card); returns the step's
-/// text and its `tool_trace` messages.
+/// text, its `tool_trace` messages and how many tool results it had.
 async fn collect(
     mut rx: mpsc::Receiver<Value>,
     task: Arc<Mutex<TaskFile>>,
     dir: PathBuf,
-) -> (String, Vec<Value>) {
+) -> (String, Vec<Value>, usize) {
     let mut text = String::new();
     let mut trace = Vec::new();
+    let mut tools_ran = 0;
     while let Some(ev) = rx.recv().await {
         let kind = ev.get("type").and_then(Value::as_str).unwrap_or_default();
         let mut t = lock(&task);
@@ -684,6 +705,7 @@ async fn collect(
                 true
             }
             "tool_result" => {
+                tools_ran += 1;
                 t.status = Status::Running;
                 t.pending = None;
                 let name = ev.get("name").and_then(Value::as_str).map(String::from);
@@ -718,7 +740,7 @@ async fn collect(
             let _ = save(&dir, &t);
         }
     }
-    (text, trace)
+    (text, trace, tools_ran)
 }
 
 // ---------- the app's runner ----------

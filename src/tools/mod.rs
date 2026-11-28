@@ -22,6 +22,7 @@
 //! With it come the document tools of [`docs`] (questions over a folder,
 //! compare two files, PDF text by page, PDF tables to a new .xlsx).
 
+pub mod code;
 pub mod docs;
 pub mod instafind;
 pub mod pc;
@@ -30,7 +31,6 @@ pub mod reminder;
 pub mod screen;
 pub mod tafqit;
 pub mod write;
-pub mod code;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -878,6 +878,7 @@ async fn execute_with(
     };
     match outcome {
         Ok(done) => {
+            code::note_result(&ctx.conversation_id, &done.content);
             let mut ui = done.ui;
             ui["type"] = json!("tool_result");
             ui["id"] = json!(call.id);

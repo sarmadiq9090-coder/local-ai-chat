@@ -83,6 +83,7 @@ impl Env for AppEnv {
                         history_tainted: task.tainted || code::history_tainted(&task.messages),
                         data_dir: s.paths.data_dir.clone(),
                         lemon: super::tools::lemon_markers(s),
+                        seen_data: Default::default(),
                     },
                 )));
             }

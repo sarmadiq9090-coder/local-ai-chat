@@ -199,6 +199,7 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
                 history_tainted,
                 data_dir: s.paths.data_dir.clone(),
                 lemon: lemon_markers(&s),
+                seen_data: Default::default(),
             },
         )
     });

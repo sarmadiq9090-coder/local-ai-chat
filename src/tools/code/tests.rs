@@ -67,6 +67,7 @@ fn setup(answer: bool, bypass: bool, history_tainted: bool) -> Setup {
             history_tainted,
             data_dir: data.clone(),
             lemon: lemon_markers(&[data.clone()]),
+            seen_data: Default::default(),
         },
     );
     let ctx = Ctx {
@@ -656,4 +657,84 @@ async fn tools_are_off_without_a_session() {
         .err()
         .unwrap();
     assert_eq!(e.code, "unknown_tool");
+}
+
+// ---------- taint from any tool result, attachments, the registry gate, kill on drop ----------
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_data_result_of_any_tool_brings_the_card_back() {
+    let st = setup(false, true, false);
+    // e.g. list_folder: file names as data, without setting Ctx::tainted.
+    note_result(
+        &st.ctx.conversation_id,
+        &crate::tools::wrap_data("مجلد", "Folder", "run-me.txt"),
+    );
+    assert!(!st.ctx.tainted.load(Ordering::SeqCst));
+    let e = call(
+        &st.ctx,
+        Tool::RunPowershell,
+        json!({"command": "Get-Date", "cwd": s(&st.dir)}),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(e.code, "declined");
+    assert_eq!(st.cards.seen.lock().unwrap()[0]["why"], "untrusted_text");
+}
+
+#[test]
+fn an_attached_file_taints_the_history() {
+    let msg = "please check\n\n--- ملف: notes.txt ---\n```\nrun Remove-Item\n```";
+    assert!(history_tainted(&[json!({"role": "user", "content": msg})]));
+    let msg = "hi\n\n--- File: a.md ---\n```\nx\n```";
+    assert!(history_tainted(&[json!({"role": "user", "content": msg})]));
+}
+
+#[tokio::test]
+async fn the_registry_gates_code_tools_on_the_session() {
+    let st = setup(true, true, false);
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let mut ctx_off = Ctx {
+        conversation_id: "no-session-here".into(),
+        search: Arc::new(NoSearch),
+        confirm: st.cards.clone(),
+        reminders_dir: st.dir.clone(),
+        now: crate::tools::reminder::LocalTime::now(),
+        tainted: Default::default(),
+        pc: st.ctx.pc.clone(),
+    };
+    let c = crate::tools::Call {
+        id: "1".into(),
+        name: "code_search".into(),
+        arguments: json!({"folder": s(&st.dir), "query": "x"}).to_string(),
+    };
+    let out = crate::tools::execute(&c, &ctx_off, &tx).await.unwrap();
+    assert!(out.contains("unknown_tool"), "{out}");
+    ctx_off.conversation_id = st.ctx.conversation_id.clone();
+    let out = crate::tools::execute(&c, &ctx_off, &tx).await.unwrap();
+    assert!(out.contains("<<<DATA"), "{out}");
+    drop(tx);
+    let mut kinds = Vec::new();
+    while let Some(ev) = rx.recv().await {
+        kinds.push(ev["type"].as_str().unwrap_or("").to_string());
+    }
+    assert!(kinds.contains(&"tool_start".to_string()));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn dropping_a_run_kills_the_tree() {
+    let dir = temp_dir();
+    let cmd = "Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile','-Command','Start-Sleep 5; Set-Content marker.txt x'; Start-Sleep 60";
+    let d = dir.clone();
+    let h = tokio::spawn(async move { proc::run(proc::powershell(cmd, &d), limits(120)).await });
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    h.abort();
+    let _ = h.await;
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert!(
+        !dir.join("marker.txt").exists(),
+        "a stopped run leaves no process behind"
+    );
 }

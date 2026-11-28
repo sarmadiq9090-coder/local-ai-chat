@@ -355,3 +355,41 @@ fn a_task_from_a_turn_with_unknown_history_starts_tainted() {
     clean.tainted.store(true, Ordering::SeqCst);
     assert!(tool::turn_tainted(&clean), "untrusted text in this turn");
 }
+
+#[tokio::test]
+async fn an_answered_card_leaves_the_task_at_once() {
+    let dir = temp_dir();
+    let (r, _, _) = runner(Vec::new());
+    let t = r.create("goal", "m.gguf", false).unwrap();
+    let task = Arc::new(Mutex::new(load(&r.dir, &t.id).unwrap()));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let confirm = Arc::new(TaskConfirm {
+        stream: StreamConfirm(tx),
+        task: task.clone(),
+        dir: dir.clone(),
+    });
+    let c2 = confirm.clone();
+    let waiting = tokio::spawn(async move {
+        c2.ask(json!({"name": "run_powershell", "command": "Get-Date"}))
+            .await
+    });
+    let ev = rx.recv().await.unwrap();
+    {
+        let mut t = task.lock().unwrap();
+        t.status = Status::Waiting;
+        t.pending = Some(ev.clone());
+    }
+    assert!(crate::tools::answer(
+        ev["confirm_id"].as_str().unwrap(),
+        true
+    ));
+    assert!(waiting.await.unwrap().unwrap());
+    let t = task.lock().unwrap().clone();
+    assert_eq!(
+        t.status,
+        Status::Running,
+        "the tool runs now; the card is gone"
+    );
+    assert!(t.pending.is_none());
+    assert!(load(&dir, &t.id).unwrap().pending.is_none(), "saved too");
+}

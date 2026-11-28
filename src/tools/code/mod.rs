@@ -35,7 +35,7 @@ pub mod search;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -194,6 +194,9 @@ pub struct Session {
     pub data_dir: PathBuf,
     /// Lemon's own folders, exe and process names, lower case ([`lemon_markers`]).
     pub lemon: Vec<String>,
+    /// A tool result of this turn held untrusted text ([`note_result`]); also
+    /// covers tools that do not set `Ctx::tainted` (file names, other features' tools).
+    pub seen_data: Arc<AtomicBool>,
 }
 
 static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<Session>>>> =
@@ -227,19 +230,35 @@ pub fn session(conversation_id: &str) -> Option<Arc<Session>> {
     sessions().get(conversation_id).cloned()
 }
 
+/// Called by `execute_with` for every finished tool call: a result with the data
+/// markers of [`wrap_data`] (file names, file text, web pages…) taints the turn
+/// for the coding tools' bypass.
+pub fn note_result(conversation_id: &str, content: &str) {
+    if content.contains("<<<DATA")
+        && let Some(s) = session(conversation_id)
+    {
+        s.seen_data.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A user message with an attached file (chat.js `withAttachments`: `--- ملف: name ---`).
+fn has_attachment(text: &str) -> bool {
+    text.contains("\n\n--- ملف: ") || text.contains("\n\n--- File: ")
+}
+
 /// Untrusted text already in the history: a tool result or message with the data
-/// markers of [`wrap_data`] (file, web page, command output…) or an image (a
-/// screenshot). Such text may carry injected instructions from an earlier turn.
+/// markers of [`wrap_data`] (file, web page, command output…), an attached file
+/// or an image (a screenshot). Such text may carry injected instructions from an earlier turn.
 pub fn history_tainted(messages: &[Value]) -> bool {
     messages.iter().any(|m| {
         let c = m.get("content");
         match c {
-            Some(Value::String(s)) => s.contains("<<<DATA"),
+            Some(Value::String(s)) => s.contains("<<<DATA") || has_attachment(s),
             Some(Value::Array(parts)) => parts.iter().any(|p| {
                 p.get("type").and_then(Value::as_str) == Some("image_url")
                     || p.get("text")
                         .and_then(Value::as_str)
-                        .is_some_and(|t| t.contains("<<<DATA"))
+                        .is_some_and(|t| t.contains("<<<DATA") || has_attachment(t))
             }),
             _ => false,
         }
@@ -585,7 +604,9 @@ async fn guarded_run(
     if let Some(e) = refuse(&r.text, r.s) {
         return Err(e);
     }
-    let tainted = r.ctx.tainted.load(Ordering::SeqCst) || r.s.history_tainted;
+    let tainted = r.ctx.tainted.load(Ordering::SeqCst)
+        || r.s.history_tainted
+        || r.s.seen_data.load(Ordering::SeqCst);
     let is_risky = risky(&r.text);
     let card = needs_card(r.s.bypass, tainted, is_risky);
     if card {

@@ -577,8 +577,9 @@ folders, Lemon's own data).
 Approval of `run_powershell` / `run_code`: a card `{type: "tool_confirm", name, command | language +
 code, cwd, timeout_s, why?}` unless `kiwi_code_no_ask` is on. Even then a card (with `why`:
 `"untrusted_text"` or `"risky"`) when the turn already holds text from a file, a web page, the screen
-or a command's output (`Ctx.tainted`, set by these tools' own results too), when the history holds
-such text (`<<<DATA` blocks or images), or when the command looks encoded or downloads (`-enc`, `iex`,
+or a command's output (`Ctx.tainted`, set by these tools' own results too, or any tool result of the
+turn with `<<<DATA` blocks, e.g. file names), when the history holds such text (`<<<DATA` blocks,
+an attached file `--- ملف: name ---`, or images), or when the command looks encoded or downloads (`-enc`, `iex`,
 `iwr`, `curl`, `FromBase64String`, `DownloadString`…). Refused without a card: control or bidi
 characters (`hidden_characters`), Lemon's folders, exe, process names (`lemon_itself`), shutdown or
 Lemon's PID (`closes_lemon`). Every run is written to `<data dir>\code-journal.jsonl` before
@@ -596,7 +597,8 @@ A task is a goal the chat model works on step by step with the Kiwi tools of the
 time, the rest are queued; between steps a task waits while a chat reply runs (`/engine/chat`,
 `/tools/chat`). Saved in `<data dir>\tasks\<id>.json`. On start, tasks left queued/running/waiting are
 `paused`. Cards of a task are the usual `tool_confirm` objects, kept in `pending` (status `waiting`,
-up to 24 h) and answered with `POST /tools/confirm`. A task started from a turn with untrusted text
+up to 24 h) and answered with `POST /tools/confirm` (an answered card leaves `pending` at once). A step that failed
+after a tool ran is not retried (a command never runs twice). A task started from a turn with untrusted text
 (`tainted`) always gets command cards.
 
 `Task` (list): `{id, goal, model, status: "queued"|"running"|"waiting"|"paused"|"done"|"failed"|"cancelled",

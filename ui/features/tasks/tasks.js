@@ -17,7 +17,7 @@ import strings from "./strings.js";
 registerStrings("tasks", strings);
 
 const POLL_MS = 4000;
-let btn, badge, listModal, listBody, timer;
+let btn, badge, listModal, listBox, timer;
 let tasks = [];
 const lastStatus = new Map();
 const answering = new Set();
@@ -85,18 +85,14 @@ function rowEl(task) {
     el("div", { class: "kt-actions" }, actions));
 }
 
+/** Only the list is redrawn on each poll (the new-task form keeps its text and focus). */
 function renderList() {
-  if (!listBody) return;
-  const goal = listBody.querySelector("#tk-goal");
-  const keep = goal ? goal.value : "";
-  listBody.replaceChildren(
-    newTaskForm(keep),
-    tasks.length ? el("ul", { class: "tk-list" }, tasks.map(rowEl)) : el("p", { class: "kt-note" }, t("tk_none")));
+  if (!listBox) return;
+  listBox.replaceChildren(tasks.length ? el("ul", { class: "tk-list" }, tasks.map(rowEl)) : el("p", { class: "kt-note" }, t("tk_none")));
 }
 
-function newTaskForm(value) {
+function newTaskForm() {
   const input = el("textarea", { id: "tk-goal", class: "tk-goal-input", rows: "3", dir: "auto", placeholder: t("tk_goal_placeholder") });
-  input.value = value || "";
   const start = el("button", { class: "btn primary", type: "button", onclick: async () => {
     const goal = input.value.trim();
     if (!goal) return input.focus();
@@ -115,13 +111,13 @@ function newTaskForm(value) {
 
 function openList() {
   if (listModal) return;
+  listBox = el("div", { class: "tk-list-box" });
   listModal = openModal({
     title: t("tk_title"),
     className: "tk-modal",
-    body: el("div", {}),
-    onClose: () => { listModal = null; listBody = null; },
+    body: el("div", {}, newTaskForm(), listBox),
+    onClose: () => { listModal = null; listBox = null; },
   });
-  listBody = listModal.body.firstChild;
   renderList();
   refresh();
 }
