@@ -1,6 +1,9 @@
 // imagegen.js — optional image generation (src/imagegen, /api/app/imagegen/*):
-// - «🎨 ارسم» in the composer: draws the message box's text. Off with a clear reason when the PC
-//   can't handle it; the model (with its licence) downloads on first use.
+// - «🎨 ارسم» in the composer is a mode switch (like a selected chip): on, it is highlighted with an
+//   ✕, the message box asks for a picture description, and Enter / send draws instead of chatting.
+//   The mode stays on until the user turns it off (the button, its ✕ or Esc). Turning it on checks
+//   the PC first (off with a clear reason) and downloads the model (with its licence) on first use.
+//   chat.js is not edited: capture-phase listeners on #box take Enter and the send click.
 // - While drawing, chat sending is blocked (state.streaming) and the chat's stop button cancels the
 //   drawing (state.controller); the server pauses the chat model meanwhile.
 // - Images live as files in Documents\Lemon\Images and are shown under assistant messages that
@@ -22,7 +25,7 @@ import strings from "./strings.js";
 registerStrings("imagegen", strings);
 
 const BASE = "/api/app/imagegen";
-let btn, status = null;
+let btn, status = null, drawMode = false;
 
 async function call(method, path, body, signal) {
   const res = await fetch(BASE + path, {
@@ -130,17 +133,42 @@ function downloadModel() {
 
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-/** «ارسم»: draw the composer's text into the current chat (a new chat when there is none). */
+/** Engine, hardware and model ready (downloads the model after asking); false with a message. */
+async function ready() {
+  await refresh();
+  if (!status) { toast(t("ig_err_failed", { error: "status" }), "error"); return false; }
+  if (!status.engine) { toast(t("ig_engine_missing"), "error", 6000); return false; }
+  if (status.gate.mode === "off") { showOff(status.gate.reason); return false; }
+  return status.model || downloadModel();
+}
+
+/** Draw mode on/off: the button looks selected (with ✕) and the message box asks for a picture. */
+function setMode(on) {
+  drawMode = on;
+  btn.classList.toggle("ig-on", on);
+  btn.setAttribute("aria-pressed", String(on));
+  btn.querySelector(".ig-x").hidden = !on;
+  setLabels();
+  const input = $("#input");
+  if (input) {
+    input.dataset.i18nPlaceholder = on ? "ig_placeholder" : "inputPlaceholder";
+    input.placeholder = t(input.dataset.i18nPlaceholder);
+    input.focus();
+  }
+}
+
+async function toggleMode() {
+  if (drawMode) { setMode(false); return; }
+  if (await ready()) setMode(true);
+}
+
+/** Draw the composer's text into the current chat (a new chat when there is none). */
 async function draw() {
   if (state.streaming) { toast(t("ig_busy_chat")); return; }
   const input = $("#input");
   const text = (input?.value || "").trim();
-  await refresh();
-  if (!status) { toast(t("ig_err_failed", { error: "status" }), "error"); return; }
-  if (!status.engine) { toast(t("ig_engine_missing"), "error", 6000); return; }
-  if (status.gate.mode === "off") { showOff(status.gate.reason); return; }
-  if (!status.model && !(await downloadModel())) return;
   if (!text) { toast(t("ig_need_text")); input?.focus(); return; }
+  if (!(await ready())) return;
 
   let conv = state.current;
   const isNew = !conv;
@@ -159,16 +187,17 @@ async function draw() {
   state.controller = controller;
   state.streaming = true;
   emit("streaming", true);
-  toast(t(status.gate.mode === "cpu" ? "ig_drawing_cpu" : "ig_drawing"), "info", 8000);
+  // The reply shows in the chat at once, like a normal answer, and becomes the picture.
+  const reply = { role: "assistant", model: status.entry.name, content: t(status.gate.mode === "cpu" ? "ig_drawing_cpu" : "ig_drawing") };
+  conv.messages.push(reply);
+  emit("current");
   try {
     const img = await call("POST", "/generate", { prompt: text, model: state.model || "" }, controller.signal);
-    conv.messages.push({
-      role: "assistant", model: status.entry.name, content: t("ig_caption", { prompt: text }),
-      images: [{ file: img.file, prompt: img.prompt }],
-    });
+    reply.content = t("ig_caption", { prompt: text });
+    reply.images = [{ file: img.file, prompt: img.prompt }];
   } catch (e) {
-    if (e.name !== "AbortError") toast(errorText(e), "error", 8000);
-    else conv.messages.push({ role: "assistant", model: status.entry.name, content: "", stopped: true });
+    if (e.name === "AbortError") Object.assign(reply, { content: "", stopped: true });
+    else Object.assign(reply, { content: "", error: errorText(e) });
   } finally {
     state.controller = null;
     state.streaming = false;
@@ -209,9 +238,22 @@ function decorate() {
 }
 
 function setLabels() {
-  btn.title = t("ig_button_tip");
-  btn.setAttribute("aria-label", t("ig_button_tip"));
+  const tip = t(drawMode ? "ig_mode_off_tip" : "ig_button_tip");
+  btn.title = tip;
+  btn.setAttribute("aria-label", tip);
   btn.querySelector(".ig-btn-label").textContent = t("ig_button");
+}
+
+/** In draw mode, Enter in the message box and the send button draw (not while a reply runs:
+ *  the send button is then the stop button and chat.js keeps it). */
+function intercept(box) {
+  const take = e => { e.preventDefault(); e.stopImmediatePropagation(); draw(); };
+  box.addEventListener("keydown", e => {
+    if (drawMode && !state.streaming && e.target.id === "input" && e.key === "Enter" && !e.shiftKey && !e.isComposing) take(e);
+  }, true);
+  box.addEventListener("click", e => {
+    if (drawMode && !state.streaming && e.target.closest?.("#send")) take(e);
+  }, true);
 }
 
 // ---------- the Kiwi tool ----------
@@ -234,17 +276,24 @@ export default {
     });
     const row = $("#box .box-row");
     if (row) {
-      btn = el("button", { class: "icon-btn round ig-btn", type: "button" },
-        el("span", { "aria-hidden": "true" }, "🎨"), el("span", { class: "ig-btn-label" }));
+      btn = el("button", { class: "icon-btn round ig-btn", type: "button", "aria-pressed": "false" },
+        el("span", { "aria-hidden": "true" }, "🎨"), el("span", { class: "ig-btn-label" }),
+        el("span", { class: "ig-x", "aria-hidden": "true", hidden: true }, "✕"));
       setLabels();
       on("language", setLabels);
-      btn.addEventListener("click", draw);
+      btn.addEventListener("click", toggleMode);
       row.querySelector(".spacer")?.before(btn);
+      intercept($("#box"));
     }
     const list = $("#list");
     if (list) new MutationObserver(decorate).observe(list, { childList: true });
   },
   async start() {
     await refresh();
+  },
+  onEscape() {
+    if (!drawMode) return false;
+    setMode(false);
+    return true;
   },
 };
