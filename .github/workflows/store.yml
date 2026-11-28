@@ -7,11 +7,19 @@ name: store
 # `store-package` is what goes to Partner Center. The identity comes from
 # packaging/msix/identity.json; while it has a TODO, the TEST identity is used
 # and the run says so (the Store would refuse that package).
-# Run by hand (Actions > store > Run workflow); it is not tied to a release.
+# Run by hand (Actions > store > Run workflow), or by a pull request touching the package.
 # The listing screenshots (`store-screenshots`) are not produced here yet.
 
 on:
   workflow_dispatch:
+  # Also on pull requests that touch the package, so the install test runs on a clean
+  # runner (it needs admin to trust the test certificate) before a release.
+  pull_request:
+    paths:
+      - 'packaging/msix/**'
+      - '.github/workflows/store.yml'
+      - 'src/store.rs'
+      - 'src/engine/catalog.rs'
 
 permissions:
   contents: read
