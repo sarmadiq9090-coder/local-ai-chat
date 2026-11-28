@@ -1,13 +1,12 @@
-//! Local HTTP server: embedded UI + JSON API + Ollama passthrough.
+//! Local HTTP server: embedded UI + JSON API.
 //!
 //! Routes:
-//! - `/api/app/*`    app endpoints, one file per feature in `routes/` (merged in `routes/mod.rs`)
-//! - `/api/ollama/*` forwarded to Ollama (see `ollama_proxy`)
+//! - `/api/app/*`    app endpoints, one file per feature in `routes/` (merged in `routes/mod.rs`);
+//!   models and chat for both local backends are under `/api/app/engine/*`
 //! - everything else: embedded static UI files (see `assets`)
 
 mod assets;
 mod guard;
-mod ollama_proxy;
 mod routes;
 
 use std::sync::{Arc, mpsc};
@@ -77,8 +76,9 @@ pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow:
         paths,
     };
 
-    // Start Ollama in the background so it is usually ready by the time the UI asks.
-    {
+    // Ollama users: start Ollama in the background so it is usually ready by the
+    // time the UI asks. The bundled engine starts on the first chat instead.
+    if state.settings.read().await.engine == "ollama" {
         let state = state.clone();
         tokio::spawn(async move {
             let url = state.ollama_url().await;
@@ -90,6 +90,8 @@ pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow:
         let state = state.clone();
         tokio::spawn(async move {
             state.system_info().await;
+            // GPUs as the engine sees them (first-run screen, catalog tiers).
+            state.engines.llama.devices().await;
         });
     }
 
@@ -103,7 +105,6 @@ pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow:
             // Extractor rejections (bad JSON, 413…) → `{"error"}` (see error.rs).
             routes::router().layer(middleware::from_fn(crate::error::json_errors)),
         )
-        .nest("/api/ollama", ollama_proxy::router())
         .fallback(assets::serve)
         // Chats resend attachments with the whole history; the 2 MB default is too small.
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))

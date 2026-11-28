@@ -93,6 +93,14 @@ pub struct Settings {
     /// Stop the local engine after this many minutes without a request, to free
     /// RAM/VRAM (default 10; 0 = never).
     pub idle_unload_minutes: u32,
+    /// Local backend: "llama" (the bundled engine, default) or "ollama" (the
+    /// user's Ollama). Unknown values become "llama". A 2.x settings file with a
+    /// chosen model but no `engine` field is an Ollama user: "ollama" (`load`).
+    pub engine: String,
+    /// Top-level mode: "local" (on this device, default) or "online" (web tabs).
+    pub mode: String,
+    /// The first-run screen was shown and closed.
+    pub firstrun_done: bool,
     /// Not stored: true while settings.json holds no `language` (the first-run
     /// default is in use). GET /settings reports it so the UI can keep the language
     /// an existing user already had; any save stores `language` and clears it.
@@ -119,6 +127,9 @@ impl Default for Settings {
             digits: "latn".into(),
             auto_update: true,
             idle_unload_minutes: 10,
+            engine: "llama".into(),
+            mode: "local".into(),
+            firstrun_done: false,
             language_unsaved: false,
         }
     }
@@ -216,8 +227,16 @@ impl Settings {
             }
         };
         let language_unsaved = !obj.contains_key("language");
+        // Before 3.0 every model came from Ollama: keep such users on it.
+        let ollama_user = !obj.contains_key("engine")
+            && obj
+                .get("default_model")
+                .is_some_and(|m| m.as_str().is_some_and(|s| !s.is_empty()));
         let (mut settings, dropped) = defaults.merged_lenient(obj);
         settings.language_unsaved = language_unsaved;
+        if ollama_user {
+            settings.engine = "ollama".into();
+        }
         if !dropped.is_empty() {
             let backup = corrupt_backup_path(path);
             let _ = std::fs::copy(path, &backup);
@@ -292,6 +311,12 @@ impl Settings {
         }
         if self.digits != "arab" {
             self.digits = "latn".into();
+        }
+        if self.engine != "ollama" {
+            self.engine = "llama".into();
+        }
+        if self.mode != "online" {
+            self.mode = "local".into();
         }
         // Keep the built-in prompt in the UI language; never touch a custom one.
         let (own, other) = if self.language == "en" {
@@ -415,6 +440,27 @@ mod language_tests {
             Settings::load_with(&file, Settings::first_run_in("ar")).language,
             "en"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn engine_and_mode_defaults() {
+        let s = Settings::default().sanitized();
+        assert_eq!((s.engine.as_str(), s.mode.as_str()), ("llama", "local"));
+        assert!(!s.firstrun_done);
+        let s: Settings = serde_json::from_str(r#"{"engine":"x","mode":"y"}"#).unwrap();
+        let s = s.sanitized();
+        assert_eq!((s.engine.as_str(), s.mode.as_str()), ("llama", "local"));
+        let dir = std::env::temp_dir().join(format!("lac-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        // A 2.x Ollama user (a chosen model, no engine field) stays on Ollama.
+        std::fs::write(&file, br#"{"language":"ar","default_model":"qwen3:8b"}"#).unwrap();
+        assert_eq!(Settings::load(&file).engine, "ollama");
+        std::fs::write(&file, br#"{"language":"ar","default_model":null}"#).unwrap();
+        assert_eq!(Settings::load(&file).engine, "llama");
+        std::fs::write(&file, br#"{"default_model":"m.gguf","engine":"llama"}"#).unwrap();
+        assert_eq!(Settings::load(&file).engine, "llama");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
