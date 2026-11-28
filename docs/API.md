@@ -58,6 +58,8 @@ type Settings = {
   kiwi_allowed_folders: string[]; // folders read_file reads without a card (≤ 20; drive roots and
                              // protected folders are dropped on save)
   kiwi_screen_tools: boolean; // «التحكم بالشاشة (تجريبي)»: with kiwi_tools, also the screen tools (default false)
+  kiwi_code_tools: boolean;  // «البرمجة»: with kiwi_pc_tools, also the coding tools (default false)
+  kiwi_code_no_ask: boolean; // «تنفيذ بدون سؤال»: run_powershell/run_code without a card while nothing untrusted is in the chat (default false)
 };
 // settings.json that can't be parsed is renamed to `settings.json.corrupt-<unix seconds>` (and
 // logged) before the defaults are used, so it is never silently overwritten.

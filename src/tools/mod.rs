@@ -30,6 +30,7 @@ pub mod reminder;
 pub mod screen;
 pub mod tafqit;
 pub mod write;
+pub mod code;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -76,6 +77,12 @@ pub enum Tool {
     Scroll,
     TypeText,
     PressKeys,
+    CodeSearch,
+    ApplyPatch,
+    RunPowershell,
+    RunCode,
+    StartTask,
+    TaskStatus,
 }
 
 impl Tool {
@@ -141,6 +148,12 @@ impl Tool {
             Tool::Scroll => "scroll",
             Tool::TypeText => "type_text",
             Tool::PressKeys => "press_keys",
+            Tool::CodeSearch => "code_search",
+            Tool::ApplyPatch => "apply_patch",
+            Tool::RunPowershell => "run_powershell",
+            Tool::RunCode => "run_code",
+            Tool::StartTask => "start_task",
+            Tool::TaskStatus => "task_status",
         }
     }
 
@@ -151,6 +164,8 @@ impl Tool {
             .chain(docs::TOOLS)
             .chain(Tool::WRITE)
             .chain(screen::TOOLS)
+            .chain(code::TOOLS)
+            .chain(crate::tasks::tool::TOOLS)
             .find(|t| t.name() == name)
     }
 
@@ -179,6 +194,8 @@ impl Tool {
             t if docs::is_docs(t) => docs::description(t),
             t if t.is_write() => write::description(t),
             t if screen::is_screen(t) => screen::description(t),
+            t if code::is_code(t) => code::description(t),
+            t if crate::tasks::tool::is_task(t) => crate::tasks::tool::description(t),
             t => pc::description(t),
         }
     }
@@ -233,6 +250,8 @@ impl Tool {
             t if docs::is_docs(t) => docs::schema(t),
             t if t.is_write() => write::schema(t),
             t if screen::is_screen(t) => screen::schema(t),
+            t if code::is_code(t) => code::schema(t),
+            t if crate::tasks::tool::is_task(t) => crate::tasks::tool::schema(t),
             t => pc::schema(t),
         }
     }
@@ -719,7 +738,9 @@ pub async fn run_turn(
     for round in 0..=max_rounds {
         req.tools = (round < max_rounds).then(|| {
             let defs = docs::with_docs(turn_definitions(ctx.pc.is_some()), ctx.pc.is_some());
-            screen::with_screen(defs, on_screen)
+            let defs = screen::with_screen(defs, on_screen);
+            let defs = code::with_code(defs, code_on(ctx));
+            crate::tasks::tool::with_tasks(defs, crate::tasks::tool::offered(ctx))
         });
         let mut stream = engine.chat_stream(req.clone()).await?;
         let mut text = String::new();
@@ -789,6 +810,11 @@ pub async fn run_turn(
     send(tx, serde_json::to_value(&done)?).await
 }
 
+/// The coding tools are on in this turn: the PC tools and a [`code::session`].
+fn code_on(ctx: &Ctx) -> bool {
+    ctx.pc.is_some() && code::session(&ctx.conversation_id).is_some()
+}
+
 fn error_content(e: &ToolError) -> String {
     json!({ "error": e.message, "code": e.code }).to_string()
 }
@@ -809,6 +835,8 @@ async fn execute_with(
     let result = check(call).and_then(|(t, a)| {
         if ((t.is_pc() || docs::is_docs(t) || t.is_write()) && ctx.pc.is_none())
             || (screen::is_screen(t) && !screen::active(&ctx.conversation_id))
+            || (code::is_code(t) && !code_on(ctx))
+            || (crate::tasks::tool::is_task(t) && !crate::tasks::tool::offered(ctx))
         {
             Err(ToolError::new(
                 "unknown_tool",
@@ -840,6 +868,8 @@ async fn execute_with(
             Some(p) => write::run(t, ctx, p, llm, &args).await,
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),
         },
+        t if code::is_code(t) => code::run(t, ctx, &args).await,
+        t if crate::tasks::tool::is_task(t) => crate::tasks::tool::run(t, ctx, llm, &args).await,
         t if screen::is_screen(t) => screen::run(t, ctx, &args).await,
         t => match &ctx.pc {
             Some(p) => pc::run(t, ctx, p, &args).await,

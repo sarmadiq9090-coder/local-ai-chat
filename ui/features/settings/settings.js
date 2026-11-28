@@ -52,6 +52,8 @@ export const DEFAULT_SETTINGS = {
   kiwi_pc_tools: false,    // «التحكم بالملفات» (features/tools)
   kiwi_allowed_folders: [], // folders read without a card (features/tools)
   kiwi_screen_tools: false, // «التحكم بالشاشة (تجريبي)» (features/screen)
+  kiwi_code_tools: false,   // «البرمجة» (features/code-run)
+  kiwi_code_no_ask: false,  // «تنفيذ بدون سؤال» (features/code-run)
 };
 
 const CTX_OPTIONS = [2048, 4096, 8192, 16384, 32768];

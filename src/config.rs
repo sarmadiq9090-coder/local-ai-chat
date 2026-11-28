@@ -116,6 +116,12 @@ pub struct Settings {
     /// «التحكم بالشاشة (تجريبي)»: with `kiwi_tools`, also the screen tools (screenshot,
     /// click, type, keys, scroll; `tools::screen`). Off by default.
     pub kiwi_screen_tools: bool,
+    /// «البرمجة»: with the PC tools, also the coding tools (code_search, apply_patch,
+    /// run_powershell, run_code; `tools::code`). Off by default.
+    pub kiwi_code_tools: bool,
+    /// «تنفيذ بدون سؤال»: run_powershell and run_code skip the card while nothing
+    /// untrusted is in the conversation (`tools::code::needs_card`). Off by default.
+    pub kiwi_code_no_ask: bool,
     /// Not stored: true while settings.json holds no `language` (the first-run
     /// default is in use). GET /settings reports it so the UI can keep the language
     /// an existing user already had; any save stores `language` and clears it.
@@ -154,6 +160,8 @@ impl Default for Settings {
             kiwi_pc_tools: false,
             kiwi_allowed_folders: Vec::new(),
             kiwi_screen_tools: false,
+            kiwi_code_tools: false,
+            kiwi_code_no_ask: false,
             language_unsaved: false,
             engine_unsaved: false,
         }
