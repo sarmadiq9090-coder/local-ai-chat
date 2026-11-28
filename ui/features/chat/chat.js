@@ -1,10 +1,11 @@
 // chat.js — the conversation view and composer:
 // message rendering (user bubbles, full-width assistant replies, hover actions),
-// sending + NDJSON streaming (rAF-throttled painting, stop, tokens/s),
+// sending + NDJSON streaming over POST /api/app/engine/chat (ChatEvent lines; rAF-throttled
+// painting, stop, tokens/s, a "loading the model… N s" note while a model is loaded),
 // regenerate, edit-and-resend, text-file attachments (button + drag & drop),
 // empty state with example prompts, smart auto-scroll and a scroll-to-bottom button.
 // Esc: stops a running generation, else leaves edit mode.
-// Events: emits "ollama-maybe-down" when a reply fails because Ollama can't be reached
+// Events: emits "ollama-maybe-down" when a reply fails because the engine/Ollama can't be reached
 // (the status feature re-checks and updates the status line).
 // Cross-feature deps: sidebar (persistConversation, titleFrom), models (supportsThinking),
 // exporter (fenceFor), assistants (prepareAssistantTurn, sourcesEl: RAG turns + sources list).
@@ -43,7 +44,7 @@ export function withAttachments(content, attachments) {
   return s;
 }
 
-/** Stored messages → Ollama chat messages (system prompt first). */
+/** Stored messages → chat messages (system prompt first). */
 export function buildChatMessages(messages, systemPrompt) {
   const out = [];
   if (systemPrompt && systemPrompt.trim()) out.push({ role: "system", content: systemPrompt });
@@ -74,9 +75,14 @@ export function decodeText(bytes) {
   return high && arabic >= high * 0.5 && !tooMany(ansi) ? ansi : null;
 }
 
-/** Friendly text for a failed reply; also signals the status feature when Ollama looks down. */
+/** Friendly text for a failed reply; also signals the status feature when the backend looks down. */
 function replyError(e, model) {
   const msg = String(e?.message || e || "");
+  const known = { engine_missing: "errEngineMissing", engine_start: "errEngineStart", model_not_found: "errModelMissing" }[e?.code];
+  if (known) {
+    if (e.code !== "model_not_found") emit("ollama-maybe-down");
+    return t(known, { model: model || "" });
+  }
   if (e?.code === "ollama_unreachable" || e?.status === 502 ||
       /ollama_unreachable|not reachable|غير متاح|failed to fetch|network ?error|connection refused/i.test(msg)) {
     emit("ollama-maybe-down");
@@ -239,6 +245,12 @@ function fillAssistant(body, m, streaming) {
   if (!content) { content = el("div", { class: "content" }); body.append(content); }
   content.innerHTML = renderMarkdown(m.content || ""); // renderMarkdown escapes all text
   if (m.error) content.append(el("p", { class: "errmsg", dir: "auto" }, m.error));
+  // Loading a model into memory can take from ~2 s (first GPU run) to minutes (large models).
+  if (streaming && m.loadingSince && !m.content && !m.thinking) {
+    const secs = Math.floor((Date.now() - m.loadingSince) / 1000);
+    content.append(el("p", { class: "loading-note muted", dir: "auto" },
+      secs >= 1 ? t("loadingModelFor", { s: localizeDigits(secs) }) : t("loadingModel")));
+  }
   if (streaming) appendCursor(content, !m.content && !m.thinking);
 }
 
@@ -424,7 +436,8 @@ async function generate(conv) {
   const payload = {
     model,
     messages: buildChatMessages(conv.messages, s.system_prompt),
-    options: { temperature: Number(s.temperature ?? 0.7), num_ctx: Number(s.num_ctx ?? 8192) },
+    temperature: Number(s.temperature ?? 0.7),
+    num_ctx: Number(s.num_ctx ?? 8192),
   };
   if (supportsThinking(model)) payload.think = !!s.think;
 
@@ -446,6 +459,7 @@ async function generate(conv) {
   // rAF-throttled painting; `finished` guarantees no late frame re-adds the cursor.
   let frame = 0;
   let finished = false;
+  let loadingTimer = 0;
   const paint = () => {
     if (frame) return;
     frame = requestAnimationFrame(() => {
@@ -467,17 +481,20 @@ async function generate(conv) {
       }
       if (rag.sources.length) ai.sources = rag.sources;
       // assistants (deep understanding): per-assistant context length and thinking switch
-      if (rag.num_ctx) payload.options.num_ctx = rag.num_ctx;
+      if (rag.num_ctx) payload.num_ctx = rag.num_ctx;
       if (typeof rag.think === "boolean" && supportsThinking(payload.model)) payload.think = rag.think;
     }
-    for await (const chunk of api.chatStream(payload, controller.signal)) {
-      if (chunk.message) {
-        ai.content += chunk.message.content || "";
-        ai.thinking += chunk.message.thinking || "";
+    for await (const ev of api.chatStream(payload, controller.signal)) {
+      if (ev.type === "loading") {
+        ai.loadingSince = Date.now();
+        loadingTimer = setInterval(paint, 1000);
+      } else if (ev.type === "content") ai.content += ev.text || "";
+      else if (ev.type === "reasoning") ai.thinking += ev.text || "";
+      else if (ev.type === "done") {
+        const tps = Number(ev.timings?.predicted_per_second);
+        if (tps > 0) ai.stats = `${tps.toFixed(1)} tokens/s`;
       }
-      if (chunk.done && chunk.eval_count && chunk.eval_duration) {
-        ai.stats = `${(chunk.eval_count / (chunk.eval_duration / 1e9)).toFixed(1)} tokens/s`;
-      }
+      if (ev.type !== "loading" && loadingTimer) { clearInterval(loadingTimer); loadingTimer = 0; }
       paint();
     }
   } catch (e) {
@@ -486,6 +503,8 @@ async function generate(conv) {
   } finally {
     finished = true;
     if (frame) cancelAnimationFrame(frame);
+    if (loadingTimer) clearInterval(loadingTimer);
+    delete ai.loadingSince;
     if (!ai.thinking) delete ai.thinking;
     state.controller = null;
     state.streaming = false;

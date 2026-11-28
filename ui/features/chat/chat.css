@@ -71,6 +71,7 @@ body.streaming .actions { opacity: 0 !important; pointer-events: none; }
 .content :is(th, td) { border: 1px solid var(--line); padding: 7px 12px; }
 .content th { background: var(--panel); }
 .errmsg { color: var(--danger); }
+.loading-note { font-size: 13px; margin: 4px 0 0; }
 
 /* thinking */
 details.think {

@@ -35,6 +35,8 @@ pub enum Kind {
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
+/// UI text; Arabic text wraps "8 GB" in LTR isolates (U+2066…U+2069) so it
+/// keeps its order inside the Arabic sentence.
 pub struct Text {
     pub ar: &'static str,
     pub en: &'static str,
@@ -171,7 +173,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         licence: APACHE,
         licence_url: QWEN_LICENCE,
         desc: Text {
-            ar: "أفضل اختيار لجهاز بذاكرة 8 GB: سريع، يفهم العربية جيدًا، ويدعم وضع التفكير.",
+            ar: "أفضل اختيار لجهاز بذاكرة \u{2066}8 GB\u{2069}: سريع، يفهم العربية جيدًا، ويدعم وضع التفكير.",
             en: "The best pick for an 8 GB computer: fast, understands Arabic well and supports thinking mode.",
         },
     },
@@ -196,7 +198,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         licence: APACHE,
         licence_url: QWEN_LICENCE,
         desc: Text {
-            ar: "أفضل توازن بين الجودة والسرعة لجهاز بذاكرة 16 GB أو كرت شاشة 8 GB، وعربيته جيدة.",
+            ar: "أفضل توازن بين الجودة والسرعة لجهاز بذاكرة \u{2066}16 GB\u{2069} أو كرت شاشة \u{2066}8 GB\u{2069}، وعربيته جيدة.",
             en: "The best balance of quality and speed for a 16 GB computer or an 8 GB graphics card; good Arabic.",
         },
     },
@@ -246,7 +248,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         licence: APACHE,
         licence_url: GEMMA_LICENCE,
         desc: Text {
-            ar: "نموذج Google الخفيف لجهاز بذاكرة 16 GB، كتابته طبيعية وعربيته جيدة.",
+            ar: "نموذج Google الخفيف لجهاز بذاكرة \u{2066}16 GB\u{2069}، كتابته طبيعية وعربيته جيدة.",
             en: "Google's light model for a 16 GB computer; natural writing and good Arabic.",
         },
     },
@@ -271,7 +273,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         licence: APACHE,
         licence_url: GEMMA_LICENCE,
         desc: Text {
-            ar: "جودة نموذج كبير بسرعة نموذج صغير (MoE)، لجهاز بذاكرة 32 GB أو أكثر؛ ممتاز في العربية.",
+            ar: "جودة نموذج كبير بسرعة نموذج صغير (MoE)، لجهاز بذاكرة \u{2066}32 GB\u{2069} أو أكثر؛ ممتاز في العربية.",
             en: "Big-model quality at small-model speed (MoE), for a computer with 32 GB or more; excellent Arabic.",
         },
     },

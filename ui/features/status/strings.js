@@ -13,6 +13,9 @@ export default {
     startingOllama: "جارٍ التشغيل…",
     startFailed: "تعذّر تشغيل Ollama. إن لم يكن مثبّتًا فنزّله من زر «تنزيل Ollama».",
     backendDown: "تعذّر الاتصال بالخادم المحلي",
+    engineReady: "المحرك المحلي جاهز",
+    engineMissing: "المحرك المحلي غير موجود",
+    engineMissingBanner: "لم يُعثر على المحرك المحلي في مجلد Lemon، لذلك لا يمكن المحادثة بالمحرك المدمج. أعد تثبيت Lemon، أو اختر Ollama من «الموديلات».",
     startSlow: "لم يستجب Ollama بعد. تأكد من أنه مثبّت (زر «تنزيل Ollama») ومن صحة عنوانه في الإعدادات؛ سنواصل المحاولة في الخلفية.",
   },
   en: {
@@ -25,6 +28,9 @@ export default {
     startingOllama: "Starting…",
     startFailed: "Couldn't start Ollama. If it isn't installed, use \"Get Ollama\" to download it.",
     backendDown: "Can't reach the local server",
+    engineReady: "Local engine ready",
+    engineMissing: "Local engine missing",
+    engineMissingBanner: "The local engine wasn't found in Lemon's folder, so the built-in engine can't chat. Reinstall Lemon, or choose Ollama in “Models”.",
     startSlow: "Ollama hasn't responded yet. Make sure it is installed (\"Get Ollama\") and its address in Settings is correct; we'll keep checking in the background.",
   },
 };

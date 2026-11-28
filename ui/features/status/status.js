@@ -1,10 +1,15 @@
-// status.js — backend/Ollama connection status: the top-bar status text, the
-// "Ollama is not running" banner with its "start Ollama" button and "Get Ollama"
-// link (fixed URL OLLAMA_DOWNLOAD; opens in the browser via window.rs), and polling
-// (with backoff, 2.5 s → 15 s, for as long as it stays down) until Ollama answers.
-// Loads the installed models once Ollama is reachable, clears/disables the model
-// picker while it is down, and re-checks when the Ollama URL changes in settings
-// or when another feature emits "ollama-maybe-down" (e.g. a chat request failed).
+// status.js — local backend status: the top-bar status text, the banner when the
+// backend can't be used, and polling (with backoff, 2.5 s → 15 s, for as long as it
+// stays down) until it can. Two backends (GET /api/app/engine/status, setting `engine`):
+//  * bundled engine ("llama"): usable when its files are next to the exe; if they are
+//    missing the banner says so (nothing to start);
+//  * the user's Ollama: the "Ollama is not running" banner with its "Start Ollama" button
+//    and "Get Ollama" link (fixed URL OLLAMA_DOWNLOAD; opens in the browser via window.rs).
+// Loads the installed models once the backend is usable, clears/disables the model
+// picker while it is down, and re-checks when the Ollama URL or the backend changes
+// ("ollama-url-changed", "engine-changed") or when another feature emits
+// "ollama-maybe-down" (e.g. a chat request failed). Keeps the last response in
+// state.engineStatus (plus state.status = { ok, engine, version }).
 // Cross-feature deps: settings (settingsLoaded), models (loadModels, clearModels, chatModels).
 
 import { state, on } from "../../core/state.js";
@@ -25,15 +30,37 @@ const OLLAMA_DOWNLOAD = "https://ollama.com/download";
 let connecting = false; // a status request is in flight
 let checked = false;    // at least one status request has finished
 
-function showBanner(show) {
-  $("#banner").hidden = !show;
+/** Engine status response → { ok, engine, version } (null = the app's server is unreachable). Pure. */
+export function summarize(s) {
+  if (!s) return null;
+  const engine = s.engine === "ollama" ? "ollama" : "llama";
+  const b = s[engine] || {};
+  return { ok: !!b.available, engine, version: b.version || null };
 }
 
+function showBanner(sum) {
+  const down = !!sum && !sum.ok;
+  $("#banner").hidden = !down;
+  if (!down) return;
+  const ollama = sum.engine === "ollama";
+  const text = $("#banner [data-i18n='ollamaDownBanner'], #banner [data-i18n='engineMissingBanner']");
+  text.dataset.i18n = ollama ? "ollamaDownBanner" : "engineMissingBanner";
+  text.textContent = t(text.dataset.i18n);
+  $("#startOllama").hidden = !ollama;
+  $("#getOllama").hidden = !ollama;
+}
+
+const downText = sum => (!sum ? t("backendDown") : sum.engine === "ollama" ? t("ollamaDown") : t("engineMissing"));
+const upText = sum => (sum.engine === "ollama"
+  ? t("statusConnected") + (sum.version ? ` · Ollama ${sum.version}` : "")
+  : t("engineReady"));
+
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+let recheck = false; // a check was requested while one was in flight (e.g. the backend changed)
 
-/** Ask the backend whether Ollama is up; load models, or show the banner and keep polling. */
-let recheck = false; // a check was requested while one was in flight (e.g. the Ollama URL changed)
+const fetchStatus = () => api.getEngineStatus().catch(() => null);
 
+/** Ask the backend whether the local engine can be used; load models, or show the banner and keep polling. */
 export async function checkStatus() {
   if (connecting) { recheck = true; return; }
   setStatus(t("statusConnecting"));
@@ -41,31 +68,32 @@ export async function checkStatus() {
   let status;
   do {
     recheck = false;
-    status = await api.getStatus().catch(() => null);
+    status = await fetchStatus();
   } while (recheck);
   connecting = false;
   await applyStatus(status);
 }
 
-/** Render `status` (null = backend unreachable); start polling while Ollama is down. */
-async function applyStatus(status) {
+/** Render `raw` (null = app server unreachable); start polling while the backend is down. */
+async function applyStatus(raw) {
   checked = true;
-  state.status = status;
-  if (status?.ollama) {
-    showBanner(false);
-    setStatus(t("statusConnected") + (status.version ? ` · Ollama ${status.version}` : ""), "ok");
+  state.engineStatus = raw;
+  const sum = summarize(raw);
+  state.status = sum;
+  showBanner(sum);
+  if (sum?.ok) {
+    setStatus(upText(sum), "ok");
     await loadModels(); // also sets the "no chat model" status when needed
     return;
   }
-  showBanner(!!status);
-  setStatus(status ? t("ollamaDown") : t("backendDown"), "err");
+  setStatus(downText(sum), "err");
   clearModels();
   pollUntilUp();
 }
 
 let polling = false;
 
-/** Keep checking while Ollama (or the backend) is down, backing off from 2.5 s to 15 s. */
+/** Keep checking while the backend is down, backing off from 2.5 s to 15 s. */
 async function pollUntilUp() {
   if (polling) return;
   polling = true;
@@ -74,18 +102,20 @@ async function pollUntilUp() {
     for (;;) {
       await sleep(delay);
       delay = Math.min(POLL_MAX_MS, Math.round(delay * 1.5));
-      if (state.status?.ollama) return; // someone else already saw it come back
+      if (state.status?.ok) return; // someone else already saw it come back
       if (connecting) continue;
-      const status = await api.getStatus().catch(() => null);
-      if (status?.ollama) {
+      const raw = await fetchStatus();
+      const sum = summarize(raw);
+      if (sum?.ok) {
         polling = false;
-        await applyStatus(status);
+        await applyStatus(raw);
         return;
       }
-      if (!!status !== !!state.status) { // backend came back (or went away) while Ollama is still down
-        state.status = status;
-        showBanner(!!status);
-        setStatus(status ? t("ollamaDown") : t("backendDown"), "err");
+      if (!!sum !== !!state.status || sum?.engine !== state.status?.engine) {
+        state.status = sum;
+        state.engineStatus = raw;
+        showBanner(sum);
+        setStatus(downText(sum), "err");
       }
     }
   } finally {
@@ -98,11 +128,10 @@ function renderStatusText() {
   const s = state.status;
   if (connecting) setStatus(t("statusConnecting"));
   else if (!checked) { /* nothing shown yet */ }
-  else if (!s) setStatus(t("backendDown"), "err");
-  else if (!s.ollama) setStatus(t("ollamaDown"), "err");
+  else if (!s?.ok) setStatus(downText(s), "err");
   else if (!state.models.length) setStatus(t("noModels"), "err");
   else if (!chatModels().length) setStatus(t("noChatModels"), "err");
-  else setStatus(t("statusConnected") + (s.version ? ` · Ollama ${s.version}` : ""), "ok");
+  else setStatus(upText(s), "ok");
   const btn = $("#startOllama");
   if (btn.disabled) btn.textContent = t("startingOllama");
 }
@@ -144,6 +173,7 @@ export default {
     $("#startOllama").after(el("a", { id: "getOllama", class: "btn", href: OLLAMA_DOWNLOAD, target: "_blank",
       rel: "noopener noreferrer", "data-i18n": "getOllama" }, t("getOllama")));
     on("ollama-url-changed", checkStatus);
+    on("engine-changed", checkStatus);
     // Emitted by other features (chat) on network/502 errors: re-check right away.
     on("ollama-maybe-down", () => { if (!polling) checkStatus(); });
     on("language", renderStatusText);

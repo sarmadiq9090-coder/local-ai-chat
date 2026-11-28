@@ -1,5 +1,5 @@
 // api.js — every network call the UI makes, in one place.
-// App endpoints live under /api/app/..., Ollama is proxied under /api/ollama/...
+// Every endpoint lives under /api/app/... (local engine and Ollama: /api/app/engine/...)
 // (see docs/API.md). Errors are thrown as Error(message) where message is the
 // backend's {"error": "..."} text when available. Streaming endpoints (chat,
 // pull) are exposed as async generators yielding parsed NDJSON objects.
@@ -12,7 +12,7 @@ async function httpError(res) {
   try {
     const j = await res.json();
     if (j && j.error) message = j.error;
-    if (j && j.code) code = j.code; // e.g. "ollama_unreachable", "corrupt", "reindex_required"
+    if (j && j.code) code = j.code; // e.g. "ollama_unreachable", "disk_full", "corrupt", "reindex_required"
   } catch { /* body was not JSON */ }
   const err = new Error(message);
   err.status = res.status;
@@ -76,16 +76,21 @@ export const saveConversation = conv => request("PUT", `/api/app/conversations/$
 export const deleteConversation = id => request("DELETE", `/api/app/conversations/${enc(id)}`);
 export const exportMarkdown = (filename, content) => request("POST", "/api/app/export", { filename, content });
 
-// ---------- ollama ----------
-export const listModels = () => request("GET", "/api/ollama/tags");
-export const showModel = model => request("POST", "/api/ollama/show", { model });
-export const deleteModel = model => request("DELETE", "/api/ollama/delete", { model });
+// ---------- local engine: bundled llama-server or the user's Ollama (models, chat, firstrun) ----------
+// `engine` ("llama" | "ollama") is optional everywhere: the backend uses the `engine` setting.
+export const getEngineStatus = () => request("GET", "/api/app/engine/status");
+export const listModels = engine => request("GET", `/api/app/engine/models${engine ? `?engine=${enc(engine)}` : ""}`);
+export const getCatalog = () => request("GET", "/api/app/engine/catalog");
+export const deleteModel = model => request("DELETE", "/api/app/engine/delete", { model });
 
-/** Stream a chat completion. Yields Ollama chat chunks. */
-export const chatStream = (payload, signal) => streamPost("/api/ollama/chat", { ...payload, stream: true }, signal);
+/** Stream a chat completion. Yields ChatEvent objects ({type: "loading" | "content" | "reasoning" | "tool_calls" | "done", ...}). */
+export const chatStream = (payload, signal) => streamPost("/api/app/engine/chat", payload, signal);
 
-/** Stream a model download. Yields {status, digest?, total?, completed?}. */
-export const pullModel = (model, signal) => streamPost("/api/ollama/pull", { model, stream: true }, signal);
+/** Download a catalog model (bundled engine). Yields {status: "downloading", completed, total} | {status: "verifying"} | {status: "success", model}. */
+export const pullCatalog = (id, signal) => streamPost("/api/app/engine/pull", { id }, signal);
+
+/** Pull an Ollama model by tag. Yields Ollama's {status, digest?, total?, completed?}. */
+export const pullModel = (model, signal) => streamPost("/api/app/engine/pull", { engine: "ollama", model }, signal);
 
 // ---------- update (features/update) ----------
 /** Update check. params: {force:1} skips the 10-min cache, {local:1} skips the network. */

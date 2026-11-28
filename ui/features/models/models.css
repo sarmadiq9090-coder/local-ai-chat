@@ -1,5 +1,5 @@
 /* models.css — top-bar model switcher + deep-thinking toggle, the model manager
-   modal and the hardware-aware download suggestions. */
+   modal (engine switch, installed list, curated catalog with downloads). */
 
 .model-menu { position: relative; }
 .model-btn {
@@ -93,6 +93,25 @@
 .suggest-desc, .suggest-reason { margin: 0; font-size: 13px; line-height: 1.7; unicode-bidi: plaintext; text-align: start; }
 .suggest-reason { color: var(--lvl); font-weight: 600; }
 .suggest-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; }
+
+.suggest-head .spacer { flex: 1; }
+.suggest-fact.ok { color: var(--ok); font-weight: 600; font-size: 13px; }
+.licence-link { color: var(--accent); text-decoration: none; margin-inline-start: 8px; }
+.licence-link:hover { text-decoration: underline; }
+.suggest-facts .licence-link { margin-inline-start: 0; }
+.catalog { display: flex; flex-direction: column; gap: 8px; }
+.small-note { margin: 0; font-size: 12px; }
+.dl-box { display: flex; flex-direction: column; gap: 4px; }
+.dl-line { display: flex; align-items: center; gap: 8px; }
+.dl-line .progress { flex: 1; }
+.dl-box .pull-status:empty { display: none; }
+
+/* backend switch (segmented) */
+.seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.seg-btn { border: 0; background: none; padding: 5px 12px; border-radius: 8px; font-size: 13px; color: var(--muted); }
+.seg-btn:hover { color: var(--text); }
+.seg-btn.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.seg-btn:focus-visible { outline: 2px solid var(--accent); }
 
 @media (max-width: 800px) {
   .think-toggle span:last-child { display: none; }

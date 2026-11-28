@@ -1179,7 +1179,8 @@ export function openEditor(a) {
       const payload = {
         model: mdl,
         messages: [{ role: "system", content: turn.system }, ...messages.map(m => ({ role: m.role, content: m.content }))],
-        options: { temperature: Number(s.temperature ?? 0.7), num_ctx: Number(turn.num_ctx || s.num_ctx || 8192) },
+        temperature: Number(s.temperature ?? 0.7),
+        num_ctx: Number(turn.num_ctx || s.num_ctx || 8192),
       };
       if (supportsThinking(mdl)) payload.think = typeof turn.think === "boolean" ? turn.think : !!s.think;
       const think = el("details", { class: "asst-test-think", hidden: true }, el("summary", {}, t("thinking")), el("div", { dir: "auto" }));
@@ -1187,13 +1188,12 @@ export function openEditor(a) {
       const times = el("div", { class: "muted asst-test-times", dir: "auto" });
       block.append(el("div", { class: "asst-test-sec" }, el("b", {}, t("asst_testAnswer"))), think, ans, times);
       let content = "", thinking = "";
-      for await (const chunk of api.chatStream(payload, testCtl.signal)) {
-        if (chunk.message) {
-          content += chunk.message.content || "";
-          thinking += chunk.message.thinking || "";
-          ans.textContent = content;
-          if (thinking) { think.hidden = false; think.lastElementChild.textContent = thinking; }
-        }
+      for await (const ev of api.chatStream(payload, testCtl.signal)) {
+        if (ev.type === "content") content += ev.text || "";
+        else if (ev.type === "reasoning") thinking += ev.text || "";
+        else continue;
+        ans.textContent = content;
+        if (thinking) { think.hidden = false; think.lastElementChild.textContent = thinking; }
       }
       const tEnd = performance.now();
       times.textContent = t("asst_testTimes", { rw: secs(dbg.timings?.rewrite_ms), s: secs(tSearch - t0), a: secs(tEnd - tSearch) });
