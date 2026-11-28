@@ -104,7 +104,8 @@ fn is_app_url(app_url: &str, target: &str) -> bool {
 
 /// The only `mailto:` link the app opens (the Support section, `ui/features/support`).
 /// The only custom scheme is a Microsoft Store page, `ms-windows-store://pdp/?productid=<id>`
-/// ("More from FastKiwi", `crate::more_from::is_store_uri`).
+/// ("More from FastKiwi", `crate::more_from::is_store_uri`), plus `ms-settings:<page>`
+/// ("Open this setting" in «مساعد ويندوز», `assistants::winkb::is_ms_settings_uri`).
 const SUPPORT_MAILTO: &str = "mailto:support@fastkiwi.app";
 
 fn open_external(url: &str) {
@@ -119,8 +120,11 @@ fn open_external(url: &str) {
 /// mailto: addresses, other custom schemes) is refused. The URL is passed on normalized (spaces and quotes
 /// percent-encoded) and with commas as `%2C`, because explorer.exe reads commas in
 /// its argument as switch separators (`/select,` `/root,`).
-fn external_target(url: &str) -> Option<String> {
-    if url == SUPPORT_MAILTO || crate::more_from::is_store_uri(url) {
+pub(crate) fn external_target(url: &str) -> Option<String> {
+    if url == SUPPORT_MAILTO
+        || crate::more_from::is_store_uri(url)
+        || crate::assistants::winkb::is_ms_settings_uri(url)
+    {
         return Some(url.to_string());
     }
     let u = reqwest::Url::parse(url).ok()?;

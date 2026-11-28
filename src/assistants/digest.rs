@@ -556,6 +556,9 @@ impl AssistantStore {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
         let mut a = self.require(id)?;
+        if super::winkb::is_builtin(&a) {
+            return Err(super::winkb::ReadOnly("digests").into());
+        }
         let targets: Vec<(String, String)> = match doc_id {
             Some(d) => {
                 let doc = a
@@ -595,6 +598,9 @@ impl AssistantStore {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
         let mut a = self.require(id)?;
+        if super::winkb::is_builtin(&a) {
+            return Err(super::winkb::ReadOnly("digests").into());
+        }
         let Some(pos) = a.docs.iter().position(|d| d.id == doc_id) else {
             return Err(NotFound("document").into());
         };

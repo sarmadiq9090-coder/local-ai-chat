@@ -1232,3 +1232,59 @@ async fn tiny_documents_get_no_digest() {
     assert!(!digest::needs_digest("  short  "));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn windows_pack_seeds_searches_and_is_read_only() {
+    use super::winkb;
+    let (store, dir) = temp_store();
+    let be = backend(false);
+    let a = store.ensure_windows_pack(&be, |_| {}).await.unwrap();
+    assert_eq!(a.id, winkb::ASSISTANT_ID);
+    assert!(winkb::is_builtin(&a));
+    assert_eq!(a.docs.len(), winkb::articles().len());
+    assert!(a.docs.iter().all(|d| d.chunks > 0));
+    let wifi = a.docs.iter().find(|d| d.id == "wifi-connect").unwrap();
+    assert_eq!(
+        wifi.extra.get("settings_uri").and_then(Value::as_str),
+        Some("ms-settings:network-wifi")
+    );
+    assert!(!store.index_status(&a.id).await.unwrap().stale);
+
+    // Enabling again with an unchanged pack does nothing (same timestamps).
+    let again = store.ensure_windows_pack(&be, |_| {}).await.unwrap();
+    assert_eq!(again.updated_at, a.updated_at);
+
+    // A pack changed by an app update (other hash) is re-seeded.
+    let mut old = store.get(&a.id).unwrap().unwrap();
+    old.extra.insert("pack_hash".into(), json!("old"));
+    store.write(&old).unwrap();
+    let fresh = store.ensure_windows_pack(&be, |_| {}).await.unwrap();
+    assert_eq!(fresh.extra["pack_hash"], json!(winkb::pack_hash()));
+
+    // Read-only: texts and documents refuse edits; the model choice is allowed.
+    let patch = AssistantPatch {
+        name: Some("x".into()),
+        instructions: Some("y".into()),
+        strict: Some(false),
+        model: Some(Some("m".into())),
+        ..Default::default()
+    };
+    let u = store.update(&a.id, patch).await.unwrap();
+    assert_eq!(u.name, "مساعد ويندوز");
+    assert!(u.strict);
+    assert_eq!(u.model.as_deref(), Some("m"));
+    let e = store
+        .add_document(&be, &a.id, "n.txt", DocInput::Note("hello".into()), |_| {})
+        .await
+        .unwrap_err();
+    assert!(e.downcast_ref::<winkb::ReadOnly>().is_some());
+    let e = store
+        .remove_document(&a.id, "wifi-connect")
+        .await
+        .unwrap_err();
+    assert!(e.downcast_ref::<winkb::ReadOnly>().is_some());
+    // Removing the whole assistant (= disabling it) is allowed.
+    store.delete(&a.id).await.unwrap();
+    assert!(store.get(&a.id).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}

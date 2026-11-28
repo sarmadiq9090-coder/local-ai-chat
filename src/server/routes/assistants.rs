@@ -28,7 +28,7 @@ use tokio::sync::mpsc;
 use crate::assistants::{
     AssistantPatch, AssistantStore, Backend, DocInput, ModelMissing, NewAssistant, NoText,
     NotFound, Progress, ReindexRequired, TooLarge, check_doc_text_size, deep, digest, extract,
-    templates,
+    templates, winkb,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::server::AppState;
@@ -36,6 +36,10 @@ use crate::server::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/assistants", get(list).post(create))
+        .route(
+            "/assistants/builtin/windows",
+            get(windows_status).post(windows_ensure),
+        )
         .route("/assistants/{id}", get(get_one).put(update).delete(remove))
         .route("/assistants/{id}/docs", post(add_docs))
         .route(
@@ -64,6 +68,9 @@ fn map_err(e: anyhow::Error) -> ApiError {
     }
     if let Some(nt) = e.downcast_ref::<NoText>() {
         return ApiError::bad_request(nt.to_string());
+    }
+    if let Some(ro) = e.downcast_ref::<winkb::ReadOnly>() {
+        return ApiError::new(StatusCode::FORBIDDEN, ro.to_string());
     }
     if e.downcast_ref::<ModelMissing>().is_some() {
         // Rendered with `missing_model` by `model_missing_response`.
@@ -692,4 +699,42 @@ async fn put_digest(
             None => Err(map_err(e)),
         },
     }
+}
+
+// ---- built-in Windows assistant (read-only knowledge pack) ----------------
+
+/// `{id, installed, up_to_date, articles, pack_hash}`.
+async fn windows_status(State(s): State<AppState>) -> ApiResult<Json<Value>> {
+    let a = s.assistants.get(winkb::ASSISTANT_ID)?;
+    Ok(Json(winkb::status_json(a.as_ref())))
+}
+
+/// Enable (or refresh after an app update) «مساعد ويندوز»: NDJSON progress
+/// lines, then `{assistant}` or `{error[, missing_model]}`; 424 first when the
+/// embedding model is missing.
+async fn windows_ensure(State(s): State<AppState>) -> ApiResult<Response> {
+    let be = s.assistant_backend().await;
+    let model = s.assistants.get(winkb::ASSISTANT_ID)?.map_or_else(
+        || crate::assistants::DEFAULT_EMBED_MODEL.to_string(),
+        |a| a.embed_model,
+    );
+    if crate::assistants::embed::is_installed(&be, &model).await == Some(false) {
+        return Ok(missing_model_json(&model));
+    }
+    let (tx, resp) = ndjson_channel();
+    tokio::spawn(async move {
+        let ptx = tx.clone();
+        let res = s
+            .assistants
+            .ensure_windows_pack(&be, move |p| {
+                let _ = ptx.send(progress_line(&p));
+            })
+            .await;
+        let line = match res {
+            Ok(a) => json!({ "assistant": a }),
+            Err(e) => error_line(&e, None),
+        };
+        let _ = tx.send(line);
+    });
+    Ok(resp)
 }
