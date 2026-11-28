@@ -1,4 +1,4 @@
-//! Kiwi tools (WP8, experimental, setting `kiwi_tools`, off by default): the model
+//! Kiwi tools (WP8, experimental, setting `kiwi_tools`, on by default since the settings rework): the model
 //! may call four tools through OpenAI `tools` on the bundled llama-server
 //! (`/v1/chat/completions`, `--jinja`):
 //!

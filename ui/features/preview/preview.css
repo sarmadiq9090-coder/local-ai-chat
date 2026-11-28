@@ -43,7 +43,7 @@ body.resizing .preview-frame { pointer-events: none; } /* keep pointer events wh
 }
 .preview-console:empty::before { content: "—"; color: var(--muted); }
 .preview-console .log { padding: 2px 0; border-bottom: 1px solid var(--line); unicode-bidi: plaintext; }
-.preview-console .warn { color: #d6a531; }
+.preview-console .warn { color: var(--hl-type); } /* code.css token: readable in every theme */
 .preview-console .error { color: var(--danger); }
 
 @media (max-width: 800px) {

@@ -745,13 +745,14 @@ fn instafind_arguments_and_output() {
     assert!(instafind::is_instafind_exe(r"C:\Apps\InstaFind\bahth.exe"));
     assert!(instafind::is_instafind_exe(""));
     assert!(!instafind::is_instafind_exe(r"C:\Windows\System32\cmd.exe"));
-    // Settings never keep another program as InstaFind; tools are off by default.
+    // Settings never keep another program as InstaFind; the safe tools are on by default.
     let s = crate::config::Settings {
         instafind_path: r"C:\Windows\System32\cmd.exe".into(),
         ..Default::default()
     };
     assert_eq!(s.sanitized().instafind_path, "");
-    assert!(!crate::config::Settings::default().kiwi_tools);
+    assert!(crate::config::Settings::default().kiwi_tools);
+    assert!(!crate::config::Settings::default().kiwi_code_tools);
 }
 
 // ---------- amount in words ----------

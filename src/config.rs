@@ -68,6 +68,14 @@ pub enum Theme {
     Dark,
     Light,
     System,
+    /// «ليموني»: dark base, lemon-lime accent (ui/core/base.css `data-palette`).
+    Lemon,
+    /// «أزرق ليلي»: dark navy.
+    Navy,
+    /// «أخضر هادئ»: light sage.
+    Sage,
+    /// «تباين عالٍ»: black/white/yellow, text at 7:1 or more (WCAG AAA).
+    Contrast,
 }
 
 /// User-editable settings. Missing fields fall back to defaults, so older
@@ -78,7 +86,13 @@ pub struct Settings {
     pub ollama_url: String,
     pub system_prompt: String,
     pub temperature: f32,
+    /// Context length («ذاكرة المحادثة»). While `num_ctx_auto` is on it holds the
+    /// value picked for this PC ([`auto_num_ctx`]), re-picked on every load and save.
     pub num_ctx: u32,
+    /// «تلقائي»: pick `num_ctx` from the PC's RAM (default on). A settings file from
+    /// before this field counts as auto unless it holds a `num_ctx` other than the old
+    /// default 8192 (a value the user chose); a PUT with `num_ctx` alone turns it off.
+    pub num_ctx_auto: bool,
     pub theme: Theme,
     pub default_model: Option<String>,
     pub think: bool,
@@ -101,14 +115,16 @@ pub struct Settings {
     pub mode: String,
     /// The first-run screen was shown and closed.
     pub firstrun_done: bool,
-    /// «أدوات كيوي (تجريبي)»: let the model call the Kiwi tools (file search with
-    /// InstaFind, read a found file, amount in words, create a reminder). Off by default.
+    /// «أدوات كيوي»: let the model call the Kiwi tools (file search with InstaFind,
+    /// read a found file, amount in words, create a reminder). On by default since 3.x
+    /// (owner feedback): every action that changes something still asks on a card.
     pub kiwi_tools: bool,
     /// InstaFind's `bahth.exe`, picked once by the user (used when the Store alias
     /// `instafind.exe` is missing). Empty = not picked; any other file name is cleared.
     pub instafind_path: String,
     /// «التحكم بالملفات»: with `kiwi_tools`, also the PC tools (list, open, copy,
-    /// move, rename, delete to the Recycle Bin, launch an app; `tools::pc`). Off by default.
+    /// move, rename, delete to the Recycle Bin, launch an app; `tools::pc`) and the
+    /// document and writing tools. On by default: looking needs no card, every change does.
     pub kiwi_pc_tools: bool,
     /// Folders `read_file` may read without a card (added with the card's "allow
     /// this folder" or `POST /tools/folders`). At most 20; protected ones are dropped.
@@ -156,6 +172,7 @@ impl Default for Settings {
             system_prompt: DEFAULT_PROMPT_AR.into(),
             temperature: 0.7,
             num_ctx: 8192,
+            num_ctx_auto: true,
             theme: Theme::Dark,
             default_model: None,
             think: false,
@@ -166,9 +183,9 @@ impl Default for Settings {
             engine: "llama".into(),
             mode: "local".into(),
             firstrun_done: false,
-            kiwi_tools: false,
+            kiwi_tools: true,
             instafind_path: String::new(),
-            kiwi_pc_tools: false,
+            kiwi_pc_tools: true,
             kiwi_allowed_folders: Vec::new(),
             kiwi_screen_tools: false,
             memory_enabled: true,
@@ -181,6 +198,28 @@ impl Default for Settings {
             engine_unsaved: false,
         }
     }
+}
+
+/// The context length «تلقائي» picks for a PC with `ram_bytes` of RAM and a discrete
+/// GPU with `gpu_vram_mib` (0 = none or unknown), on the catalog's RAM tiers
+/// (`engine::catalog::recommend`): under 14 GiB 8192 (the old default for everyone),
+/// under 28 GiB 16384, else 32768 (the 26B model's tier context in WP5). Without a
+/// discrete GPU at most 16384: WP5 measured 50 s to the first word for an 8k-token
+/// prompt on the CPU (Gemma 4 E2B), so a 32k history would be far too slow there.
+/// Unknown RAM (0) gives 8192.
+pub fn auto_num_ctx(ram_bytes: u64, gpu_vram_mib: u64) -> u32 {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let by_ram = match ram_bytes {
+        r if r < 14 * GIB => 8192,
+        r if r < 28 * GIB => 16384,
+        _ => 32768,
+    };
+    if gpu_vram_mib == 0 { by_ram.min(16384) } else { by_ram }
+}
+
+/// Total RAM of this PC in bytes (0 when unknown).
+pub fn machine_ram_bytes() -> u64 {
+    (crate::system::total_ram_gb() * 1024.0 * 1024.0 * 1024.0) as u64
 }
 
 /// "ar" when the Windows display (UI) language is Arabic, otherwise "en".
@@ -249,7 +288,16 @@ impl Settings {
     /// `ollama_url`) fall back to their defaults; the original file is copied
     /// to a `.corrupt-<unix ms>` backup first, so nothing is silently lost.
     pub fn load(path: &Path) -> Self {
-        Self::load_with(path, Self::first_run())
+        // The GPU is not known yet (the probe is slow): the server re-picks once it is.
+        Self::load_with(path, Self::first_run()).with_auto_ctx(machine_ram_bytes(), 0)
+    }
+
+    /// While `num_ctx_auto` is on, `num_ctx` = [`auto_num_ctx`] for this hardware.
+    pub fn with_auto_ctx(mut self, ram_bytes: u64, gpu_vram_mib: u64) -> Self {
+        if self.num_ctx_auto {
+            self.num_ctx = auto_num_ctx(ram_bytes, gpu_vram_mib);
+        }
+        self
     }
 
     /// `load` with the given defaults (tests pass a fixed first-run language).
@@ -276,6 +324,9 @@ impl Settings {
             }
         };
         let language_unsaved = !obj.contains_key("language");
+        // Before «تلقائي»: a stored context other than the old default was the user's choice.
+        let ctx_auto = (!obj.contains_key("num_ctx_auto"))
+            .then(|| obj.get("num_ctx").is_none_or(|v| v.as_u64() == Some(8192)));
         // Before 3.0 every model came from Ollama: keep such users on it.
         let obj_has_engine = obj.contains_key("engine");
         let ollama_user = !obj_has_engine
@@ -285,6 +336,9 @@ impl Settings {
         let (mut settings, dropped) = defaults.merged_lenient(obj);
         settings.language_unsaved = language_unsaved;
         settings.engine_unsaved = !obj_has_engine;
+        if let Some(auto) = ctx_auto {
+            settings.num_ctx_auto = auto;
+        }
         if ollama_user {
             settings.engine = "ollama".into();
         }
@@ -708,6 +762,99 @@ mod language_tests {
             .filter(|e| e.file_name().to_string_lossy().contains(".corrupt-"))
             .count();
         assert_eq!(backups, 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn context_auto_by_ram() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        const GPU: u64 = 8 * 1024; // MiB
+        assert_eq!(auto_num_ctx(0, GPU), 8192);
+        assert_eq!(auto_num_ctx(4 * GIB, GPU), 8192);
+        assert_eq!(auto_num_ctx(8 * GIB - 300_000_000, GPU), 8192);
+        assert_eq!(auto_num_ctx(15_900_000_000, GPU), 16384);
+        assert_eq!(auto_num_ctx(16 * GIB, GPU), 16384);
+        assert_eq!(auto_num_ctx(32 * GIB - 400_000_000, GPU), 32768);
+        assert_eq!(auto_num_ctx(64 * GIB, GPU), 32768);
+        // CPU only: never more than 16384.
+        assert_eq!(auto_num_ctx(64 * GIB, 0), 16384);
+        assert_eq!(auto_num_ctx(16 * GIB, 0), 16384);
+        assert_eq!(auto_num_ctx(8 * GIB, 0), 8192);
+        let s = Settings::default();
+        assert!(s.num_ctx_auto);
+        assert_eq!(s.clone().with_auto_ctx(16 * GIB, GPU).num_ctx, 16384);
+        let manual = Settings {
+            num_ctx_auto: false,
+            num_ctx: 4096,
+            ..s
+        };
+        assert_eq!(manual.with_auto_ctx(64 * GIB, GPU).num_ctx, 4096);
+    }
+
+    #[test]
+    fn fresh_install_defaults() {
+        let s = Settings::first_run_in("ar");
+        assert!(s.num_ctx_auto);
+        assert!(s.kiwi_tools && s.kiwi_pc_tools, "safe Kiwi tools on");
+        assert!(s.memory_enabled);
+        assert_eq!(s.voice_model, "auto");
+        // Off until the user turns them on: screen control, coding/PowerShell, no-ask, internet.
+        assert!(!s.kiwi_screen_tools && !s.kiwi_code_tools && !s.kiwi_code_no_ask);
+        assert!(!s.web_search);
+        assert_eq!(s.theme, Theme::Dark);
+    }
+
+    #[test]
+    fn existing_files_keep_their_values() {
+        let dir = std::env::temp_dir().join(format!("lac-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        let load = || Settings::load_with(&file, Settings::first_run_in("ar"));
+        // A full file written by an older version: its switches stay as saved.
+        std::fs::write(
+            &file,
+            br#"{"language":"ar","num_ctx":4096,"theme":"light","kiwi_tools":false,"kiwi_pc_tools":false,"memory_enabled":false,"system_prompt":"custom"}"#,
+        )
+        .unwrap();
+        let s = load();
+        assert!(!s.kiwi_tools && !s.kiwi_pc_tools && !s.memory_enabled);
+        assert_eq!((s.theme, s.system_prompt.as_str()), (Theme::Light, "custom"));
+        // A context the user chose stays manual and is never re-picked.
+        assert!(!s.num_ctx_auto);
+        assert_eq!(s.with_auto_ctx(64 << 30, 8192).num_ctx, 4096);
+        // The old default 8192 (never chosen) and a missing value become «تلقائي».
+        std::fs::write(&file, br#"{"language":"ar","num_ctx":8192}"#).unwrap();
+        assert!(load().num_ctx_auto);
+        std::fs::write(&file, br#"{"language":"ar"}"#).unwrap();
+        assert!(load().num_ctx_auto);
+        // Once stored, the flag wins either way.
+        std::fs::write(&file, br#"{"num_ctx":8192,"num_ctx_auto":false}"#).unwrap();
+        assert!(!load().num_ctx_auto);
+        std::fs::write(&file, br#"{"num_ctx":4096,"num_ctx_auto":true}"#).unwrap();
+        assert_eq!(load().with_auto_ctx(16 << 30, 8192).num_ctx, 16384);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn named_themes_round_trip() {
+        for (name, theme) in [
+            ("lemon", Theme::Lemon),
+            ("navy", Theme::Navy),
+            ("sage", Theme::Sage),
+            ("contrast", Theme::Contrast),
+            ("system", Theme::System),
+        ] {
+            let s: Settings = serde_json::from_value(serde_json::json!({ "theme": name })).unwrap();
+            assert_eq!(s.theme, theme);
+            assert_eq!(serde_json::to_value(s.theme).unwrap(), name);
+        }
+        // An unknown theme falls back to the default and keeps the other fields.
+        let dir = std::env::temp_dir().join(format!("lac-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(&file, br#"{"language":"en","theme":"purple"}"#).unwrap();
+        let s = Settings::load(&file);
+        assert_eq!((s.theme, s.language.as_str()), (Theme::Dark, "en"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
