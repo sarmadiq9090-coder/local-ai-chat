@@ -1,0 +1,31 @@
+Knowledge pack «مساعد ويندوز» (knowledge/windows-ar)
+
+Text of the articles
+  All articles are original text written for Lemon (Modern Standard Arabic) and
+  covered by this project's licence. No sentence is copied or translated from
+  support.microsoft.com, whose terms do not allow reuse, or from any other
+  Microsoft page. On 2026-11-28 every article's facts (menu paths, option names,
+  shortcuts, commands, error-code meanings, dates) were checked against Microsoft
+  Learn and support.microsoft.com pages, read only, and rewritten in our own
+  words; `checked_against` lists the pages and `last_checked` the date. An article
+  that could not be checked keeps `unverified: true` with a `todo` note. The
+  hands-on check on Windows 11 and Windows 10 (WP7 acceptance) is still to do.
+  tools/check_pack_overlap.py refuses any 8-word run shared with a reference
+  text (quoted «UI labels», `commands` and URLs are left out of the comparison).
+
+Facts checked against CC BY 4.0 documentation
+  Source: MicrosoftDocs repositories on GitHub, licence CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/), (c) Microsoft Corporation.
+  Changes by Lemon: only names and syntax were looked up; nothing was copied.
+
+  - windows-dev-docs, hub/apps/develop/launch/launch-settings.md ("Launch Windows
+    Settings"): the list of documented ms-settings: URIs. tests/fixtures/
+    ms-settings-documented.txt is that list reduced to the URI names, and a test
+    refuses any article whose settings_uri is not on it.
+  - windowsserverdocs, administration/windows-commands/sfc.md and ipconfig.md:
+    the syntax of `sfc /scannow` and `ipconfig /flushdns` (articles sfc-dism and
+    dns-flush, front matter `checked_against`).
+
+Trademarks
+  Windows, Microsoft, OneDrive, BitLocker, Defender and Microsoft Store are
+  trademarks of Microsoft. This pack is not endorsed by or affiliated with Microsoft.

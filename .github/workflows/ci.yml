@@ -55,6 +55,19 @@ jobs:
       - name: Check THIRD-PARTY-NOTICES.txt (and that every licence is allowed)
         run: python3 tools/make_notices.py --check
 
+  pack-overlap:
+    name: knowledge pack has no copied 8-word runs
+    # tools/check_pack_overlap.py: self-test, then knowledge/windows-ar against the reference
+    # excerpts CI may hold (tests/fixtures/pack-overlap-refs, absent = nothing to compare).
+    # The full check against the cited Microsoft pages needs network: run it locally with
+    # --fetch-cited <cache dir>.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I tools/check_pack_overlap.py --self-test --refs tests/fixtures/pack-overlap-refs
+
   cargo-deny:
     name: cargo-deny (licences, bans, sources, advisories)
     # deny.toml limits the graph to the Windows MSVC targets, without dev-dependencies.

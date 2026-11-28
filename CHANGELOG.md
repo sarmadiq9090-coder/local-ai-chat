@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+- 🪟 **«مساعد ويندوز» (Windows Helper):** built-in, read-only assistant with ~120 short Arabic articles on common Windows 10/11 problems (original text, `knowledge/windows-ar/`), enabled from the assistants list and indexed locally with your embedding model; answers can show an «فتح هذا الإعداد» (Open this setting) button that opens only `ms-settings:` pages.
+
 ## [2.3.0] — 2026-11-18
 
 > ملاحظة صريحة: هذا الإصدار مُختبَر آليًا في CI ولم يُجرَّب بعد على جهاز ويندوز حقيقي.

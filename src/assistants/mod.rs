@@ -34,6 +34,7 @@ pub mod llm;
 pub mod normalize;
 pub mod templates;
 pub mod types;
+pub mod winkb;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -313,7 +314,21 @@ impl AssistantStore {
     pub async fn update(&self, id: &str, patch: AssistantPatch) -> anyhow::Result<Assistant> {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
-        let mut a = self.require(id)?;
+        let a = self.require(id)?;
+        if winkb::is_builtin(&a) {
+            // Read-only: only the model choices may change.
+            let keep = AssistantPatch {
+                model: patch.model,
+                num_ctx: patch.num_ctx,
+                think: patch.think,
+                ..Default::default()
+            };
+            return self.update_fields(a, keep);
+        }
+        self.update_fields(a, patch)
+    }
+
+    fn update_fields(&self, mut a: Assistant, patch: AssistantPatch) -> anyhow::Result<Assistant> {
         if let Some(name) = patch.name {
             let name = name.trim();
             if name.is_empty() {
@@ -497,6 +512,9 @@ impl AssistantStore {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
         let mut a = self.require(id)?;
+        if winkb::is_builtin(&a) {
+            return Err(winkb::ReadOnly("documents").into());
+        }
         let name = name.trim();
         if name.is_empty() {
             bail!("document name is required");
@@ -645,6 +663,9 @@ impl AssistantStore {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
         let mut a = self.require(id)?;
+        if winkb::is_builtin(&a) {
+            return Err(winkb::ReadOnly("documents").into());
+        }
         let Some(pos) = a.docs.iter().position(|d| d.id == doc_id) else {
             return Err(NotFound("document").into());
         };
