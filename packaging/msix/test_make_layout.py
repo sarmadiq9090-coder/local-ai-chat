@@ -34,5 +34,17 @@ class UnderTests(unittest.TestCase):
                 make_layout.under(root, "x.gguf")
 
 
+class PackScriptTests(unittest.TestCase):
+    def test_staging_folder_is_unique_and_cleaned_in_finally(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "pack.ps1"), encoding="utf-8") as f:
+            ps = f.read()
+        self.assertIn("[guid]::NewGuid()", ps)
+        self.assertNotIn("'msix-parts'", ps)  # the shared, fixed folder name
+        self.assertRegex(ps, r"finally\s*\{\s*Remove-Item \$parts ")
+        # Nothing deletes $parts before the run's own folder exists.
+        self.assertLess(ps.index("NewGuid"), ps.index("Remove-Item $parts"))
+
+
 if __name__ == "__main__":
     unittest.main()
