@@ -38,11 +38,17 @@ const TOOL_NAMES = /^(search_files|read_file|amount_in_words|create_reminder|lis
 const PC_TOOLS = /^(list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last|ask_folder|compare_files|pdf_pages|pdf_tables_to_excel)$/;
 // Document tools (src/tools/docs) that only read; pdf_tables_to_excel writes a new file.
 const DOC_READ = /^(ask_folder|compare_files|pdf_pages)$/;
-// Other features' tools (e.g. features/writing): name → {title(), card(ev), yes?(ev), done(step)}.
+// Other features' tools (features/writing, features/memory): name → view, every field optional except a title:
+// { title() | name(), card(ev), yes?(ev), done(step), confirm?(ev, signal) → Promise<bool>, step?(s) → <li>, keep?(ev) → fields }.
+// `confirm` replaces the whole card (else confirmCard uses card/yes); `step` replaces the whole result line,
+// failures included (else a failure is the usual line and `done` draws a success).
 const extraTools = new Map();
 /** Lets another feature show the card and the result line of its own Kiwi tools. */
 export function registerToolView(name, view) { extraTools.set(name, view); }
-const toolName = name => (TOOL_NAMES.test(name) || isScreenTool(name) ? t(`kt_tool_${name}`) : extraTools.get(name)?.title?.() || String(name || ""));
+/** Same hook as registerToolView (the name features/memory uses). */
+export const registerToolUI = registerToolView;
+const extraTitle = name => { const v = extraTools.get(name); return v?.title?.() ?? v?.name?.(); };
+const toolName = name => (TOOL_NAMES.test(name) || isScreenTool(name) ? t(`kt_tool_${name}`) : extraTitle(name) || String(name || ""));
 // launch_app names (same list as tools::pc::APPS).
 const APP_NAMES = /^(calculator|notepad|paint|explorer|task_manager|settings|settings_(display|sound|bluetooth|network|wifi|battery|update|apps|language|date_time|privacy))$/;
 const appName = n => (APP_NAMES.test(n) ? t(`kt_app_${n}`) : String(n || ""));
@@ -81,7 +87,7 @@ function confirmCard(ev, signal) {
     const isRead = ev.name === "read_file";
     const isSearch = ev.name === "search_files";
     const isPc = PC_TOOLS.test(ev.name);
-    const extra = extraTools.get(ev.name);
+    const extra = extraTools.get(ev.name)?.card ? extraTools.get(ev.name) : null;
     const yes = el("button", { class: "btn primary", type: "button", onclick: () => { ok = true; m.close(true); } },
       extra?.yes ? extra.yes(ev) : t(isRead || isSearch || ev.name === "list_folder" || ev.name === "find_files" || DOC_READ.test(ev.name) ? "kt_allow" : ev.name === "delete_path" ? "kt_pc_recycle" : isPc ? "kt_pc_do" : "kt_create"));
     // read_file with the PC tools on: also allow the file's folder (no card for it next time).
@@ -129,7 +135,7 @@ const keep = ev => {
   for (const k of ["code", "message", "query", "count", "path", "truncated", "words", "title", "when", "to", "app", "op", "undoable", "recycle_bin", "journal_id", "width", "height", "chars", "keys"]) {
     if (ev[k] != null) out[k] = ev[k];
   }
-  return out;
+  return { ...out, ...extraTools.get(ev.name)?.keep?.(ev) };
 };
 
 /**
@@ -147,7 +153,7 @@ export async function* toolChat(payload, ai, signal) {
       emit("screen-active", true);
     }
     if (ev.type === "tool_confirm") {
-      const ok = await confirmCard(ev, signal);
+      const ok = await (extraTools.get(ev.name)?.confirm ?? confirmCard)(ev, signal);
       try { await api.confirmTool(ev.confirm_id, ok); } catch { /* the turn ended meanwhile */ }
     } else if (ev.type === "tool_result") {
       log.push(keep(ev));
@@ -180,6 +186,8 @@ async function openFolder() {
 }
 
 function stepEl(s) {
+  const extra = extraTools.get(s.name)?.step;
+  if (extra) return extra(s);
   const name = toolName(s.name);
   const sc = isScreenTool(s.name) ? screenStepEl(s, name) : null;
   if (sc) return sc;
@@ -191,7 +199,7 @@ function stepEl(s) {
     const key = s.code === "declined" ? "kt_declined" : s.code === "not_allowed" ? "kt_not_allowed" : s.code === "too_many_cards" ? "kt_too_many_cards" : "kt_failed";
     return el("li", { class: "kt-bad", dir: "auto" }, t(key, { name, error: s.message || s.code || "" }));
   }
-  if (extraTools.has(s.name)) return extraTools.get(s.name).done(s);
+  if (extraTools.get(s.name)?.done) return extraTools.get(s.name).done(s);
   switch (s.name) {
     case "search_files":
       return el("li", { dir: "auto" }, t("kt_search_done", { query: s.query || "", count: formatNumber(s.count || 0) }));

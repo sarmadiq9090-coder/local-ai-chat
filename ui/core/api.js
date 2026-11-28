@@ -170,3 +170,14 @@ export const unloadEngine = () => request("POST", "/api/app/engine/unload");
 export const getWritingTemplates = () => request("GET", "/api/app/writing/templates");
 /** Save the whole list of the user's templates → the saved list. */
 export const saveWritingTemplates = templates => request("PUT", "/api/app/writing/templates", { templates });
+
+// «ذاكرة ليمون» (features/memory)
+export const getMemory = () => request("GET", "/api/app/memory");
+export const addMemory = text => request("POST", "/api/app/memory", { text });
+export const editMemory = (id, text) => request("PUT", `/api/app/memory/${enc(id)}`, { text });
+export const deleteMemory = id => request("DELETE", `/api/app/memory/${enc(id)}`);
+export const clearMemory = () => request("DELETE", "/api/app/memory");
+export const getMemoryPrompt = () => request("GET", "/api/app/memory/prompt");
+// «البحث في الإنترنت» (features/memory)
+export const getWebSources = () => request("GET", "/api/app/web/sources");
+export const continueResearch = (researchId, source) => request("POST", "/api/app/web/research/continue", source ? { research_id: researchId, source } : { research_id: researchId });

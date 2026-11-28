@@ -1,0 +1,18 @@
+/* memory.css — «ذاكرتي» dialog, web sources in the settings, web results under a reply.
+   Cards and settings rows reuse the tools feature's kt-* classes. */
+.mem-dialog { max-width: 560px; }
+.mem-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-block-size: 50vh; overflow-y: auto; }
+.mem-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.mem-row .input { flex: 1; }
+.mem-main { flex: 1; display: grid; gap: 2px; min-inline-size: 0; }
+.mem-text { unicode-bidi: plaintext; text-align: start; overflow-wrap: anywhere; }
+.mem-add { display: flex; gap: 8px; }
+.mem-add .input { flex: 1; }
+.mem-quote { font-family: inherit; font-size: 14px; unicode-bidi: plaintext; }
+
+.web-sources { display: grid; gap: 6px; }
+.web-group { border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px 2px; margin: 0; }
+.web-group legend { color: var(--muted); font-size: 12px; padding: 0 4px; }
+.web-results { margin: 4px 0 0; padding-inline-start: 18px; display: grid; gap: 3px; }
+.web-results li { unicode-bidi: plaintext; text-align: start; overflow-wrap: anywhere; }
+.web-research p { margin: 4px 0; }

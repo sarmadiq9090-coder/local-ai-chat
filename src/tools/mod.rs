@@ -24,11 +24,13 @@
 
 pub mod docs;
 pub mod instafind;
+pub mod memory;
 pub mod pc;
 pub mod readfile;
 pub mod reminder;
 pub mod screen;
 pub mod tafqit;
+pub mod web;
 pub mod write;
 
 use std::collections::{HashMap, HashSet};
@@ -76,6 +78,11 @@ pub enum Tool {
     Scroll,
     TypeText,
     PressKeys,
+    Remember,
+    Forget,
+    WebSearch,
+    FetchUrl,
+    Research,
 }
 
 impl Tool {
@@ -141,6 +148,11 @@ impl Tool {
             Tool::Scroll => "scroll",
             Tool::TypeText => "type_text",
             Tool::PressKeys => "press_keys",
+            Tool::Remember => "remember",
+            Tool::Forget => "forget",
+            Tool::WebSearch => "web_search",
+            Tool::FetchUrl => "fetch_url",
+            Tool::Research => "research",
         }
     }
 
@@ -151,6 +163,8 @@ impl Tool {
             .chain(docs::TOOLS)
             .chain(Tool::WRITE)
             .chain(screen::TOOLS)
+            .chain(memory::TOOLS)
+            .chain(web::TOOLS)
             .find(|t| t.name() == name)
     }
 
@@ -179,6 +193,8 @@ impl Tool {
             t if docs::is_docs(t) => docs::description(t),
             t if t.is_write() => write::description(t),
             t if screen::is_screen(t) => screen::description(t),
+            t if memory::is_memory(t) => memory::description(t),
+            t if web::is_web(t) => web::description(t),
             t => pc::description(t),
         }
     }
@@ -233,6 +249,8 @@ impl Tool {
             t if docs::is_docs(t) => docs::schema(t),
             t if t.is_write() => write::schema(t),
             t if screen::is_screen(t) => screen::schema(t),
+            t if memory::is_memory(t) => memory::schema(t),
+            t if web::is_web(t) => web::schema(t),
             t => pc::schema(t),
         }
     }
@@ -716,10 +734,12 @@ pub async fn run_turn(
     let mut last_done: Option<ChatEvent> = None;
     let on_screen = screen::active(&ctx.conversation_id);
     let max_rounds = if on_screen { screen::MAX_ROUNDS } else { MAX_ROUNDS };
+    let ext = memory::current().await;
+    web::note_turn(&ctx.conversation_id, &req.messages);
     for round in 0..=max_rounds {
         req.tools = (round < max_rounds).then(|| {
             let defs = docs::with_docs(turn_definitions(ctx.pc.is_some()), ctx.pc.is_some());
-            screen::with_screen(defs, on_screen)
+            memory::with_extra(screen::with_screen(defs, on_screen), ext.as_ref())
         });
         let mut stream = engine.chat_stream(req.clone()).await?;
         let mut text = String::new();
@@ -841,6 +861,8 @@ async fn execute_with(
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),
         },
         t if screen::is_screen(t) => screen::run(t, ctx, &args).await,
+        t if memory::is_memory(t) => memory::run(t, ctx, &args).await,
+        t if web::is_web(t) => web::run(t, ctx, &args).await,
         t => match &ctx.pc {
             Some(p) => pc::run(t, ctx, p, &args).await,
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),

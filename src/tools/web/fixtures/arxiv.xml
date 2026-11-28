@@ -1,0 +1,59 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/mAbngVDGFw4w/KAe536Pjo/DYZ4</id>
+  <title>arXiv Query: search_query=all:arabic OR all:speech OR all:recognition&amp;id_list=&amp;start=0&amp;max_results=2</title>
+  <updated>2026-11-28T20:34:38Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=all:arabic+OR+(all:speech+OR+all:recognition)&amp;start=0&amp;max_results=2&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>2</opensearch:itemsPerPage>
+  <opensearch:totalResults>266499</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/1103.3430v1</id>
+    <title>Identification of arabic word from bilingual text using character features</title>
+    <updated>2011-03-17T14:59:33Z</updated>
+    <link href="https://arxiv.org/abs/1103.3430v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1103.3430v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The identification of the language of the script is an important stage in the process of recognition of the writing. There are several works in this research area, which treat various languages. Most of the used methods are global or statistical. In this present paper, we study the possibility of using the features of scripts to identify the language. The identification of the language of the script by characteristics returns the identification in the case of multilingual documents less difficult. We present by this work, a study on the possibility of using the structural features to identify the Arabic language from an Arabic / Latin text.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2011-03-17T14:59:33Z</published>
+    <arxiv:comment>FAHR 2010 - the 1st International Workshop on Frontiers in Arabic Handwriting Recognition</arxiv:comment>
+    <arxiv:primary_category term="cs.AI"/>
+    <arxiv:journal_ref>International Workshop on Frontiers in Arabic Handwriting Recognition (2010) 50-54</arxiv:journal_ref>
+    <author>
+      <name>Sofiene Haboubi</name>
+    </author>
+    <author>
+      <name>Samia Maddouri</name>
+    </author>
+    <author>
+      <name>Hamid Amiri</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2106.13000v1</id>
+    <title>QASR: QCRI Aljazeera Speech Resource -- A Large Scale Annotated Arabic Speech Corpus</title>
+    <updated>2021-06-24T13:20:40Z</updated>
+    <link href="https://arxiv.org/abs/2106.13000v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2106.13000v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We introduce the largest transcribed Arabic speech corpus, QASR, collected from the broadcast domain. This multi-dialect speech dataset contains 2,000 hours of speech sampled at 16kHz crawled from Aljazeera news channel. The dataset is released with lightly supervised transcriptions, aligned with the audio segments. Unlike previous datasets, QASR contains linguistically motivated segmentation, punctuation, speaker information among others. QASR is suitable for training and evaluating speech recognition systems, acoustics- and/or linguistics- based Arabic dialect identification, punctuation restoration, speaker identification, speaker linking, and potentially other NLP modules for spoken data. In addition to QASR transcription, we release a dataset of 130M words to aid in designing and training a better language model. We show that end-to-end automatic speech recognition trained on QASR reports a competitive word error rate compared to the previous MGB-2 corpus. We report baseline results for downstream natural language processing tasks such as named entity recognition using speech transcript. We also report the first baseline for Arabic punctuation restoration. We make the corpus available for the research community.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.SD" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.AS" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2021-06-24T13:20:40Z</published>
+    <arxiv:comment>Speech Corpus, Spoken Conversation, ASR, Dialect Identification, Punctuation Restoration, Speaker Verification, NER, Named Entity, Arabic, Speaker gender, Turn-taking Accepted in ACL 2021</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Hamdy Mubarak</name>
+    </author>
+    <author>
+      <name>Amir Hussein</name>
+    </author>
+    <author>
+      <name>Shammur Absar Chowdhury</name>
+    </author>
+    <author>
+      <name>Ahmed Ali</name>
+    </author>
+  </entry>
+</feed>

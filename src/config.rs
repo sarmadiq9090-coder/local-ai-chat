@@ -116,6 +116,14 @@ pub struct Settings {
     /// «التحكم بالشاشة (تجريبي)»: with `kiwi_tools`, also the screen tools (screenshot,
     /// click, type, keys, scroll; `tools::screen`). Off by default.
     pub kiwi_screen_tools: bool,
+    /// «ذاكرة ليمون»: facts about the user in memory.json go into the system prompt and the
+    /// model may propose `remember`/`forget` (each on a card). On by default, empty (`tools::memory`).
+    pub memory_enabled: bool,
+    /// «البحث في الإنترنت»: the `web_search`/`fetch_url`/`research` tools (free official APIs
+    /// only, `tools::web`). Off by default: it sends the query over the internet.
+    pub web_search: bool,
+    /// Web sources the user unticked (names from `tools::web::sources`); empty = all on.
+    pub web_sources_off: Vec<String>,
     /// Not stored: true while settings.json holds no `language` (the first-run
     /// default is in use). GET /settings reports it so the UI can keep the language
     /// an existing user already had; any save stores `language` and clears it.
@@ -154,6 +162,9 @@ impl Default for Settings {
             kiwi_pc_tools: false,
             kiwi_allowed_folders: Vec::new(),
             kiwi_screen_tools: false,
+            memory_enabled: true,
+            web_search: false,
+            web_sources_off: Vec::new(),
             language_unsaved: false,
             engine_unsaved: false,
         }
@@ -372,6 +383,10 @@ impl Settings {
             })
         });
         self.kiwi_allowed_folders.truncate(20);
+        let mut seen_src = std::collections::HashSet::new();
+        self.web_sources_off.retain(|n| {
+            crate::tools::web::sources::Source::by_name(n).is_some() && seen_src.insert(n.clone())
+        });
         // Keep the built-in prompt in the UI language; never touch a custom one.
         let (own, other) = if self.language == "en" {
             (DEFAULT_PROMPT_EN, DEFAULT_PROMPT_AR)
