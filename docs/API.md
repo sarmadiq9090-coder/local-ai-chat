@@ -86,7 +86,8 @@ type Message = {
   model?: string;            // assistant only
   stats?: string;            // e.g. "63.5 tokens/s"
   error?: string;
-  attachments?: { name: string; content: string }[]; // user only: attached text files
+  attachments?: ({ name: string; content: string; truncated?: true } // user only: attached text (also from PDF/Word)
+                | { name: string; kind: "image"; data: string /* data:image/jpeg;base64,… */ })[];
 };
 ```
 
@@ -301,7 +302,7 @@ downloads: `disk_full`, `checksum`, `network`, `io`, `busy` (409: already downlo
 | GET | `/api/app/engine/catalog` | – | `Catalog` — the pinned models (`src/engine/catalog.rs`) with install state and the pick for this PC |
 | POST | `/api/app/engine/pull` | `{ id }` (catalog id) or `{ engine: "ollama", model }` (Ollama tag; refused in Store mode) | NDJSON. Catalog: `{ status: "downloading", completed, total }` … `{ status: "verifying" }` … `{ status: "success", model }` or a final `{ error, code }`. Ollama: Ollama's own `{ status, total?, completed? }` lines. Closing the response stops the download (a catalog `.part` file is kept and resumed next time) |
 | DELETE | `/api/app/engine/delete` | `{ engine?, model }` | `{ "ok": true }` — llama: removes a user-downloaded GGUF (and its `mmproj-`/`.part` files) after stopping it; the starter model → 400 `read_only` |
-| POST | `/api/app/engine/chat` | `{ engine?, model, messages, temperature?, num_ctx?, max_tokens?, think?, tools? }` | NDJSON `ChatEvent` lines (below). `messages` are OpenAI-style objects; with the bundled engine an absent `think` means thinking off. Unknown llama model → 404 `model_not_found` before streaming; later failures are an `{ error, code }` line. Closing the response stops the generation |
+| POST | `/api/app/engine/chat` | `{ engine?, model, messages, temperature?, num_ctx?, max_tokens?, think?, tools? }` | NDJSON `ChatEvent` lines (below). `messages` are OpenAI-style objects (a user `content` may be parts: `[{type:"text",text},{type:"image_url",image_url:{url:"data:image/jpeg;base64,…"}}]` for a model with `"vision"`; Ollama gets them as `content` + `images`); with the bundled engine an absent `think` means thinking off. Unknown llama model → 404 `model_not_found` before streaming; later failures are an `{ error, code }` line. Closing the response stops the generation |
 | POST | `/api/app/engine/unload` | `?engine=` (default llama) | `{ "ok": true }` — frees the model memory now (the next request loads it again) |
 | POST | `/api/app/engine/warmup` | `{ model }` | `{ "ok": true }` at once — built-in engine only: loads `model` in the background so the first answer does not wait (no-op on Ollama). The UI calls it whenever a model is selected |
 | POST | `/api/app/recall` | `{ conversation_id, query, upto, k? }` | `{ "excerpts": [{ "role", "text" }], "mode": "hybrid" \| "bm25" \| "none" }` — «دفتر ليمون»: the passages of `messages[0..upto]` (the part folded into `conversation.notebook`) that best match `query` (k default 3, max 8). Hybrid bge-m3 + BM25 when the `bge-m3` embedding model is installed, BM25 alone otherwise. Vectors are cached in memory per conversation |
@@ -325,7 +326,7 @@ type EngineModel = {
   source: "starter" | "user" | "ollama";
   size: number | null;         // bytes
   capabilities?: string[];     // "completion", "thinking", "embedding", "tools"… (llama: from the catalog,
-                               // else guessed from the name)
+                               // else guessed from the name; plus "vision" when `mmproj-<file>` is next to it)
   catalog_id?: string; display_name?: string; licence?: string; licence_url?: string; // llama files that are catalog entries
 };
 type Catalog = {
@@ -380,6 +381,19 @@ if the log says FA is unsupported it retries with FA off + f16 and remembers tha
 `<data>\engine.json`. Up to 3 starts, each waiting ≤ 60 s for `/health`. A request with a smaller
 `num_ctx` than the running server reuses it; a larger one restarts it. A `mmproj-<model file>` next to a
 model is passed as `--mmproj`.
+
+## Chat attachments — `/api/app/attach/...`
+
+Implemented in `src/server/routes/attach.rs`. The composer's «+» menu reads plain text files itself
+(≤ 200 KB, UTF-8 or Windows-1256) and resizes images itself; only PDF and Word files come here.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/api/app/attach/extract` | `?name=<file name>`; body = the file's raw bytes (≤ 20 MB) | `{ name, text, truncated: bool, warning: string \| null }` — `.pdf` through the knowledge-base extractor (`assistants::extract`, `warning` = `"arabic_pdf_quality"` / `"scanned_pdf"`), `.docx` from `word/document.xml` (one line per paragraph). `text` is cut to 200 000 characters (`truncated: true`). Errors (400): `unsupported` (other types), `unreadable`, `no_text`, `too_large`; a body over 20 MB → 413 |
+
+Stored conversations keep attachments on the user message: `{ name, content }` for text (plus
+`truncated: true` when cut), `{ name, kind: "image", data: "data:image/jpeg;base64,…" }` for images
+(JPEG, long side ≤ 1568 px).
 
 ## Online mode — `/api/app/online...`
 

@@ -146,3 +146,15 @@ export const pickToolFile = (title, label) => request("POST", "/api/app/tools/pi
 /** Native Open dialog for InstaFind's bahth.exe (saved in settings). → {path | null}. */
 export const pickInstaFind = (title, label) => request("POST", "/api/app/tools/pick-instafind", { title, label });
 export const openReminders = () => request("POST", "/api/app/tools/open-reminders");
+
+// ---------- chat attachments (the composer's «+» menu) ----------
+/** Text of a PDF or Word file (`blob` = the file). → {name, text, truncated, warning}. */
+export async function extractAttachment(name, blob) {
+  const res = await fetch(`/api/app/attach/extract?name=${enc(name)}`, {
+    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: blob,
+  });
+  if (!res.ok) throw await httpError(res);
+  return res.json();
+}
+/** Stop the bundled engine's model now (it starts again, e.g. with a new vision file, on the next request). */
+export const unloadEngine = () => request("POST", "/api/app/engine/unload");

@@ -53,7 +53,7 @@ pub struct CatalogEntry {
     pub revision: &'static str,
     pub model: CatalogFile,
     /// Vision projector (`--mmproj`), downloaded as `mmproj-<model file>`.
-    /// None for every 3.0 entry: the chat UI sends no images yet.
+    /// Set where the chat can send images (the «+» menu's Image item).
     pub mmproj: Option<CatalogFile>,
     pub params: &'static str,
     pub moe: bool,
@@ -281,7 +281,12 @@ pub const CATALOG: &[CatalogEntry] = &[
             size: 16_947_541_728,
             sha256: "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
         },
-        mmproj: None,
+        // Vision projector (images in chat); checked against the HF API on 2026-11-28.
+        mmproj: Some(CatalogFile {
+            file: "mmproj-F16.gguf",
+            size: 1_193_058_784,
+            sha256: "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f",
+        }),
         params: "26B",
         moe: true,
         thinking: false,

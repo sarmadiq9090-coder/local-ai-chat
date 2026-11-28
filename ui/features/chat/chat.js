@@ -2,7 +2,9 @@
 // message rendering (user bubbles, full-width assistant replies, hover actions),
 // sending + NDJSON streaming over POST /api/app/engine/chat (ChatEvent lines; rAF-throttled
 // painting, stop, tokens/s, a "loading the model… N s" note while a model is loaded),
-// regenerate, edit-and-resend, text-file attachments (button + drag & drop),
+// regenerate, edit-and-resend, attachments from the «+» menu and drag & drop (text files read here;
+// PDF/Word text via POST /api/app/attach/extract; images resized to JPEG and sent as image parts
+// to a model with the "vision" capability, else the Image item offers the catalog's vision file),
 // empty state with example prompts, smart auto-scroll and a scroll-to-bottom button.
 // Esc: stops a running generation, else leaves edit mode.
 // Events: emits "ollama-maybe-down" when a reply fails because the engine/Ollama can't be reached
@@ -11,14 +13,16 @@
 // chatModels + openModelManager: the "no model installed" note in the empty state),
 // exporter (fenceFor), assistants (prepareAssistantTurn, sourcesEl: RAG turns + sources list),
 // tools (toolsEnabled, toolChat, toolsEl: Kiwi tools turns + the "tools used" list),
-// report (reportButton: «Report this response» on every answer).
+// report (reportButton: «Report this response» on every answer),
+// models (currentEngine, catalogDownloader, fmtSize, loadCatalog: the vision-file download).
 
 import { state, on, emit } from "../../core/state.js";
 import * as api from "../../core/api.js";
 import { $, el, iconButton, copyText, toast, openModal } from "../../core/dom.js";
 import { renderMarkdown } from "../../core/markdown.js";
 import { persistConversation, titleFrom } from "../sidebar/sidebar.js";
-import { supportsThinking, chatModels, openModelManager } from "../models/models.js";
+import { supportsThinking, chatModels, openModelManager, currentEngine, catalogDownloader, fmtSize } from "../models/models.js";
+import { loadCatalog } from "../models/catalog.js";
 import { fenceFor } from "../exporter/exporter.js";
 import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
 import { toolsEnabled, toolChat, toolsEl } from "../tools/tools.js";
@@ -30,7 +34,13 @@ import strings from "./strings.js";
 
 registerStrings("chat", strings);
 
-const MAX_FILE_BYTES = 200 * 1024;
+const MAX_FILE_BYTES = 200 * 1024;      // plain text files (read in the browser)
+const MAX_DOC_BYTES = 20 * 1024 * 1024; // PDF / Word (text extracted by the server)
+const MAX_TEXT_CHARS = 200_000;         // the server's cap on extracted text
+const MAX_IMAGES = 4;                   // per message (each save re-sends the whole conversation)
+const IMAGE_MAX_PX = 1568;              // long side of an attached image
+const DOC_EXTS = ["pdf", "docx"];
+const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp"];
 const STICK_PX = 120;      // "near bottom" threshold for auto-scroll
 const MAX_INPUT_PX = 240;  // composer auto-grow limit
 
@@ -40,26 +50,60 @@ let relabelAfterStream = false; // language changed mid-stream: re-render once t
 
 // ---------- pure helpers ----------
 
-/** User text + attachments in the form sent to the model. */
+/** True for an image attachment (`{ name, kind: "image", data }`). Pure. */
+export const isImageAttachment = a => a?.kind === "image";
+
+/** User text + text attachments in the form sent to the model (images go as separate parts). */
 export function withAttachments(content, attachments) {
   let s = content || "";
   for (const a of attachments || []) {
+    if (isImageAttachment(a)) continue;
     const f = fenceFor(a.content);
     s += `\n\n--- ${t("fileHeader")}: ${a.name} ---\n${f}\n${a.content}\n${f}`;
   }
   return s;
 }
 
-/** Stored messages → chat messages (system prompt first). */
-export function buildChatMessages(messages, systemPrompt) {
+/** A user message's `content`: text, or OpenAI parts (text + data-URL images) when `vision`. Pure. */
+export function userContent(m, vision) {
+  const text = withAttachments(m.content, m.attachments);
+  const images = vision ? (m.attachments || []).filter(isImageAttachment) : [];
+  if (!images.length) return text;
+  return [{ type: "text", text }, ...images.map(a => ({ type: "image_url", image_url: { url: a.data } }))];
+}
+
+/**
+ * Stored messages → chat messages (system prompt first). Images are sent only when `vision`
+ * (the model can see them); otherwise they are left out, so older chats keep working.
+ */
+export function buildChatMessages(messages, systemPrompt, vision = false) {
   const out = [];
   if (systemPrompt && systemPrompt.trim()) out.push({ role: "system", content: systemPrompt });
   for (const m of messages) {
     if (m.role === "assistant" && Array.isArray(m.tool_messages)) out.push(...m.tool_messages); // tools: calls + results
     if (m.role === "assistant" && !m.content) continue; // failed/empty replies
-    out.push({ role: m.role, content: m.role === "user" ? withAttachments(m.content, m.attachments) : m.content });
+    out.push({ role: m.role, content: m.role === "user" ? userContent(m, vision) : m.content });
   }
   return out;
+}
+
+/** Can `model` see images? Its capabilities include "vision" (llama: its projector file is present). */
+export const canSee = model => !!model && (state.caps[model] || []).includes("vision");
+
+/** Width and height scaled so the long side is at most `max` (never enlarged). Pure. */
+export function fitSize(w, h, max = IMAGE_MAX_PX) {
+  const s = Math.min(1, max / Math.max(w, h, 1));
+  return [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))];
+}
+
+/** Lowercased extension of a file name ("" if none). Pure. */
+export const extOf = name => (/\.([^.\\/]+)$/.exec(name || "")?.[1] || "").toLowerCase();
+
+/** How an attached file is read: "image" | "doc" (PDF/Word, on the server) | "text". Pure. */
+export function fileKind(file) {
+  const ext = extOf(file.name);
+  if (/^image\/(png|jpeg|webp)$/.test(file.type || "") || IMAGE_EXTS.includes(ext)) return "image";
+  return DOC_EXTS.includes(ext) ? "doc" : "text";
 }
 
 /** Human-readable size: bytes below 1 KB, else KB with one decimal. Pure. */
@@ -127,9 +171,7 @@ export function initChat() {
   });
   sendBtn.addEventListener("click", () => (state.streaming ? stopGeneration() : send()));
 
-  $("#attachBtn").addEventListener("click", () => $("#fileInput").click());
-  // Copy the FileList first: clearing the input empties the live list while addFiles still awaits.
-  $("#fileInput").addEventListener("change", e => { addFiles([...e.target.files]); e.target.value = ""; });
+  setupPlusMenu();
   $("#cancelEdit").addEventListener("click", () => cancelEdit(true));
   $("#toBottom").addEventListener("click", () => { stickToBottom = true; scrollToBottom(true, true); });
 
@@ -205,14 +247,25 @@ function renderExamples() {
 }
 
 function attachmentChip(a, onRemove) {
-  return el("span", { class: "chip", title: a.name },
+  if (isImageAttachment(a)) {
+    return el("span", { class: "chip chip-img", title: a.name },
+      el("button", { type: "button", class: "chip-thumb", "aria-label": a.name, onclick: () => previewAttachment(a) },
+        el("img", { src: a.data, alt: a.name })),
+      onRemove && iconButton("x", t("removeAttachment"), onRemove, "chip-x"));
+  }
+  return el("span", { class: "chip", title: a.truncated ? `${a.name} — ${t("attach_truncatedTip", { n: localizeDigits(MAX_TEXT_CHARS / 1000) })}` : a.name },
     el("span", { class: "chip-icon", html: icon("file", 14) }),
     el("button", { type: "button", class: "chip-name", dir: "auto", onclick: () => previewAttachment(a) }, a.name),
+    a.truncated ? el("span", { class: "chip-cut" }, t("attach_truncated")) : null,
     el("span", { class: "chip-size", dir: "ltr" }, formatSize(new Blob([a.content]).size)),
     onRemove && iconButton("x", t("removeAttachment"), onRemove, "chip-x"));
 }
 
 function previewAttachment(a) {
+  if (isImageAttachment(a)) {
+    openModal({ title: a.name, className: "wide", body: el("img", { class: "attach-preview", src: a.data, alt: a.name }) });
+    return;
+  }
   openModal({
     title: a.name,
     className: "wide",
@@ -223,8 +276,13 @@ function previewAttachment(a) {
 /** Build one message element. `streaming` omits the action row. */
 function messageEl(m, index, conv, streaming = false) {
   if (m.role === "user") {
+    const images = (m.attachments || []).filter(isImageAttachment);
+    const files = (m.attachments || []).filter(a => !isImageAttachment(a));
     const node = el("div", { class: "msg user", dataset: { index } },
-      m.attachments?.length ? el("div", { class: "msg-chips" }, m.attachments.map(a => attachmentChip(a))) : null,
+      images.length ? el("div", { class: "msg-images" }, images.map(a =>
+        el("button", { type: "button", class: "msg-image", "aria-label": a.name, title: a.name, onclick: () => previewAttachment(a) },
+          el("img", { src: a.data, alt: a.name, loading: "lazy" })))) : null,
+      files.length ? el("div", { class: "msg-chips" }, files.map(a => attachmentChip(a))) : null,
       m.content ? el("div", { class: "bubble", dir: "auto" }, m.content) : null,
       el("div", { class: "actions" },
         iconButton("copy", t("copy"), e => copyWithFeedback(e.currentTarget, withAttachments(m.content, m.attachments))),
@@ -349,21 +407,160 @@ function setComposer(text, attachments = []) {
 
 const readBytes = file => file.arrayBuffer().then(b => new Uint8Array(b));
 
-/** Read dropped/picked files as text (≤200 KB, rejects binary). */
+/** A picked image → JPEG data URL, long side ≤ IMAGE_MAX_PX, transparency on white. */
+async function imageToJpeg(file) {
+  const bmp = await createImageBitmap(file);
+  const [w, h] = fitSize(bmp.width, bmp.height);
+  const canvas = el("canvas", { width: w, height: h });
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, w, h);
+  g.drawImage(bmp, 0, 0, w, h);
+  bmp.close?.();
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+
+/** Read one picked/dropped file into an attachment, or toast why not (returns null). */
+async function readAttachment(file) {
+  const kind = fileKind(file);
+  try {
+    if (kind === "image") {
+      if (!canSee(state.model)) { toast(t("attach_noVision"), "error", 6000); return null; }
+      if (state.pendingAttachments.filter(isImageAttachment).length >= MAX_IMAGES) {
+        toast(t("attach_tooManyImages", { n: localizeDigits(MAX_IMAGES) }), "error"); return null;
+      }
+      return { name: file.name, kind: "image", data: await imageToJpeg(file) };
+    }
+    if (kind === "doc") {
+      if (file.size > MAX_DOC_BYTES) { toast(t("attach_tooBigMB", { name: file.name, limit: localizeDigits(MAX_DOC_BYTES / 1024 / 1024) }), "error"); return null; }
+      const r = await api.extractAttachment(file.name, file);
+      const a = { name: file.name, content: r.text };
+      if (r.truncated) a.truncated = true;
+      return a;
+    }
+    if (file.size > MAX_FILE_BYTES) { toast(t("fileTooBig", { name: file.name, limit: MAX_FILE_BYTES / 1024 }), "error"); return null; }
+    const text = decodeText(await readBytes(file));
+    if (text == null) { toast(t("fileNotText", { name: file.name }), "error", 6000); return null; }
+    return { name: file.name, content: text };
+  } catch (e) {
+    const key = { no_text: "attach_noText", unsupported: "attach_unsupported" }[e?.code];
+    toast(t(key || (kind === "image" ? "attach_imageFailed" : "fileReadFailed"), { name: file.name }), "error", 6000);
+    return null;
+  }
+}
+
+/** Read dropped/picked files: text (≤200 KB), PDF/Word (text from the server), images (vision models). */
 export async function addFiles(fileList) {
   for (const file of fileList || []) {
-    if (file.size > MAX_FILE_BYTES) { toast(t("fileTooBig", { name: file.name, limit: MAX_FILE_BYTES / 1024 }), "error"); continue; }
-    try {
-      const text = decodeText(await readBytes(file));
-      if (text == null) { toast(t("fileNotText", { name: file.name }), "error", 6000); continue; }
-      state.pendingAttachments.push({ name: file.name, content: text });
-    } catch {
-      toast(t("fileReadFailed", { name: file.name }), "error");
-    }
+    const a = await readAttachment(file);
+    if (a) { state.pendingAttachments.push(a); renderChips(); }
   }
   renderChips();
   updateSendButton();
   inputEl.focus();
+}
+
+// ---------- «+» menu ----------
+
+let plusBtn, plusMenu, imageItem, visionNote;
+
+function setupPlusMenu() {
+  plusBtn = $("#attachBtn");
+  const fileInput = $("#fileInput");
+  const imageInput = el("input", { type: "file", multiple: true, hidden: true, accept: ".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" });
+  fileInput.after(imageInput);
+  // Copy the FileList first: clearing the input empties the live list while addFiles still awaits.
+  for (const input of [fileInput, imageInput]) {
+    input.addEventListener("change", e => { addFiles([...e.target.files]); e.target.value = ""; });
+  }
+
+  const item = (iconName, key, subKey, onClick) => el("button", { type: "button", class: "plus-item", role: "menuitem", tabindex: "-1", onclick: onClick },
+    el("span", { class: "plus-ic", html: icon(iconName, 18) }),
+    el("span", { class: "plus-text" }, el("span", { "data-i18n": key }, t(key)), el("small", { "data-i18n": subKey }, t(subKey))));
+  const fileItem = item("file", "attach_file", "attach_fileSub", () => { closePlusMenu(); fileInput.click(); });
+  imageItem = item("image", "attach_image", "attach_imageSub", () => {
+    if (imageItem.getAttribute("aria-disabled") === "true") return;
+    closePlusMenu();
+    imageInput.click();
+  });
+  visionNote = el("div", { class: "plus-note", dir: "auto", hidden: true });
+  plusMenu = el("div", { id: "plusMenu", class: "plus-menu", role: "menu", hidden: true, "aria-labelledby": "attachBtn" },
+    fileItem, imageItem, visionNote);
+  boxEl.append(plusMenu);
+
+  plusBtn.setAttribute("aria-haspopup", "menu");
+  plusBtn.setAttribute("aria-expanded", "false");
+  plusBtn.setAttribute("aria-controls", "plusMenu");
+  plusBtn.addEventListener("click", () => (plusMenu.hidden ? openPlusMenu() : closePlusMenu()));
+  plusMenu.addEventListener("keydown", e => {
+    const items = [...plusMenu.querySelectorAll('[role="menuitem"]')];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      items[e.key === "Home" ? 0 : items.length - 1].focus();
+    } else if (e.key === "Tab") closePlusMenu(false);
+  });
+  document.addEventListener("mousedown", e => {
+    if (!plusMenu.hidden && !plusMenu.contains(e.target) && !plusBtn.contains(e.target)) closePlusMenu(false);
+  });
+}
+
+function openPlusMenu() {
+  updateVisionItem();
+  plusMenu.hidden = false;
+  plusBtn.setAttribute("aria-expanded", "true");
+  plusMenu.querySelector('[role="menuitem"]')?.focus();
+}
+
+/** Close the menu; `refocus` gives focus back to the «+» button. Returns true if it was open. */
+function closePlusMenu(refocus = true) {
+  if (!plusMenu || plusMenu.hidden) return false;
+  plusMenu.hidden = true;
+  plusBtn.setAttribute("aria-expanded", "false");
+  if (refocus) plusBtn.focus();
+  return true;
+}
+
+/** Image item: on for a model that can see; else disabled with a hint (and the catalog's vision file). */
+function updateVisionItem() {
+  const ok = canSee(state.model);
+  imageItem.setAttribute("aria-disabled", ok ? "false" : "true");
+  imageItem.classList.toggle("disabled", !ok);
+  visionNote.hidden = ok;
+  if (ok) return;
+  visionNote.replaceChildren(el("span", {}, t(state.model ? "attach_noVision" : "noModelSelected")));
+  imageItem.setAttribute("aria-describedby", "plusVisionNote");
+  visionNote.id = "plusVisionNote";
+  const model = state.model;
+  if (!model || currentEngine() !== "llama") return;
+  loadCatalog().then(cat => {
+    const entry = cat?.entries?.find(e => e.mmproj && e.model.file.toLowerCase() === model.toLowerCase());
+    if (!entry || state.model !== model || plusMenu.hidden) return;
+    visionNote.append(el("button", { type: "button", class: "link-btn plus-get", role: "menuitem", tabindex: "-1", onclick: () => getVisionFile(entry) },
+      t("attach_getVision", { size: `⁦${fmtSize(entry.mmproj.size)}⁩` })));
+  }).catch(() => {});
+}
+
+/** Download the vision file of `entry` (catalog pull: the model itself is already there and skipped). */
+function getVisionFile(entry) {
+  closePlusMenu(false);
+  const dl = catalogDownloader(entry, async ok => {
+    if (!ok) return;
+    await api.unloadEngine().catch(() => {}); // the next start passes --mmproj
+    modal.close(true);
+    toast(t("attach_visionReady", { model: entry.name }), "success");
+  });
+  const modal = openModal({
+    title: t("attach_visionTitle"),
+    body: el("div", {},
+      el("p", { dir: "auto" }, t("attach_visionText", { model: entry.name, size: `⁦${fmtSize(entry.mmproj.size)}⁩` })),
+      dl.node),
+    beforeClose: () => { dl.abort(); return true; },
+  });
+  dl.start();
 }
 
 function setupDragAndDrop() {
@@ -414,6 +611,7 @@ export async function send(presetText) {
   const attachments = presetText != null ? [] : state.pendingAttachments;
   if (!text && !attachments.length) return;
   if (!state.model) { toast(t("noModelSelected"), "error"); return; }
+  if (attachments.some(isImageAttachment) && !canSee(state.model)) { toast(t("attach_noVision"), "error", 6000); return; }
 
   let conv = state.current;
   const isNew = !conv;
@@ -427,7 +625,7 @@ export async function send(presetText) {
   // Editing the first message of a chat whose title came from it (not renamed): retitle it.
   if (editing === 0 && !conv.title_custom) conv.title = "";
   const userMsg = { role: "user", content: text };
-  if (attachments.length) userMsg.attachments = attachments.map(a => ({ name: a.name, content: a.content }));
+  if (attachments.length) userMsg.attachments = attachments.map(a => ({ ...a }));
   conv.messages.push(userMsg);
   if (!conv.title) conv.title = titleFrom(text || attachments[0]?.name) || t("untitled");
 
@@ -464,17 +662,20 @@ async function generate(conv) {
   let recalled = ""; // exact old passages for this question (filled below, notebook chats only)
   // Recalled passages ride on the newest user turn, not in the system prompt, so the cached
   // prompt prefix (system + notebook + history) stays the same from one turn to the next.
-  const toSend = system => {
+  const toSend = (system, m) => {
     const nb = withNotebook(conv, system);
-    const out = buildChatMessages(nb.messages, nb.system);
-    const i = out.findLastIndex(m => m.role === "user");
-    if (recalled && i >= 0 && typeof out[i].content === "string")
-      out[i] = { ...out[i], content: `${out[i].content}\n\n(Passages from earlier in this chat that may help:\n${recalled})` };
+    const out = buildChatMessages(nb.messages, nb.system, canSee(m));
+    const i = out.findLastIndex(x => x.role === "user");
+    if (recalled && i >= 0) {
+      const note = `\n\n(Passages from earlier in this chat that may help:\n${recalled})`;
+      const c = out[i].content;
+      out[i] = { ...out[i], content: typeof c === "string" ? c + note : [...c, { type: "text", text: note }] };
+    }
     return out;
   };
   const payload = {
     model,
-    messages: toSend(s.system_prompt),
+    messages: toSend(s.system_prompt, model),
     temperature: Number(s.temperature ?? 0.7),
     num_ctx: Number(s.num_ctx ?? 8192),
   };
@@ -512,15 +713,15 @@ async function generate(conv) {
   let rag = null;
   try {
     recalled = await recallNotes(conv, controller.signal);
-    if (recalled) payload.messages = toSend(s.system_prompt);
+    if (recalled) payload.messages = toSend(s.system_prompt, model);
     // Assistants (RAG): retrieve knowledge and use the assistant's system prompt/model (features/assistants).
     rag = conv.assistant_id ? await prepareAssistantTurn(conv, controller.signal) : null;
     if (rag) {
-      payload.messages = toSend(rag.system); // the empty `ai` is skipped
       if (rag.model) {
         payload.model = ai.model = conv.model = rag.model;
         payload.think = supportsThinking(rag.model) ? !!s.think : undefined;
       }
+      payload.messages = toSend(rag.system, payload.model); // the empty `ai` is skipped
       if (rag.sources.length) ai.sources = rag.sources;
       // assistants (deep understanding): per-assistant context length and thinking switch
       if (rag.num_ctx) payload.num_ctx = rag.num_ctx;
@@ -573,7 +774,7 @@ async function generate(conv) {
     const warm = !rag && !toolsEnabled()
       ? async signal => {
           const nb = withNotebook(conv, s.system_prompt);
-          for await (const _ of api.chatStream({ ...payload, messages: buildChatMessages(nb.messages, nb.system), max_tokens: 1 }, signal)) { /* drain */ }
+          for await (const _ of api.chatStream({ ...payload, messages: buildChatMessages(nb.messages, nb.system, canSee(payload.model)), max_tokens: 1 }, signal)) { /* drain */ }
         }
       : null;
     if (!ai.error && !ai.stopped) updateNotebook(conv, payload.model, payload.num_ctx, warm);
@@ -582,6 +783,7 @@ async function generate(conv) {
 
 /** Esc: stop generation first; otherwise leave edit mode (clearing the composer). */
 function onEscape() {
+  if (closePlusMenu()) return true;
   if (stopGeneration()) return true;
   if (state.editIndex == null) return false;
   cancelEdit(true);

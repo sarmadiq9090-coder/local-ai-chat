@@ -817,7 +817,19 @@ fn overflow_tokens(err: &str) -> Option<(usize, usize)> {
 /// part always starts with a user turn so tool calls never lose their call. `None` when
 /// nothing can be dropped.
 fn trim_history(msgs: &[Value], need: usize, have: usize) -> Option<Vec<Value>> {
-    let size = |m: &Value| m.to_string().len().max(1);
+    // An image part counts as a fixed ~1 KB, not its base64 size (images cost a few hundred
+    // tokens each, whatever their file size).
+    let size = |m: &Value| match m["content"].as_array() {
+        Some(parts) => parts
+            .iter()
+            .map(|p| match p["type"].as_str() {
+                Some("image_url") => 1000,
+                _ => p.to_string().len(),
+            })
+            .sum::<usize>()
+            .max(1),
+        None => m.to_string().len().max(1),
+    };
     let total: usize = msgs.iter().map(size).sum();
     let per_byte = need as f64 / total as f64;
     let target = (have as f64 * 0.7) as usize;
@@ -881,8 +893,13 @@ impl Engine for LlamaEngine {
                         valid_model_id(&name) && !name.to_ascii_lowercase().starts_with("mmproj");
                     let meta = entry.metadata().ok();
                     if is_model && meta.as_ref().is_some_and(|m| m.is_file()) {
+                        let mut caps = capabilities(&name);
+                        // Its projector next to it (`mmproj-<file>`): the model can see images.
+                        if dir.join(super::catalog::mmproj_name(&name)).is_file() {
+                            caps.push("vision".into());
+                        }
                         out.push(ModelInfo {
-                            capabilities: Some(capabilities(&name)),
+                            capabilities: Some(caps),
                             id: name,
                             source: *source,
                             size: meta.map(|m| m.len()),
@@ -1233,6 +1250,41 @@ mod unit {
         assert_eq!(capabilities("bge-m3-Q8_0.gguf"), ["embedding"]);
         assert_eq!(capabilities("bge-m3.gguf"), ["embedding"]);
         assert_eq!(capabilities("my-model.gguf"), ["completion"]);
+    }
+
+    /// A projector next to a model (`mmproj-<file>`) adds "vision"; it is not listed itself.
+    #[tokio::test]
+    async fn projector_next_to_a_model_means_vision() {
+        let dir = std::env::temp_dir().join(format!("lemon-vis-{}", uuid::Uuid::new_v4()));
+        let models = dir.join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        for f in ["a.gguf", "mmproj-a.gguf", "b.gguf"] {
+            std::fs::write(models.join(f), b"x").unwrap();
+        }
+        let cfg = LlamaConfig {
+            engine_dir: dir.join("engine"),
+            model_dirs: vec![(ModelSource::User, models)],
+            state_file: dir.join("engine.json"),
+            log_file: dir.join("engine.log"),
+        };
+        let e = LlamaEngine::new(
+            cfg,
+            Arc::new(RwLock::new(Settings::default())),
+            reqwest::Client::new(),
+        );
+        let list = e.models().await.unwrap();
+        let caps: Vec<(&str, Vec<String>)> = list
+            .iter()
+            .map(|m| (m.id.as_str(), m.capabilities.clone().unwrap()))
+            .collect();
+        assert_eq!(
+            caps,
+            [
+                ("a.gguf", vec!["completion".into(), "vision".into()]),
+                ("b.gguf", vec!["completion".to_string()]),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A model load holds the slot for up to 3 × 60 s; status must not wait for it.

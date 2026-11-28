@@ -9,6 +9,7 @@ use axum::Router;
 use super::AppState;
 
 mod assistants;
+mod attach;
 mod conversations;
 mod crash;
 mod engine;
@@ -43,4 +44,5 @@ pub fn router() -> Router<AppState> {
         .merge(online::router())
         .merge(tools::router())
         .merge(recall::router())
+        .merge(attach::router())
 }
