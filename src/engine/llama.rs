@@ -957,7 +957,7 @@ impl Engine for LlamaEngine {
                     }
                     _ if overflow_tokens(&err).is_some() => anyhow::bail!(
                         "engine: the message is too long for the context length ({ctx} tokens). \
-                         Raise «طول السياق» in Settings, or shorten the message or attachment."
+                         Raise «ذاكرة المحادثة» in Settings, or shorten the message or attachment."
                     ),
                     _ => anyhow::bail!("engine: {err}"),
                 }
