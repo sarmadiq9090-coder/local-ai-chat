@@ -183,7 +183,7 @@ impl Engine for OllamaEngine {
             }
             let mut body = json!({
                 "model": req.model,
-                "messages": req.messages,
+                "messages": to_ollama_messages(req.messages),
                 "stream": true,
                 "options": options,
             });
@@ -318,7 +318,7 @@ impl OllamaEngine {
 
 /// One `/api/chat` NDJSON line → events. Returns true when the stream is over
 /// (done or an error).
-fn ollama_line(v: &Value, out: &mut Vec<anyhow::Result<ChatEvent>>) -> bool {
+fn ollama_line(v: &Value, out: &mut Vec<anyhow::Result<ChatEvent>>, calls_seen: &mut u64) -> bool {
     if let Some(e) = v.get("error").and_then(Value::as_str) {
         out.push(Err(anyhow::anyhow!("Ollama: {e}")));
         return true;
@@ -340,9 +340,16 @@ fn ollama_line(v: &Value, out: &mut Vec<anyhow::Result<ChatEvent>>) -> bool {
         .and_then(|m| m.get("tool_calls"))
         .filter(|c| !c.is_null())
     {
-        out.push(Ok(ChatEvent::ToolCalls {
-            calls: calls.clone(),
-        }));
+        // Whole calls without a top-level `index`: number them across the
+        // stream so calls sent in separate lines are not merged.
+        let mut calls = calls.clone();
+        if let Value::Array(list) = &mut calls {
+            for c in list.iter_mut().filter(|c| c.is_object()) {
+                c["index"] = json!(*calls_seen);
+                *calls_seen += 1;
+            }
+        }
+        out.push(Ok(ChatEvent::ToolCalls { calls }));
     }
     if v.get("done").and_then(Value::as_bool) != Some(true) {
         return false;
@@ -374,15 +381,58 @@ fn ollama_line(v: &Value, out: &mut Vec<anyhow::Result<ChatEvent>>) -> bool {
     true
 }
 
+/// OpenAI-style history → Ollama's `/api/chat` shape: tool-call `arguments`
+/// are objects (a JSON string is refused), and a tool result names its tool
+/// (`tool_name`, looked up by `tool_call_id`).
+fn to_ollama_messages(mut msgs: Vec<Value>) -> Vec<Value> {
+    let mut names: Vec<(String, String)> = Vec::new();
+    for m in &mut msgs {
+        if let Some(calls) = m.get_mut("tool_calls").and_then(Value::as_array_mut) {
+            for c in calls {
+                let id = c
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let Some(f) = c.get_mut("function") else {
+                    continue;
+                };
+                if let Some(name) = f.get("name").and_then(Value::as_str) {
+                    names.push((id, name.to_string()));
+                }
+                if let Some(Value::String(s)) = f.get("arguments") {
+                    let obj = serde_json::from_str::<Value>(s)
+                        .ok()
+                        .filter(Value::is_object)
+                        .unwrap_or_else(|| json!({}));
+                    f["arguments"] = obj;
+                }
+            }
+        } else if m.get("role").and_then(Value::as_str) == Some("tool")
+            && m.get("tool_name").is_none()
+        {
+            let id = m.get("tool_call_id").and_then(Value::as_str).unwrap_or("");
+            if let Some((_, name)) = names.iter().rev().find(|(i, _)| i == id) {
+                m["tool_name"] = json!(name);
+            }
+        }
+    }
+    msgs
+}
+
 /// Returns true when the stream is over (done or error).
-fn decode_line(line: &[u8], out: &mut Vec<anyhow::Result<ChatEvent>>) -> bool {
+fn decode_line(
+    line: &[u8],
+    out: &mut Vec<anyhow::Result<ChatEvent>>,
+    calls_seen: &mut u64,
+) -> bool {
     let line = String::from_utf8_lossy(line);
     let line = line.trim();
     if line.is_empty() {
         return false;
     }
     match serde_json::from_str::<Value>(line) {
-        Ok(v) => ollama_line(&v, out),
+        Ok(v) => ollama_line(&v, out, calls_seen),
         Err(e) => {
             out.push(Err(anyhow::anyhow!("Ollama stream: bad line ({e})")));
             true
@@ -400,12 +450,14 @@ pub(crate) fn ndjson_events(resp: reqwest::Response) -> ChatStream {
         buf: Vec<u8>,
         queue: VecDeque<anyhow::Result<ChatEvent>>,
         finished: bool,
+        calls_seen: u64,
     }
     let st = St {
         body: resp.bytes_stream().map(|r| r.map(|b| b.to_vec())).boxed(),
         buf: Vec::new(),
         queue: VecDeque::new(),
         finished: false,
+        calls_seen: 0,
     };
     futures_util::stream::unfold(st, |mut st| async move {
         loop {
@@ -421,7 +473,7 @@ pub(crate) fn ndjson_events(resp: reqwest::Response) -> ChatStream {
                     st.buf.extend_from_slice(&bytes);
                     while let Some(nl) = st.buf.iter().position(|&b| b == b'\n') {
                         let line: Vec<u8> = st.buf.drain(..=nl).collect();
-                        if decode_line(&line, &mut out) {
+                        if decode_line(&line, &mut out, &mut st.calls_seen) {
                             st.finished = true;
                             break;
                         }
@@ -434,7 +486,7 @@ pub(crate) fn ndjson_events(resp: reqwest::Response) -> ChatStream {
                 None => {
                     st.finished = true;
                     let line = std::mem::take(&mut st.buf);
-                    if !decode_line(&line, &mut out) {
+                    if !decode_line(&line, &mut out, &mut st.calls_seen) {
                         out.push(Ok(ChatEvent::Done {
                             finish_reason: None,
                             usage: None,
@@ -517,7 +569,7 @@ mod tests {
         ];
         let ends: Vec<bool> = lines
             .iter()
-            .map(|l| decode_line(l.as_bytes(), &mut out))
+            .map(|l| decode_line(l.as_bytes(), &mut out, &mut 0))
             .collect();
         assert_eq!(ends, [false, false, true]);
         let ev: Vec<ChatEvent> = out.into_iter().map(Result::unwrap).collect();
@@ -535,8 +587,55 @@ mod tests {
         assert_eq!(usage.as_ref().unwrap()["completion_tokens"], 20);
         assert_eq!(timings.as_ref().unwrap()["predicted_per_second"], 40.0);
         let mut out = Vec::new();
-        assert!(decode_line(br#"{"error":"model not found"}"#, &mut out));
+        assert!(decode_line(
+            br#"{"error":"model not found"}"#,
+            &mut out,
+            &mut 0
+        ));
         assert!(out[0].is_err());
+    }
+
+    #[test]
+    fn tool_calls_in_separate_lines_stay_separate() {
+        // Ollama sends whole calls without a top-level `index`, one per line.
+        let mut out = Vec::new();
+        let mut n = 0;
+        for l in [
+            r#"{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"search_files","arguments":{"query":"a"}}}]},"done":false}"#,
+            r#"{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"amount_in_words","arguments":{"number":"5"}}}]},"done":false}"#,
+        ] {
+            decode_line(l.as_bytes(), &mut out, &mut n);
+        }
+        let mut parts = crate::tools::CallParts::default();
+        for ev in out {
+            if let Ok(ChatEvent::ToolCalls { calls }) = ev {
+                parts.push(&calls);
+            }
+        }
+        let calls = parts.finish();
+        let names: Vec<&str> = calls.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["search_files", "amount_in_words"]);
+    }
+
+    #[test]
+    fn tool_history_is_sent_in_ollama_shape() {
+        let msgs = vec![
+            json!({"role":"user","content":"hi"}),
+            json!({"role":"assistant","content":"","tool_calls":[
+                {"id":"call_0","type":"function","function":{"name":"amount_in_words","arguments":"{\"number\":\"5\"}"}},
+                {"id":"call_1","type":"function","function":{"name":"bad","arguments":"not json"}}
+            ]}),
+            json!({"role":"tool","tool_call_id":"call_0","content":"خمسة"}),
+        ];
+        let m = to_ollama_messages(msgs);
+        assert_eq!(m[0], json!({"role":"user","content":"hi"}));
+        assert_eq!(
+            m[1]["tool_calls"][0]["function"]["arguments"],
+            json!({"number":"5"})
+        );
+        assert_eq!(m[1]["tool_calls"][1]["function"]["arguments"], json!({}));
+        assert_eq!(m[2]["tool_name"], "amount_in_words");
+        assert_eq!(m[2]["content"], "خمسة");
     }
 
     #[test]
