@@ -4,6 +4,11 @@
 
 export default {
   ar: {
+    eng_dlTitle: "تنزيل محرك Lemon (نحو {mb} ميغابايت)",
+    eng_dlExplain: "هذه النسخة لا تحمل محرك Lemon المدمج بعد. نزّله مرة واحدة، ثم يعمل Lemon بنماذجه على جهازك بلا إنترنت. حتى ذلك الحين يستخدم Lemon برنامج Ollama إن كان على جهازك.",
+    eng_extracting: "جارٍ تجهيز ملفات المحرك…",
+    eng_retry: "إعادة المحاولة",
+    eng_ready: "محرك Lemon جاهز، وصار هو المحرك المستخدم.",
     models: "الموديلات",
     modelPicker: "اختيار الموديل",
     noModels: "لا توجد موديلات مثبتة",
@@ -88,6 +93,11 @@ export default {
     rateReasonCpu_no: "لم نتعرف على ذاكرة كرت الشاشة، فالتقييم حسب الرام فقط: يحتاج نحو {need}، وجهازك يتسع لموديل حتى نحو {budget} فقط (نحو 60٪ من الرام {ram}).",
   },
   en: {
+    eng_dlTitle: "Download the Lemon engine (about {mb} MB)",
+    eng_dlExplain: "This copy doesn't include Lemon's built-in engine yet. Download it once; then Lemon runs its models on your computer, offline. Until then Lemon uses Ollama if it's on your computer.",
+    eng_extracting: "Setting up the engine files…",
+    eng_retry: "Try again",
+    eng_ready: "The Lemon engine is ready and is now the engine in use.",
     models: "Models",
     modelPicker: "Choose model",
     noModels: "No models installed",

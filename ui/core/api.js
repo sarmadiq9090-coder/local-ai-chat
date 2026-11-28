@@ -92,6 +92,9 @@ export const pullCatalog = (id, signal) => streamPost("/api/app/engine/pull", { 
 /** Pull an Ollama model by tag. Yields Ollama's {status, digest?, total?, completed?}. */
 export const pullModel = (model, signal) => streamPost("/api/app/engine/pull", { engine: "ollama", model }, signal);
 
+/** Download the bundled engine (portable build only). Yields {status: "downloading", completed, total} | {status: "verifying"} | {status: "extracting"} | {status: "success"}. */
+export const installEngine = signal => streamPost("/api/app/engine/install", {}, signal);
+
 // ---------- update (features/update) ----------
 /** Update check. params: {force:1} skips the 10-min cache, {local:1} skips the network. */
 export const getUpdateInfo = (params = {}) => request("GET", `/api/app/update/check?${new URLSearchParams(params)}`);

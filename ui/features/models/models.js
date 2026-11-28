@@ -4,7 +4,10 @@
 //  * the model manager modal: backend switch (bundled engine | Ollama), installed list
 //    with delete (the starter model is read-only), the curated catalog (catalog.js) with
 //    verified, resumable downloads and licence links, and for Ollama a tag box
-//    (hidden in Store mode).
+//    (hidden in Store mode),
+//  * the "download the Lemon engine" card (portable build without an engine folder;
+//    also used by the first-run screen): progress, cancel, retry, then the bundled
+//    engine becomes the backend. Until then Lemon stays on Ollama.
 // Emits "model" when the selection changes, "models" when the list reloads and
 // "engine-changed" after the backend switch (the status feature re-checks).
 // Embedding-only models are never auto-selected nor offered in the chat picker.
@@ -278,6 +281,78 @@ export function catalogDownloader(entry, onDone) {
   return { node, start, busy: () => !!ctl, abort: () => ctl?.abort() };
 }
 
+// ---------- engine download (portable build) ----------
+
+/**
+ * The "download the Lemon engine" card for `info` (status.engine_download: {size, partial}).
+ * Returns { node, busy(), abort() }; `onDone()` runs after the engine is installed and active.
+ */
+export function engineDownloadCard(info, onDone) {
+  const mb = localizeDigits(String(Math.max(1, Math.round(info.size / 1e7)) * 10));
+  const bar = el("div", { class: "progress-bar" });
+  const progress = el("div", { class: "progress", hidden: true }, bar);
+  const status = el("div", { class: "pull-status muted", dir: "auto" });
+  const error = el("div", { class: "pull-error", dir: "auto", hidden: true });
+  let ctl = null;
+  const btn = el("button", { class: "btn small primary", type: "button", html: icon("download", 14) },
+    info.partial > 0 ? t("resumeDownload") : t("download"));
+  const cancel = el("button", { class: "btn small", type: "button", hidden: true, onclick: () => ctl?.abort() }, t("cancel"));
+  const card = el("div", { class: "suggest-card lvl-best engine-dl" },
+    el("div", { class: "suggest-head" }, el("span", { class: "model-name" }, t("eng_dlTitle", { mb })), el("span", { class: "spacer" }), btn),
+    el("p", { class: "suggest-desc" }, t("eng_dlExplain")),
+    el("div", { class: "dl-box" }, el("div", { class: "dl-line" }, progress, cancel), status, error));
+  const setLabel = key => { btn.lastChild.textContent = t(key); };
+  btn.addEventListener("click", async () => {
+    if (ctl) return;
+    ctl = new AbortController();
+    btn.disabled = true;
+    progress.hidden = cancel.hidden = false;
+    error.hidden = true;
+    status.textContent = t("downloading");
+    let ok = false;
+    try {
+      for await (const p of api.installEngine(ctl.signal)) {
+        if (p.status === "verifying") { status.textContent = t("pull_verifying"); bar.style.width = "100%"; }
+        else if (p.status === "extracting") status.textContent = t("eng_extracting");
+        else if (p.status === "success") ok = true;
+        else if (p.total) {
+          const pct = Math.min(100, ((p.completed || 0) / p.total) * 100);
+          bar.style.width = pct.toFixed(1) + "%";
+          status.textContent = `${t("pull_downloading")} — ⁦${fmtSize(p.completed)} / ${fmtSize(p.total)} (${localizeDigits(pct.toFixed(0))}%)⁩`;
+        }
+      }
+      if (!ok) throw Object.assign(new Error("the download ended early"), { code: "network" });
+      status.textContent = "";
+      card.replaceChildren(el("p", { class: "suggest-fact ok" }, `✔ ${t("eng_ready")}`));
+      toast(t("eng_ready"), "success");
+      await engineInstalled();
+      onDone?.();
+    } catch (e) {
+      status.textContent = "";
+      if (e.name === "AbortError") { toast(t("downloadPaused")); setLabel("resumeDownload"); }
+      else {
+        const msg = pullErrorText(e);
+        error.replaceChildren(el("div", {}, t("downloadFailed", { error: msg })),
+          msg !== e.message && el("small", { class: "muted", dir: "ltr" }, e.message));
+        error.hidden = false;
+        setLabel(e.code === "network" ? "resumeDownload" : "eng_retry");
+      }
+    } finally {
+      ctl = null;
+      btn.disabled = false;
+      progress.hidden = cancel.hidden = true;
+    }
+  });
+  return { node: card, busy: () => !!ctl, abort: () => ctl?.abort() };
+}
+
+/** After the engine download: the bundled engine is the backend (the server saved it too). */
+async function engineInstalled() {
+  await saveSettings({ engine: "llama" }).catch(() => {});
+  state.model = null;
+  emit("engine-changed");
+}
+
 // ---------- model manager modal ----------
 export function openModelManager() {
   const engine = currentEngine();
@@ -427,6 +502,15 @@ export function openModelManager() {
       el("div", { class: "pull-row" }, nameInput, pullBtn, cancelPull), progress, pullStatus, pullError);
   };
 
+  // Portable build without an engine: offer the download first.
+  const engineBox = el("div", { class: "engine-dl-box" });
+  api.getEngineStatus().then(st => {
+    if (!st?.engine_download) return;
+    const card = engineDownloadCard(st.engine_download, () => { downloads.delete(card); m.close(true); openModelManager(); });
+    downloads.add(card);
+    engineBox.replaceChildren(card.node);
+  }).catch(() => {});
+
   const refreshBtn = iconButton("refresh", t("refresh"), async () => { await loadModels(); renderRows(); });
   const storeMode = !!state.engineStatus?.store_mode;
 
@@ -434,6 +518,7 @@ export function openModelManager() {
     title: t("modelsTitle"),
     className: "models",
     body: el("div", { class: "form" },
+      engineBox,
       el("div", { class: "section-head" }, el("h3", {}, t("engineLabel")), engineSwitch),
       el("div", { class: "section-head" }, el("h3", {}, t("installedModels")), refreshBtn),
       rows,

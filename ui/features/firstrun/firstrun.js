@@ -4,16 +4,19 @@
 // recommended catalog model for this PC (size, download time, offline after download,
 // licence; downloads with progress), a "use my Ollama" link (or back to the built-in
 // engine), and the uninstall note with an "export chats" button. The same note and
-// button are added to Settings ("settings-open").
+// button are added to Settings ("settings-open"). A portable copy without the engine
+// folder shows the "download the Lemon engine" card instead (Lemon stays on Ollama
+// until it is installed). Closing the dialog during a download asks first.
 // Cross-feature deps: settings (saveSettings, settingsLoaded), models (catalogDownloader,
-// selectModel, setEngine, fmtSize, currentEngine; catalog.js), exporter (conversationToMarkdown).
+// selectModel, setEngine, fmtSize, currentEngine, engineDownloadCard; catalog.js),
+// exporter (conversationToMarkdown).
 
 import { state, on } from "../../core/state.js";
 import * as api from "../../core/api.js";
-import { el, openModal, toast } from "../../core/dom.js";
+import { el, openModal, confirmDialog, toast } from "../../core/dom.js";
 import { t, registerStrings, localizeDigits } from "../../core/i18n.js";
 import { saveSettings, settingsLoaded } from "../settings/settings.js";
-import { catalogDownloader, selectModel, setEngine, fmtSize, currentEngine, hwNodes } from "../models/models.js";
+import { catalogDownloader, selectModel, setEngine, fmtSize, currentEngine, hwNodes, engineDownloadCard } from "../models/models.js";
 import { loadCatalog, describe, recommendedEntry, downloadTimeText } from "../models/catalog.js";
 import { conversationToMarkdown } from "../exporter/exporter.js";
 import strings from "./strings.js";
@@ -71,6 +74,7 @@ function recommendedCard(entry) {
 async function showFirstRun() {
   let cat = null;
   try { cat = await loadCatalog(true); } catch (e) { console.warn("catalog failed", e); }
+  const engineDl = (await api.getEngineStatus().catch(() => null))?.engine_download || null;
   const starter = cat?.starter || null;
   const rec = recommendedEntry(cat);
   const ollama = currentEngine() === "ollama";
@@ -87,7 +91,11 @@ async function showFirstRun() {
     recBox = [el("h3", {}, t("fr_better")), r.card];
   }
 
-  const engineLink = ollama
+  // No engine folder (portable copy): download it; until then Lemon uses Ollama.
+  const edl = engineDl ? engineDownloadCard(engineDl, () => { m.close(true); showFirstRun(); }) : null;
+  const engineLink = edl
+    ? (ollama ? el("div", { class: "fr-links" }, el("span", { class: "muted" }, t("fr_ollamaActive"))) : null)
+    : ollama
     ? el("div", { class: "fr-links" }, el("span", { class: "muted" }, t("fr_ollamaActive")),
       el("button", { type: "button", class: "link-btn", onclick: async () => { await setEngine("llama"); m.close(); } }, t("fr_useBuiltIn")))
     : el("div", { class: "fr-links" },
@@ -100,15 +108,20 @@ async function showFirstRun() {
     body: el("div", { class: "form" },
       el("p", { class: "fr-intro" }, t("fr_intro")),
       cat?.hardware && el("div", { class: "hw-summary" }, `${t("fr_hw")} `, ...hwNodes(cat.hardware)),
-      ollama ? null : ready,
-      ollama ? null : recBox,
+      edl?.node,
+      ollama || edl ? null : ready,
+      ollama || edl ? null : recBox,
       engineLink,
       dataNote()),
     actions: [startBtn],
     beforeClose: () => {
-      // A running download keeps going only while the dialog is open: ask first.
-      if (dl?.busy()) { dl.abort(); }
-      return true;
+      // A running download keeps going only while the dialog is open: ask first (BH-7).
+      const running = [dl, edl].filter(d => d?.busy());
+      if (!running.length) return true;
+      confirmDialog(t("cancelDownloadConfirm"),
+        { title: t("cancelDownloadTitle"), okText: t("stopDownload"), cancelText: t("keepDownloading"), danger: true })
+        .then(ok => { if (ok) { running.forEach(d => d.abort()); m.close(true); } });
+      return false;
     },
     onClose: () => {
       saveSettings({ firstrun_done: true }).catch(() => {});
