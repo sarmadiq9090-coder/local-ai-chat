@@ -26,6 +26,8 @@ import update from "./update/update.js";
 import crash from "./crash/crash.js";
 import support from "./support/support.js";
 import morefrom from "./morefrom/morefrom.js";
+import mode from "./mode/mode.js";
+import firstrun from "./firstrun/firstrun.js";
 
 export default [
   models,        // Esc 1: model dropdown
@@ -42,4 +44,6 @@ export default [
   crash,
   support,
   morefrom,
+  mode,
+  firstrun,
 ];

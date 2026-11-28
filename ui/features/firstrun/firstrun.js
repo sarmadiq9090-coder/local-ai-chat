@@ -1,0 +1,131 @@
+// firstrun.js — the first-run welcome dialog (once, until settings.firstrun_done):
+// the hardware the engine sees, "the starter model is ready" (a model shipped in
+// <exe>\models\starter\, works offline) with the first-answer warm-up note, the
+// recommended catalog model for this PC (size, download time, offline after download,
+// licence; downloads with progress), a "use my Ollama" link (or back to the built-in
+// engine), and the uninstall note with an "export chats" button. The same note and
+// button are added to Settings ("settings-open").
+// Cross-feature deps: settings (saveSettings, settingsLoaded), models (catalogDownloader,
+// selectModel, setEngine, fmtSize, currentEngine; catalog.js), exporter (conversationToMarkdown).
+
+import { state, on } from "../../core/state.js";
+import * as api from "../../core/api.js";
+import { el, openModal, toast } from "../../core/dom.js";
+import { t, registerStrings, localizeDigits } from "../../core/i18n.js";
+import { saveSettings, settingsLoaded } from "../settings/settings.js";
+import { catalogDownloader, selectModel, setEngine, fmtSize, currentEngine, hwNodes } from "../models/models.js";
+import { loadCatalog, describe, recommendedEntry, downloadTimeText } from "../models/catalog.js";
+import { conversationToMarkdown } from "../exporter/exporter.js";
+import strings from "./strings.js";
+
+registerStrings("firstrun", strings);
+
+/** All conversations in one Markdown file under Documents\LocalAiChat\ (existing exporter API). */
+export async function exportAllConversations() {
+  try {
+    const metas = (await api.listConversations() || []).filter(c => !c.corrupt);
+    const parts = [];
+    for (const m of metas) {
+      try { parts.push(conversationToMarkdown(await api.getConversation(m.id))); } catch { /* skip unreadable */ }
+    }
+    if (!parts.length) { toast(t("fr_exportNone")); return; }
+    const name = `Lemon-conversations-${new Date().toISOString().slice(0, 10)}.md`;
+    const res = await api.exportMarkdown(name, parts.join("\n\n---\n\n"));
+    toast(t("fr_exported", { n: localizeDigits(parts.length), path: res?.path ?? "" }), "success", 7000);
+  } catch (e) {
+    toast(t("fr_exportFailed", { error: e.message }), "error");
+  }
+}
+
+/** The uninstall note + export button (first run and Settings). */
+const dataNote = () => el("div", { class: "fr-data" },
+  el("h3", {}, t("fr_dataTitle")),
+  el("p", {}, t("fr_uninstall")),
+  el("button", { type: "button", class: "btn small", onclick: exportAllConversations }, t("fr_export")));
+
+function recommendedCard(entry) {
+  const fact = (label, value) => el("span", { class: "suggest-fact" }, el("span", { class: "muted" }, `${label}: `), el("bdi", {}, value));
+  const btn = el("button", { class: "btn small primary", type: "button" }, entry.partial > 0 ? t("resumeDownload") : t("download"));
+  const dl = catalogDownloader(entry, ok => {
+    btn.disabled = false;
+    if (ok) { btn.replaceWith(el("span", { class: "suggest-fact ok" }, `✔ ${t("suggestInstalled")}`)); selectModel(entry.model.file); }
+    else btn.textContent = t("resumeDownload");
+  });
+  btn.addEventListener("click", () => { btn.disabled = true; dl.start(); });
+  const card = el("div", { class: "suggest-card lvl-best" },
+    el("div", { class: "suggest-head" },
+      el("span", { class: "model-name", dir: "ltr" }, entry.name),
+      el("span", { class: "suggest-badge" }, t("recommendedBadge")),
+      el("span", { class: "spacer" }),
+      entry.installed ? el("span", { class: "suggest-fact ok" }, `✔ ${t("suggestInstalled")}`) : btn),
+    el("p", { class: "suggest-desc" }, describe(entry)),
+    el("div", { class: "suggest-facts" },
+      fact(t("suggestSize"), fmtSize(entry.total_size)),
+      !entry.installed && el("span", { class: "suggest-fact muted" }, downloadTimeText(entry.total_size - (entry.partial || 0))),
+      el("a", { class: "suggest-fact licence-link", href: entry.licence_url, target: "_blank", rel: "noopener noreferrer" }, `${t("licence")}: `, el("bdi", {}, entry.licence))),
+    !entry.installed && el("p", { class: "muted small-note" }, t("offlineAfterDownload")),
+    dl.node);
+  return { card, dl };
+}
+
+async function showFirstRun() {
+  let cat = null;
+  try { cat = await loadCatalog(true); } catch (e) { console.warn("catalog failed", e); }
+  const starter = cat?.starter || null;
+  const rec = recommendedEntry(cat);
+  const ollama = currentEngine() === "ollama";
+
+  const ready = starter
+    ? el("div", { class: "fr-ready" }, el("span", { class: "fr-ok" }, "✔"),
+      el("div", {}, el("p", {}, t("fr_starterReady")), el("p", { class: "fr-note" }, t("fr_warmup"))))
+    : el("div", { class: "fr-ready none" }, el("div", {}, el("p", {}, t("fr_noStarter")), el("p", { class: "fr-note" }, t("fr_warmup"))));
+
+  let recBox = null, dl = null;
+  if (rec && rec.model.file !== starter) {
+    const r = recommendedCard(rec);
+    dl = r.dl;
+    recBox = [el("h3", {}, t("fr_better")), r.card];
+  }
+
+  const engineLink = ollama
+    ? el("div", { class: "fr-links" }, el("span", { class: "muted" }, t("fr_ollamaActive")),
+      el("button", { type: "button", class: "link-btn", onclick: async () => { await setEngine("llama"); m.close(); } }, t("fr_useBuiltIn")))
+    : el("div", { class: "fr-links" },
+      el("button", { type: "button", class: "link-btn", onclick: async () => { await setEngine("ollama"); m.close(); } }, t("fr_useOllama")));
+
+  const startBtn = el("button", { type: "button", class: "btn primary", onclick: () => m.close() }, t("fr_start"));
+  const m = openModal({
+    title: t("fr_title"),
+    className: "firstrun",
+    body: el("div", { class: "form" },
+      el("p", { class: "fr-intro" }, t("fr_intro")),
+      cat?.hardware && el("div", { class: "hw-summary" }, `${t("fr_hw")} `, ...hwNodes(cat.hardware)),
+      ollama ? null : ready,
+      ollama ? null : recBox,
+      engineLink,
+      dataNote()),
+    actions: [startBtn],
+    beforeClose: () => {
+      // A running download keeps going only while the dialog is open: ask first.
+      if (dl?.busy()) { dl.abort(); }
+      return true;
+    },
+    onClose: () => {
+      saveSettings({ firstrun_done: true }).catch(() => {});
+      if (!state.model && starter && currentEngine() === "llama") selectModel(starter, false);
+      // A first chat right away: the composer gets the focus.
+      setTimeout(() => document.querySelector("#input")?.focus(), 0);
+    },
+  });
+}
+
+export default {
+  name: "firstrun",
+  init() {
+    on("settings-open", ({ form }) => form.append(dataNote()));
+  },
+  async start() {
+    await settingsLoaded;
+    if (!state.settings?.firstrun_done) await showFirstRun();
+  },
+};
