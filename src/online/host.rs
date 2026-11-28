@@ -61,6 +61,11 @@ impl Host {
                     }
                 }
             }
+            Cmd::Home(site) => {
+                if let Some((_, p)) = self.panes.iter().find(|(id, _)| *id == site.id) {
+                    let _ = p.load_url(site.home);
+                }
+            }
             Cmd::Hide => {
                 for (_, p) in &self.panes {
                     let _ = p.set_visible(false);
@@ -104,6 +109,8 @@ impl Host {
                 Nav::Allow => true,
                 Nav::Google => {
                     notify(EventKind::Google, Some(site.id));
+                    // Queued: the pane can't be told to navigate from inside its own handler.
+                    super::send(Cmd::Home(site));
                     false
                 }
                 Nav::External => {

@@ -1,0 +1,45 @@
+/* online.css — the «على الإنترنت» panel: tab bar, notice, Google sign-in alert and the
+   area the native site pane covers (.onl-view). */
+
+#onlinePanel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+
+.onl-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel);
+}
+.onl-tabs { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.onl-tab {
+  display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border-radius: 8px;
+  border: 1px solid transparent; background: none; color: var(--muted); font-size: 14px;
+  text-decoration: none; white-space: nowrap;
+}
+.onl-tab:hover { color: var(--text); background: var(--hover); }
+.onl-tab[aria-selected="true"] { color: var(--text); background: var(--panel-2); border-color: var(--line); font-weight: 600; }
+.onl-tab:focus-visible, .onl-bar .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.onl-ext { font-size: 12px; opacity: .8; }
+.onl-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.onl-actions a.btn { text-decoration: none; color: var(--text); }
+
+.onl-notice {
+  margin: 0; padding: 6px 14px; font-size: 12.5px; line-height: 1.6; color: var(--muted);
+  border-bottom: 1px solid var(--line); text-align: start;
+}
+
+.onl-alert {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 12px 0; padding: 10px 12px;
+  border: 1px solid var(--danger); border-radius: var(--radius); background: var(--panel-2); line-height: 1.6;
+}
+.onl-alert > span { flex: 1; min-width: 240px; unicode-bidi: plaintext; text-align: start; }
+.onl-alert-actions { display: flex; gap: 6px; }
+.onl-alert a.btn { text-decoration: none; }
+
+/* The native pane is drawn exactly over this box. */
+.onl-view { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; }
+.onl-view.onl-live { background: var(--bg); }
+.onl-intro { max-width: 560px; padding: 32px 24px; text-align: center; }
+.onl-intro h2 { margin: 0 0 12px; font-size: 22px; }
+.onl-intro p { margin: 0; line-height: 1.8; color: var(--muted); }
+
+.onl-sr {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}

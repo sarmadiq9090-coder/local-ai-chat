@@ -105,6 +105,7 @@ pub static SITES: &[Site] = &[
             "copilot.microsoft.com",
             "copilot.com",
             "*.copilot.com",
+            "appleid.apple.com",
             // Microsoft account sign-in (personal and work accounts).
             "login.live.com",
             "account.live.com",
@@ -233,6 +234,9 @@ pub enum Cmd {
     Show { site: &'static Site, rect: Rect },
     /// Move the visible pane (Lemon's layout changed).
     Bounds(Rect),
+    /// Load the site's home page again (after a refused Google sign-in, which
+    /// otherwise leaves the pane on an empty sign-in redirect page).
+    Home(&'static Site),
     /// Hide every pane (left online mode, or a Lemon dialog is open).
     Hide,
     /// Close every pane and discard the profile ("Sign out and clear data").

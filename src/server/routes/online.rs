@@ -39,7 +39,8 @@ async fn info() -> Json<Value> {
             })
         })
         .collect();
-    Json(json!({ "sites": sites }))
+    // `seq`: events up to here are old news for a page that just loaded.
+    Json(json!({ "sites": sites, "seq": online::subscribe().borrow().seq }))
 }
 
 fn send(cmd: Cmd) -> ApiResult<Json<Value>> {

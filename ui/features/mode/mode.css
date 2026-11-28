@@ -1,5 +1,5 @@
 /* mode.css — the «على جهازي | على الإنترنت» switch at the top of the sidebar and
-   the online panel (a placeholder until the online tabs land). */
+   showing #onlinePanel (styled by features/online) in online mode. */
 
 .mode-switch {
   display: flex; margin: 0 12px 10px; padding: 3px; gap: 2px; border-radius: 10px;
@@ -13,12 +13,5 @@
 .mode-btn[aria-checked="true"] { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
 .mode-btn:focus-visible { outline: 2px solid var(--accent); }
 
-#onlinePanel {
-  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 14px; padding: 32px 24px; text-align: center;
-}
-#onlinePanel h2 { margin: 0; font-size: 22px; }
-#onlinePanel p { margin: 0; max-width: 560px; line-height: 1.8; color: var(--muted); }
-#onlinePanel .online-soon { color: var(--text); }
 body.mode-online #main > :not(#onlinePanel) { display: none !important; }
 body:not(.mode-online) #onlinePanel { display: none; }
