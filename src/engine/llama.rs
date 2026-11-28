@@ -124,6 +124,9 @@ pub(crate) struct ArgSpec<'a> {
     pub mmproj: Option<&'a Path>,
 }
 
+/// Prompt cache limit of the chat server in MiB (`--cache-ram`).
+const CACHE_RAM_MIB: &str = "1024";
+
 pub(crate) fn server_args(s: &ArgSpec) -> Vec<OsString> {
     let mut a: Vec<OsString> = Vec::new();
     let mut push = |items: &[&str]| a.extend(items.iter().map(OsString::from));
@@ -145,6 +148,9 @@ pub(crate) fn server_args(s: &ArgSpec) -> Vec<OsString> {
             let kv = if s.flash_attn { "q8_0" } else { "f16" };
             push(&["--jinja", "--flash-attn", fa]);
             push(&["--cache-type-k", kv, "--cache-type-v", kv]);
+            // The server keeps old prompts' caches in RAM, up to 8 GiB by default; for
+            // Qwen3.5 that took the 4B to 12 GB of RAM in WP5. 1 GiB keeps the speed.
+            push(&["--cache-ram", CACHE_RAM_MIB]);
             if let Some(n) = s.n_cpu_moe {
                 push(&["--n-cpu-moe", &n.to_string()]);
             }
@@ -868,6 +874,7 @@ mod unit {
         assert_eq!(val(&a, "--flash-attn"), Some("on"));
         assert_eq!(val(&a, "--cache-type-k"), Some("q8_0"));
         assert_eq!(val(&a, "--cache-type-v"), Some("q8_0"));
+        assert_eq!(val(&a, "--cache-ram"), Some("1024"));
         assert_eq!(val(&a, "-m"), Some(r"C:\m\Qwen3.5-4B-Q4_K_M.gguf"));
         assert!(a.contains(&"--no-webui".into()) && a.contains(&"--jinja".into()));
         assert!(!a.contains(&"--n-cpu-moe".into()));
