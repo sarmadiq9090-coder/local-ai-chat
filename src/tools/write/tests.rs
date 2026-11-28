@@ -352,6 +352,16 @@ fn s(p: &Path) -> String {
 #[tokio::test]
 async fn create_docx_saves_in_the_default_folder_and_never_overwrites() {
     let (ctx, cards, dir) = setup(true);
+    let nul = call(
+        &ctx,
+        Tool::CreateDocx,
+        json!({"title": "nul", "markdown": "x"}),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(nul.ui["path"].as_str().unwrap().ends_with("document.docx"));
+    cards.seen.lock().unwrap().clear();
     let args = json!({"title": "رسالة رسمية", "markdown": "السلام عليكم"});
     let a = call(&ctx, Tool::CreateDocx, args.clone(), None)
         .await
@@ -550,6 +560,7 @@ fn replies_are_cleaned_and_batches_split() {
         translate::clean_reply("<think>x</think>\n مرحبا ", "hello"),
         "مرحبا"
     );
+    assert_eq!(translate::clean_reply("```", "hello"), "```");
     assert_eq!(
         translate::clean_reply("```markdown\nمرحبا\n```", "hello"),
         "مرحبا"

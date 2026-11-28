@@ -260,7 +260,13 @@ pub fn plan(pc: &Pc, dir: &Path, raw: &str, title: &str, ext: &str) -> Result<Pa
                 "the default folder is protected; give a full `path`",
             ));
         }
-        return Ok(free_name(dir, &slug(title), ext));
+        let stem = slug(title);
+        let stem = if safety::valid_name(&format!("{stem}.{ext}")) {
+            stem
+        } else {
+            "document".into()
+        };
+        return Ok(free_name(dir, &stem, ext));
     }
     if !has_ext(Path::new(raw), ext) {
         return Err(bad(format!("path: must end with .{ext}")));

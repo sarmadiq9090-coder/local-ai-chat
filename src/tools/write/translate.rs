@@ -45,7 +45,11 @@ pub fn clean_reply(reply: &str, input: &str) -> String {
     {
         r = r[end + "</think>".len()..].trim();
     }
-    if !input.trim_start().starts_with("```") && r.starts_with("```") && r.ends_with("```") {
+    if !input.trim_start().starts_with("```")
+        && r.len() >= 6
+        && r.starts_with("```")
+        && r.ends_with("```")
+    {
         let inner = &r[3..r.len() - 3];
         let inner = inner.split_once('\n').map_or(inner, |(first, rest)| {
             if first.trim().chars().all(char::is_alphanumeric) {
