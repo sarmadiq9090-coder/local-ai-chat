@@ -67,6 +67,17 @@ jobs:
         with:
           command: check licenses bans sources advisories
 
+  engine-pin:
+    name: pinned llama.cpp engine (engine/PIN.toml)
+    # Downloads both pinned zips, checks size + SHA-256 and that every shipped file exists.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch and verify
+        run: python3 -I tools/fetch_engine.py --list --cache "$RUNNER_TEMP/engine"
+
   zizmor:
     name: zizmor (workflow security)
     runs-on: ubuntu-latest
