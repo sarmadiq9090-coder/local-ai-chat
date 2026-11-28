@@ -28,6 +28,7 @@ import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
 import { toolsEnabled, toolChat, toolsEl } from "../tools/tools.js";
 import { reportButton } from "../report/report.js";
 import { withNotebook, updateNotebook, pauseNotebook, recallNotes, dropStaleNotebook } from "./notebook.js";
+import { withMemory } from "../memory/memory.js";
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, localizeDigits } from "../../core/i18n.js";
 import strings from "./strings.js";
@@ -675,7 +676,7 @@ async function generate(conv) {
   };
   const payload = {
     model,
-    messages: toSend(s.system_prompt, model),
+    messages: toSend(withMemory(s.system_prompt), model),
     temperature: Number(s.temperature ?? 0.7),
     num_ctx: Number(s.num_ctx ?? 8192),
   };
@@ -713,7 +714,7 @@ async function generate(conv) {
   let rag = null;
   try {
     recalled = await recallNotes(conv, controller.signal);
-    if (recalled) payload.messages = toSend(s.system_prompt, model);
+    if (recalled) payload.messages = toSend(withMemory(s.system_prompt), model);
     // Assistants (RAG): retrieve knowledge and use the assistant's system prompt/model (features/assistants).
     rag = conv.assistant_id ? await prepareAssistantTurn(conv, controller.signal) : null;
     if (rag) {
@@ -773,7 +774,7 @@ async function generate(conv) {
     // Plain chats only: assistant/tool turns build a different prompt.
     const warm = !rag && !toolsEnabled()
       ? async signal => {
-          const nb = withNotebook(conv, s.system_prompt);
+          const nb = withNotebook(conv, withMemory(s.system_prompt));
           for await (const _ of api.chatStream({ ...payload, messages: buildChatMessages(nb.messages, nb.system, canSee(payload.model)), max_tokens: 1 }, signal)) { /* drain */ }
         }
       : null;
