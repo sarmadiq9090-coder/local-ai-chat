@@ -109,6 +109,7 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         return Err(ApiError::bad_request("no model"));
     }
     let engine = s.engines.get(EngineKind::Llama);
+    tools::docs::use_engine(engine.clone());
     let known = engine.models().await.unwrap_or_default();
     if !known.iter().any(|m| m.id == req.model) {
         return Err(

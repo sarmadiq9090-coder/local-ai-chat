@@ -9,7 +9,7 @@ use axum::Router;
 use super::AppState;
 
 mod assistants;
-mod attach;
+pub(crate) mod attach;
 mod conversations;
 mod crash;
 mod engine;

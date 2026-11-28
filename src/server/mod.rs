@@ -7,7 +7,7 @@
 
 mod assets;
 mod guard;
-mod routes;
+pub(crate) mod routes;
 
 use std::sync::{Arc, mpsc};
 

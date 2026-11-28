@@ -30,8 +30,10 @@ export function toolsEnabled() {
   return !!s.kiwi_tools && s.engine !== "ollama";
 }
 
-const TOOL_NAMES = /^(search_files|read_file|amount_in_words|create_reminder|list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last)$/;
-const PC_TOOLS = /^(list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last)$/;
+const TOOL_NAMES = /^(search_files|read_file|amount_in_words|create_reminder|list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last|ask_folder|compare_files|pdf_pages|pdf_tables_to_excel)$/;
+const PC_TOOLS = /^(list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last|ask_folder|compare_files|pdf_pages|pdf_tables_to_excel)$/;
+// Document tools (src/tools/docs) that only read; pdf_tables_to_excel writes a new file.
+const DOC_READ = /^(ask_folder|compare_files|pdf_pages)$/;
 const toolName = name => (TOOL_NAMES.test(name) ? t(`kt_tool_${name}`) : String(name || ""));
 // launch_app names (same list as tools::pc::APPS).
 const APP_NAMES = /^(calculator|notepad|paint|explorer|task_manager|settings|settings_(display|sound|bluetooth|network|wifi|battery|update|apps|language|date_time|privacy))$/;
@@ -43,13 +45,13 @@ function pcCardBody(ev) {
   const path = (label, p) => p ? [el("p", { class: "kt-note" }, label), el("code", { class: "kt-path", dir: "ltr" }, p)] : [];
   const what = ev.name === "launch_app" ? t("kt_pc_card_launch_app", { app: appName(ev.app) })
     : ev.name === "undo_last" ? t("kt_pc_card_undo_last", { op: opName(ev.op) })
-    : ev.name === "find_files" ? t("kt_pc_card_find_files", { query: ev.query || "" })
+    : ev.name === "find_files" || ev.name === "ask_folder" ? t(`kt_pc_card_${ev.name}`, { query: ev.query || "" })
     : t(`kt_pc_card_${ev.name}`);
   return el("div", { class: "kt-card" },
     el("p", { dir: "auto" }, what),
     ...path(ev.to ? t("kt_pc_from") : "", ev.path),
     ...path(t("kt_pc_to"), ev.to),
-    el("p", { class: "kt-note" }, t(ev.name === "delete_path" ? "kt_pc_note_delete" : ev.name === "open_path" || ev.name === "launch_app" || ev.name === "list_folder" || ev.name === "find_files" ? "kt_pc_note_open" : "kt_pc_note_change")));
+    el("p", { class: "kt-note" }, t(ev.name === "delete_path" ? "kt_pc_note_delete" : ev.name === "open_path" || ev.name === "launch_app" || ev.name === "list_folder" || ev.name === "find_files" || DOC_READ.test(ev.name) ? "kt_pc_note_open" : "kt_pc_note_change")));
 }
 
 const whenText = when => {
@@ -72,9 +74,9 @@ function confirmCard(ev, signal) {
     const isSearch = ev.name === "search_files";
     const isPc = PC_TOOLS.test(ev.name);
     const yes = el("button", { class: "btn primary", type: "button", onclick: () => { ok = true; m.close(true); } },
-      t(isRead || isSearch || ev.name === "list_folder" || ev.name === "find_files" ? "kt_allow" : ev.name === "delete_path" ? "kt_pc_recycle" : isPc ? "kt_pc_do" : "kt_create"));
+      t(isRead || isSearch || ev.name === "list_folder" || ev.name === "find_files" || DOC_READ.test(ev.name) ? "kt_allow" : ev.name === "delete_path" ? "kt_pc_recycle" : isPc ? "kt_pc_do" : "kt_create"));
     // read_file with the PC tools on: also allow the file's folder (no card for it next time).
-    const allowFolder = isRead && ev.folder ? el("button", { class: "btn", type: "button", onclick: async () => {
+    const allowFolder = (isRead || DOC_READ.test(ev.name)) && ev.folder ? el("button", { class: "btn", type: "button", onclick: async () => {
       try { keepFolders(await api.allowToolFolder(ev.folder)); ok = true; } catch (e) { toast(e.message, "error"); }
       m.close(true);
     } }, t("kt_allow_folder")) : null;
