@@ -187,3 +187,7 @@ export const listTasks = () => request("GET", "/api/app/tasks");
 export const startTask = (goal, model) => request("POST", "/api/app/tasks", { goal, model });
 export const getTask = id => request("GET", `/api/app/tasks/${enc(id)}`);
 export const taskAction = (id, action) => request("POST", `/api/app/tasks/${enc(id)}/${enc(action)}`);
+
+// «حفظ كملف» under a reply (chat): format "docx" | "pdf" | "md" | "txt"; pdf takes `html`.
+export const saveReply = body => request("POST", "/api/app/save-reply", body);
+export const revealSavedReply = path => request("POST", "/api/app/save-reply/reveal", { path });

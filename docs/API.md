@@ -587,7 +587,7 @@ open it with `open_path` (its own card).
 
 | Tool | Arguments | Notes |
 |---|---|---|
-| `create_docx` | `title` (1–200), `markdown` (1–100,000; headings, paragraphs, `-`/`1.` lists, `**bold**`, `*italic*`, `` `code` ``, fenced code, `\|` tables, `>` quotes), `path?` (`.docx`) | Arabic paragraphs get `w:bidi`, Arabic runs `w:rtl`; Arial (Consolas for code) |
+| `create_docx` | `title` (1–200), `from_reply?` (`true`: save the reply instead of `markdown` — this round's text when ≥ 200 characters, else the last earlier assistant message; preferred, so long text never goes into tool arguments), `markdown?` (1–100,000; headings, paragraphs, `-`/`1.` lists, `**bold**`, `*italic*`, `` `code` ``, fenced code, `\|` tables, `>` quotes), `path?` (`.docx`) | Arabic paragraphs get `w:bidi`, Arabic runs `w:rtl`; Arial (Consolas for code) |
 | `create_xlsx` | `sheets`: `[{name, rows: [[cell…]…]}]` (1–20 sheets, ≤ 5,000 rows, ≤ 100 cells per row, ≤ 100,000 cells; a cell is text ≤ 32,767, number, bool or null; "12.5" becomes a number, "0770…" stays text), `title?`, `path?` (`.xlsx`) | first row bold; a sheet with Arabic text is `rightToLeft`; names cleaned (≤ 31, no `[]:*?/\`, unique) |
 | `create_pptx` | `slides`: `[{title, bullets: [text…]}]` (1–60 slides, ≤ 12 bullets of ≤ 500), `title?`, `path?` (`.pptx`) | 16:9, text boxes; Arabic paragraphs `rtl="1"` right-aligned |
 | `translate_file` | `path` (`.txt`, `.md` or `.docx`, ≤ 20 MB, ≤ 60,000 characters of text), `to`: `"ar"` \| `"en"` | writes `<name>.<to>.<ext>` next to it; text in pieces of ~1,500 characters (code blocks kept); .docx per paragraph (the text goes into the paragraph's first run; every other part is copied; text boxes, headers and footers are not translated) |
@@ -596,6 +596,11 @@ Cards: `{type: "tool_confirm", confirm_id, name: "create_docx", path, title, pre
 `{…, name: "create_xlsx", path, title, sheets: [{name, rows}]}`, `{…, name: "create_pptx", path,
 title, slides: [title…]}`, `{…, name: "translate_file", path (source), to (new file), lang}`.
 New error codes: `unsupported`, `too_long`, `model_error`, `unreadable`, `not_file`.
+Any tool call whose arguments are not JSON (cut short, unescaped quote) fails with `bad_json`
+(the model is told to use `from_reply`) and goes back into the history as `{}`; llama-server
+refuses a request whose history has such a call ("Failed to parse tool call arguments as JSON"),
+so the engine repairs the history and retries once, else the stream ends with an error starting
+`tool_args_invalid:`.
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
@@ -697,6 +702,18 @@ adds `steps: [{ts, kind: "tool"|"text"|"note", name?, ok?, text, ui?}]`.
 Chat tools (with the PC tools, not inside a task): `start_task(goal)` (card `{name: "start_task",
 goal}`; the turn's model; result `{task_id, status}`) and `task_status(id)` (status, last steps,
 result as data).
+
+## Save a reply as a file «حفظ كملف» — `/api/app/save-reply`
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/save-reply` | `{format: "docx"\|"pdf"\|"md"\|"txt", title, markdown (docx, md, txt), html (pdf: the reply rendered by `core/markdown.js`, code-block bars removed)}` (≤ 2 MB) | `{path}` — a new file `<slug(title)>.<ext>` (`-2`, `-3`… if taken) in `Documents\LocalAiChat\`; 400 `empty` / `too_large`; 503 `pdf_unavailable` (no Microsoft Edge); `pdf_failed` |
+| POST | `/save-reply/reveal` | `{path}` (a file in the export folder) | `{ok}` — shown in Explorer; 400 `not_allowed` |
+
+Word uses the writing tools' OOXML builder (`w:bidi`/`w:rtl` for Arabic). PDF: the HTML in a
+standalone right-to-left page (CSP `default-src 'none'`, no scripts) printed by the installed
+`msedge.exe --headless --print-to-pdf` with a throw-away profile (60 s limit), so Arabic shaping
+and direction come from the browser engine. Text: Markdown marks dropped, CRLF line ends.
 
 ## Static UI (everything else)
 

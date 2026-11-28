@@ -197,7 +197,7 @@ function stepEl(s) {
       return el("li", { class: "kt-bad" }, t("kt_missing"), " ",
         el("a", { href: STORE_URL, class: "kt-link" }, t("kt_if_store")));
     }
-    const key = s.code === "declined" ? "kt_declined" : s.code === "not_allowed" ? "kt_not_allowed" : s.code === "too_many_cards" ? "kt_too_many_cards" : "kt_failed";
+    const key = s.code === "bad_json" ? "kt_bad_json" : s.code === "declined" ? "kt_declined" : s.code === "not_allowed" ? "kt_not_allowed" : s.code === "too_many_cards" ? "kt_too_many_cards" : "kt_failed";
     return el("li", { class: "kt-bad", dir: "auto" }, t(key, { name, error: s.message || s.code || "" }));
   }
   if (extraTools.get(s.name)?.done) return extraTools.get(s.name).done(s);

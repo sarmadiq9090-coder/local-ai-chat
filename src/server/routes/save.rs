@@ -137,17 +137,13 @@ fn esc(s: &str) -> String {
 }
 
 /// A standalone page for printing: no scripts (CSP), right to left with each
-/// block picking its own direction, code left to right. Pure.
+/// block picking its own direction, code left to right. The title is only the
+/// page's `<title>` (it usually is the reply's own first heading). Pure.
 pub fn printable_html(title: &str, body: &str) -> String {
-    let heading = if title.is_empty() {
-        String::new()
-    } else {
-        format!("<h1 dir=\"auto\">{}</h1>", esc(title))
-    };
     format!(
         "<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\">\
-         <title>{t}</title><style>{css}</style></head><body>{heading}{body}</body></html>",
+         <title>{t}</title><style>{css}</style></head><body>{body}</body></html>",
         t = esc(title),
         css = PRINT_CSS,
     )
@@ -175,7 +171,8 @@ pub fn find_edge() -> Option<PathBuf> {
 }
 
 /// Prints `html` to PDF with headless Edge (its own throw-away profile, so it
-/// never hands the job to the user's open Edge). Blocking.
+/// never hands the job to the user's open Edge). Scripts are off by the page's CSP
+/// (Edge's `--blink-settings=scriptEnabled=false` stops it printing at all). Blocking.
 fn print_pdf(html: &str) -> Result<Vec<u8>, ApiError> {
     let edge = find_edge().ok_or_else(|| {
         ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Microsoft Edge was not found")
@@ -196,7 +193,6 @@ fn print_pdf(html: &str) -> Result<Vec<u8>, ApiError> {
             "--no-default-browser-check",
             "--disable-extensions",
             "--disable-sync",
-            "--blink-settings=scriptEnabled=false",
             "--no-pdf-header-footer",
         ])
         .arg(format!("--user-data-dir={}", work.join("profile").display()))
@@ -262,7 +258,7 @@ mod tests {
         let h = printable_html("تقرير <1>", "<p dir=\"auto\">مرحبا</p>");
         assert!(h.contains("dir=\"rtl\""));
         assert!(h.contains("default-src 'none'"));
-        assert!(h.contains("<h1 dir=\"auto\">تقرير &lt;1&gt;</h1>"));
+        assert!(h.contains("<title>تقرير &lt;1&gt;</title>"));
         assert!(h.contains("<p dir=\"auto\">مرحبا</p>"));
     }
 }

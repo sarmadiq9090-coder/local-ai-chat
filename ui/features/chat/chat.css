@@ -49,6 +49,17 @@
 .actions .icon-btn { width: 30px; height: 30px; border-radius: 8px; }
 .msg:hover .actions, .msg.ai:last-child .actions, .actions:focus-within { opacity: 1; }
 body.streaming .actions { opacity: 0 !important; pointer-events: none; }
+/* The user's own messages: «نسخ» and «تعديل» always shown (touch, keyboard), also while a reply runs. */
+.msg.user .actions, body.streaming .msg.user .actions { opacity: .75 !important; pointer-events: auto; }
+.msg.user:hover .actions, .msg.user .actions:focus-within { opacity: 1 !important; }
+.actions { position: relative; }
+.act-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px;
+  border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 13px;
+}
+.act-btn:hover, .act-btn:focus-visible, .act-btn[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+.act-btn span:first-child { display: inline-flex; }
+.save-menu { min-width: 200px; } /* opens upwards, like the composer menus (.plus-menu) */
 .actions .meta { font-size: 12px; color: var(--muted); padding-inline: 8px; }
 .actions .meta.stopped { color: var(--accent); }
 
@@ -120,7 +131,10 @@ details.think[open] summary { margin-bottom: 8px; }
 }
 .send-btn:hover:not(:disabled) { transform: scale(1.05); }
 .send-btn:disabled { opacity: .3; }
-.send-btn.stop { background: var(--text); }
+.send-btn.stop {
+  width: auto; padding-inline: 12px 14px; gap: 6px; border-radius: 18px;
+  background: var(--danger); color: #fff; font-size: 14px; font-weight: 600;
+}
 .drop-hint {
   position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
   border-radius: inherit; background: color-mix(in srgb, var(--panel) 88%, transparent);
