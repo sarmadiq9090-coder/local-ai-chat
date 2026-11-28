@@ -241,7 +241,7 @@ pub async fn fetch(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -259,10 +259,10 @@ mod tests {
     /// Serves `data` with Range support; the first response is cut after
     /// `cut` bytes (0 = never), like a dropped connection.
     #[derive(Clone)]
-    struct Fixture {
+    pub(crate) struct Fixture {
         data: Arc<Vec<u8>>,
         cut: Arc<AtomicU64>,
-        requests: Arc<AtomicU64>,
+        pub(crate) requests: Arc<AtomicU64>,
     }
 
     async fn serve(State(f): State<Fixture>, headers: HeaderMap) -> Response {
@@ -293,7 +293,8 @@ mod tests {
         (status, body).into_response()
     }
 
-    async fn fixture(data: Vec<u8>, cut: u64) -> (String, Fixture) {
+    /// A local server for `data` (also used by `engine::install`'s tests).
+    pub(crate) async fn fixture(data: Vec<u8>, cut: u64) -> (String, Fixture) {
         let f = Fixture {
             data: Arc::new(data),
             cut: Arc::new(AtomicU64::new(cut)),
