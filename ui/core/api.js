@@ -95,6 +95,8 @@ export const pullModel = (model, signal) => streamPost("/api/app/engine/pull", {
 // ---------- update (features/update) ----------
 /** Update check. params: {force:1} skips the 10-min cache, {local:1} skips the network. */
 export const getUpdateInfo = (params = {}) => request("GET", `/api/app/update/check?${new URLSearchParams(params)}`);
+/** The "updated to ..." notice was shown: the backend forgets it (GET /update/check never does). */
+export const ackUpdateNotice = () => request("POST", "/api/app/update/ack", {});
 /** Install the available update. Yields {status:"downloading", downloaded, total} | {status:"verifying"} | {status:"restarting"}. */
 export const installUpdate = signal => streamPost("/api/app/update/install", {}, signal);
 

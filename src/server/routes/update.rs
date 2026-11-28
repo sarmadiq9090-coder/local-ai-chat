@@ -28,6 +28,7 @@ const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/update/check", get(check))
+        .route("/update/ack", post(ack))
         .route("/update/install", post(install))
 }
 
@@ -123,8 +124,15 @@ async fn check(Query(q): Query<CheckQuery>) -> Json<CheckResponse> {
     } else {
         run_check(flag(&q.force)).await.0
     };
-    resp.just_updated = update::take_just_updated();
+    // Read-only: the notice stays until the UI acknowledges it (`POST /update/ack`).
+    resp.just_updated = update::peek_just_updated();
     Json(resp)
+}
+
+/// The UI showed the "updated to ..." notice: forget it.
+async fn ack() -> Json<serde_json::Value> {
+    update::ack_just_updated();
+    Json(json!({ "ok": true }))
 }
 
 fn line(v: serde_json::Value) -> Bytes {
@@ -194,4 +202,22 @@ async fn install() -> Response {
         Body::from_stream(stream),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one-time notice survives any number of reads until it is acknowledged.
+    #[tokio::test]
+    async fn update_notice_is_read_only_until_acknowledged() {
+        let local = || Query(CheckQuery { local: Some("1".into()), ..Default::default() });
+        update::set_just_updated_for_test(Some("9.9.9"));
+        for _ in 0..3 {
+            let r = check(local()).await;
+            assert_eq!(r.0.just_updated.as_deref(), Some("9.9.9"));
+        }
+        let _ = ack().await;
+        assert_eq!(check(local()).await.0.just_updated, None);
+    }
 }

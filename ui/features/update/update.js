@@ -51,8 +51,12 @@ export async function checkForUpdates({ force = false } = {}) {
   return info;
 }
 
+let noticeShown = false;
 function handleJustUpdated(res) {
-  if (res?.just_updated) toast(t("upd_done_toast", { version: res.just_updated }), "success", 6000);
+  if (!res?.just_updated || noticeShown) return;
+  noticeShown = true; // the backend keeps the notice until acknowledged: show it once
+  toast(t("upd_done_toast", { version: res.just_updated }), "success", 6000);
+  api.ackUpdateNotice().catch(() => {});
 }
 
 function renderButton() {

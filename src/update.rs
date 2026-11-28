@@ -717,12 +717,24 @@ pub fn after_update() {
     });
 }
 
-/// The version we just updated to — returned once, then cleared.
-pub fn take_just_updated() -> Option<String> {
+/// The version we just updated to, until the UI acknowledges it. Reading never clears it:
+/// any caller of `GET /update/check` (the report dialog, a second window) could otherwise
+/// swallow the one-time notice before the update UI showed it.
+pub fn peek_just_updated() -> Option<String> {
     JUST_UPDATED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .take()
+        .clone()
+}
+
+/// Forget the notice (`POST /update/ack`, after the UI showed it).
+pub fn ack_just_updated() {
+    JUST_UPDATED.lock().unwrap_or_else(|e| e.into_inner()).take();
+}
+
+#[cfg(test)]
+pub(crate) fn set_just_updated_for_test(v: Option<&str>) {
+    *JUST_UPDATED.lock().unwrap_or_else(|e| e.into_inner()) = v.map(str::to_string);
 }
 
 /// `--serve` after an update: wait (up to ~10 s) until the old process freed the port.
