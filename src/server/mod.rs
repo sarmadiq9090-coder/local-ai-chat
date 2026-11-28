@@ -17,7 +17,8 @@ use tokio::sync::{OnceCell, RwLock};
 
 use crate::assistants::AssistantStore;
 use crate::config::{Paths, Settings};
-use crate::ollama::Ollama;
+use crate::engine::ollama::{Ollama, OllamaEngine};
+use crate::engine::{Engines, llama::LlamaConfig, llama::LlamaEngine};
 use crate::storage::ConversationStore;
 use crate::system::SystemInfo;
 
@@ -32,6 +33,8 @@ pub struct AppState {
     pub system: Arc<OnceCell<SystemInfo>>,
     /// Custom assistants + knowledge bases (RAG).
     pub assistants: AssistantStore,
+    /// Local inference engines (bundled llama-server, or the user's Ollama).
+    pub engines: Engines,
 }
 
 impl AppState {
@@ -55,10 +58,20 @@ impl AppState {
 /// Run the server on `port` (0 = any free port); the bound port is sent on `port_tx`.
 pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow::Result<()> {
     let ollama = Ollama::new();
+    let settings = Arc::new(RwLock::new(Settings::load(&paths.settings_file)));
+    let engines = Engines {
+        llama: LlamaEngine::new(
+            LlamaConfig::for_app(&paths),
+            settings.clone(),
+            ollama.http().clone(),
+        ),
+        ollama: OllamaEngine::new(ollama.clone(), settings.clone()),
+    };
     let state = AppState {
-        settings: Arc::new(RwLock::new(Settings::load(&paths.settings_file))),
+        settings,
         store: ConversationStore::new(&paths.conversations_dir),
         assistants: AssistantStore::new(paths.assistants_dir.clone(), ollama.http().clone()),
+        engines,
         ollama,
         system: Arc::new(OnceCell::new()),
         paths,

@@ -24,6 +24,8 @@ pub struct Paths {
     pub webview_dir: PathBuf,
     /// `Documents\LocalAiChat` (exports)
     pub export_dir: PathBuf,
+    /// `%LOCALAPPDATA%\LocalAiChat\models` (downloaded GGUF models; created on first download)
+    pub models_dir: PathBuf,
 }
 
 impl Paths {
@@ -48,6 +50,7 @@ impl Paths {
             assistants_dir: data_dir.join("assistants"),
             settings_file: data_dir.join("settings.json"),
             webview_dir: local_dir.join("webview"),
+            models_dir: local_dir.join("models"),
             export_dir,
             data_dir,
         };
@@ -87,6 +90,9 @@ pub struct Settings {
     pub digits: String,
     /// Check GitHub for a newer release on start and every 6 h (default on).
     pub auto_update: bool,
+    /// Stop the local engine after this many minutes without a request, to free
+    /// RAM/VRAM (default 10; 0 = never).
+    pub idle_unload_minutes: u32,
     /// Not stored: true while settings.json holds no `language` (the first-run
     /// default is in use). GET /settings reports it so the UI can keep the language
     /// an existing user already had; any save stores `language` and clears it.
@@ -112,6 +118,7 @@ impl Default for Settings {
             language: "ar".into(),
             digits: "latn".into(),
             auto_update: true,
+            idle_unload_minutes: 10,
             language_unsaved: false,
         }
     }
@@ -275,6 +282,7 @@ impl Settings {
     pub fn sanitized(mut self) -> Self {
         self.temperature = self.temperature.clamp(0.0, 2.0);
         self.num_ctx = self.num_ctx.clamp(512, 131_072);
+        self.idle_unload_minutes = self.idle_unload_minutes.min(24 * 60);
         self.ollama_url = self.ollama_url.trim().trim_end_matches('/').to_string();
         if self.ollama_url.is_empty() {
             self.ollama_url = Settings::default().ollama_url;

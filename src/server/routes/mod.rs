@@ -11,6 +11,7 @@ use super::AppState;
 mod assistants;
 mod conversations;
 mod crash;
+mod engine;
 mod export;
 mod more_from;
 mod notices;
@@ -31,4 +32,5 @@ pub fn router() -> Router<AppState> {
         .merge(crash::router())
         .merge(notices::router())
         .merge(more_from::router())
+        .merge(engine::router())
 }

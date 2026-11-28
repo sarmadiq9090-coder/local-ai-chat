@@ -1,0 +1,913 @@
+//! The bundled llama.cpp `llama-server`, run as a sidecar process.
+//!
+//! - The server is always `<exe dir>\engine\llama-server.exe` (pinned build,
+//!   `engine/PIN.toml`); the path never comes from settings. Debug builds may
+//!   point elsewhere with `LEMON_ENGINE_DIR` for development.
+//! - It binds 127.0.0.1 on a random port and requires a fresh random API key
+//!   (32 bytes) that Lemon sends on every request. `--rpc` is never passed and
+//!   the shipped files leave out the RPC backend. `LLAMA_*` environment
+//!   variables (which llama-server reads as arguments, e.g. `LLAMA_ARG_TOOLS`)
+//!   are removed from the child's environment.
+//! - Every child is put in a kill-on-close Job Object ([`super::job`]), so it
+//!   dies with Lemon.
+//! - Flash attention with a q8_0 KV cache is tried first; if the server fails
+//!   and its log says flash attention is unsupported, it is retried with
+//!   `--flash-attn off` and an f16 cache, and that is remembered per device
+//!   set (`engine.json` in the data folder).
+//! - Up to 3 starts per request (the first plus 2 restarts), each probing
+//!   `/health` for at most 60 s; then the error (with the log tail) goes to the
+//!   caller.
+//! - After `idle_unload_minutes` without a request (setting, default 10,
+//!   0 = never) both instances are stopped to free RAM and VRAM.
+//! - Embeddings use a second instance (`--embeddings --pooling cls`, for
+//!   bge-m3) started on demand.
+
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, Once, Weak};
+use std::time::{Duration, Instant};
+
+use anyhow::Context as _;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{Mutex, OnceCell, RwLock};
+
+use super::devices::{self, Device};
+use super::job::Job;
+use super::{
+    BoxFut, ChatRequest, ChatStream, Engine, EngineKind, EngineStatus, ModelInfo, ModelSource,
+};
+use crate::config::{Paths, Settings};
+
+/// llama.cpp build pinned in `engine/PIN.toml` (keep in step).
+pub const PINNED_BUILD: &str = "b12823";
+pub const SERVER_EXE: &str = "llama-server.exe";
+/// Debug builds only: use this engine folder instead of `<exe dir>\engine`.
+pub const ENGINE_DIR_ENV: &str = "LEMON_ENGINE_DIR";
+
+/// Longest wait for `/health` to answer 200 after a spawn.
+const READY_TIMEOUT: Duration = Duration::from_secs(60);
+/// Starts per request: the first one plus 2 restarts.
+const MAX_STARTS: usize = 3;
+/// Log lines kept in memory (for errors and the FA check) and the size at
+/// which `engine.log` is emptied on the next start.
+const LOG_TAIL: usize = 200;
+const LOG_LINE_MAX: usize = 1000;
+const LOG_FILE_MAX: u64 = 1024 * 1024;
+/// Context of the embedding instance (bge-m3 takes up to 8192 tokens); one
+/// input must fit into a physical batch.
+const EMBED_CTX: u32 = 8192;
+const EMBED_BATCH: u32 = 2048;
+
+/// Where the engine and its models live.
+#[derive(Clone, Debug)]
+pub struct LlamaConfig {
+    pub engine_dir: PathBuf,
+    /// Searched in order for `<id>.gguf`.
+    pub model_dirs: Vec<(ModelSource, PathBuf)>,
+    /// Remembered per-device facts (FA fallback).
+    pub state_file: PathBuf,
+    /// Child stdout/stderr, truncated.
+    pub log_file: PathBuf,
+}
+
+impl LlamaConfig {
+    pub fn for_app(paths: &Paths) -> Self {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(Path::to_path_buf))
+            .unwrap_or_default();
+        let mut engine_dir = exe_dir.join("engine");
+        if cfg!(debug_assertions)
+            && let Some(dir) = std::env::var_os(ENGINE_DIR_ENV).filter(|v| !v.is_empty())
+        {
+            engine_dir = PathBuf::from(dir);
+        }
+        Self {
+            engine_dir,
+            model_dirs: vec![
+                (ModelSource::Starter, exe_dir.join("models").join("starter")),
+                (ModelSource::User, paths.models_dir.clone()),
+            ],
+            state_file: paths.data_dir.join("engine.json"),
+            log_file: paths.data_dir.join("engine.log"),
+        }
+    }
+
+    pub fn server_exe(&self) -> PathBuf {
+        self.engine_dir.join(SERVER_EXE)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Chat,
+    Embed,
+}
+
+/// Inputs for one `llama-server` command line.
+pub(crate) struct ArgSpec<'a> {
+    pub model: &'a Path,
+    pub port: u16,
+    pub api_key: &'a str,
+    pub ctx: u32,
+    pub flash_attn: bool,
+    pub role: Role,
+    /// MoE models on small cards: keep the experts of the first N layers on the CPU.
+    pub n_cpu_moe: Option<u32>,
+}
+
+pub(crate) fn server_args(s: &ArgSpec) -> Vec<OsString> {
+    let mut a: Vec<OsString> = Vec::new();
+    let mut push = |items: &[&str]| a.extend(items.iter().map(OsString::from));
+    let port = s.port.to_string();
+    let ctx = s.ctx.to_string();
+    push(&[
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &port,
+        "--api-key",
+        s.api_key,
+    ]);
+    push(&["--no-webui", "-c", &ctx, "-ngl", "auto", "--parallel", "1"]);
+    let fa = if s.flash_attn { "on" } else { "off" };
+    match s.role {
+        Role::Chat => {
+            // Quantised V cache needs flash attention: f16 without it.
+            let kv = if s.flash_attn { "q8_0" } else { "f16" };
+            push(&["--jinja", "--flash-attn", fa]);
+            push(&["--cache-type-k", kv, "--cache-type-v", kv]);
+            if let Some(n) = s.n_cpu_moe {
+                push(&["--n-cpu-moe", &n.to_string()]);
+            }
+        }
+        Role::Embed => {
+            let batch = EMBED_BATCH.to_string();
+            push(&["--embeddings", "--pooling", "cls", "--flash-attn", fa]);
+            push(&["-b", &batch, "-ub", &batch]);
+        }
+    }
+    a.push("-m".into());
+    a.push(s.model.as_os_str().to_owned());
+    a
+}
+
+/// The server failed in a way that a retry without flash attention may fix.
+pub(crate) fn needs_fa_fallback(fa_on: bool, log: &[String]) -> bool {
+    fa_on
+        && log.iter().any(|line| {
+            let l = line.to_ascii_lowercase();
+            let about_fa = l.contains("flash_attn")
+                || l.contains("flash attention")
+                || l.contains("flash-attn");
+            about_fa
+                && [
+                    "not supported",
+                    "unsupported",
+                    "missing support",
+                    "not compatible",
+                    "requires",
+                    "failed",
+                ]
+                .iter()
+                .any(|w| l.contains(w))
+        })
+}
+
+/// Remove what could turn the child into something else: llama-server reads
+/// `LLAMA_ARG_*` (and `LLAMA_API_KEY`, `LLAMA_CACHE`…) as arguments. Also no
+/// console window.
+pub(crate) fn harden(cmd: &mut Command) {
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_str()
+            .is_some_and(|k| k.to_ascii_uppercase().starts_with("LLAMA_"))
+        {
+            cmd.env_remove(&key);
+        }
+    }
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
+/// 32 random bytes as hex.
+fn random_key() -> anyhow::Result<String> {
+    let mut b = [0u8; 32];
+    getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("random key: {e}"))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+fn free_port() -> anyhow::Result<u16> {
+    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?
+        .local_addr()?
+        .port())
+}
+
+/// A model id is a bare `.gguf` file name, never a path.
+fn valid_model_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.contains(['/', '\\', ':'])
+        && !id.contains("..")
+        && id.to_ascii_lowercase().ends_with(".gguf")
+}
+
+type LogTail = Arc<StdMutex<VecDeque<String>>>;
+
+struct Instance {
+    child: Child,
+    port: u16,
+    key: String,
+    model: PathBuf,
+    ctx: u32,
+    flash_attn: bool,
+}
+
+impl Instance {
+    fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+    fn base(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+    async fn stop(mut self) {
+        let _ = self.child.start_kill();
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
+    }
+}
+
+/// Requests in flight and the time of the last one (for idle unload).
+struct Activity {
+    active: AtomicUsize,
+    last: StdMutex<Instant>,
+}
+
+impl Activity {
+    fn touch(&self) {
+        *self.last.lock().unwrap() = Instant::now();
+    }
+}
+
+/// Held while a request (including its stream) is running.
+struct Busy(Arc<Activity>);
+
+impl Busy {
+    fn new(a: &Arc<Activity>) -> Self {
+        a.active.fetch_add(1, Ordering::SeqCst);
+        a.touch();
+        Busy(a.clone())
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.touch();
+        self.0.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct EngineMemory {
+    /// Device fingerprints where flash attention failed.
+    #[serde(default)]
+    fa_off: Vec<String>,
+}
+
+pub struct LlamaEngine {
+    cfg: LlamaConfig,
+    settings: Arc<RwLock<Settings>>,
+    http: reqwest::Client,
+    job: Option<Job>,
+    chat: Mutex<Option<Instance>>,
+    embed: Mutex<Option<Instance>>,
+    activity: Arc<Activity>,
+    last_error: StdMutex<Option<String>>,
+    memory: StdMutex<EngineMemory>,
+    devices: OnceCell<Vec<Device>>,
+    idle_override: StdMutex<Option<Duration>>,
+    me: Weak<LlamaEngine>,
+    watcher: Once,
+}
+
+impl LlamaEngine {
+    pub fn new(
+        cfg: LlamaConfig,
+        settings: Arc<RwLock<Settings>>,
+        http: reqwest::Client,
+    ) -> Arc<Self> {
+        let job = Job::new()
+            .inspect_err(|e| eprintln!("engine: no job object ({e}); relying on kill-on-drop"))
+            .ok();
+        let memory = std::fs::read(&cfg.state_file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Arc::new_cyclic(|me| Self {
+            cfg,
+            settings,
+            http,
+            job,
+            chat: Mutex::new(None),
+            embed: Mutex::new(None),
+            activity: Arc::new(Activity {
+                active: AtomicUsize::new(0),
+                last: StdMutex::new(Instant::now()),
+            }),
+            last_error: StdMutex::new(None),
+            memory: StdMutex::new(memory),
+            devices: OnceCell::new(),
+            idle_override: StdMutex::new(None),
+            me: me.clone(),
+            watcher: Once::new(),
+        })
+    }
+
+    pub fn config(&self) -> &LlamaConfig {
+        &self.cfg
+    }
+
+    /// GPUs as llama.cpp sees them (probed once; empty if the probe fails).
+    pub async fn devices(&self) -> Vec<Device> {
+        self.devices
+            .get_or_init(|| async {
+                devices::list_devices(&self.cfg.server_exe())
+                    .await
+                    .inspect_err(|e| eprintln!("engine: --list-devices failed: {e:#}"))
+                    .unwrap_or_default()
+            })
+            .await
+            .clone()
+    }
+
+    /// Tests: unload after `d` instead of the setting.
+    pub(crate) fn set_idle_override(&self, d: Duration) {
+        *self.idle_override.lock().unwrap() = Some(d);
+    }
+
+    /// PID of the running chat server (tests).
+    pub(crate) async fn chat_pid(&self) -> Option<u32> {
+        self.chat.lock().await.as_ref().and_then(|i| i.child.id())
+    }
+
+    fn resolve_model(&self, id: &str) -> anyhow::Result<PathBuf> {
+        anyhow::ensure!(valid_model_id(id), "not a model file name: {id}");
+        self.cfg
+            .model_dirs
+            .iter()
+            .map(|(_, d)| d.join(id))
+            .find(|p| p.is_file())
+            .with_context(|| format!("model not found: {id}"))
+    }
+
+    async fn idle_timeout(&self) -> Option<Duration> {
+        if let Some(d) = *self.idle_override.lock().unwrap() {
+            return Some(d);
+        }
+        match self.settings.read().await.idle_unload_minutes {
+            0 => None,
+            m => Some(Duration::from_secs(u64::from(m) * 60)),
+        }
+    }
+
+    fn start_watcher(&self) {
+        let me = self.me.clone();
+        self.watcher.call_once(|| {
+            tokio::spawn(async move {
+                loop {
+                    let tick = match me.upgrade() {
+                        Some(e) if e.idle_override.lock().unwrap().is_some() => 1,
+                        Some(_) => 15,
+                        None => return,
+                    };
+                    tokio::time::sleep(Duration::from_secs(tick)).await;
+                    let Some(engine) = me.upgrade() else { return };
+                    let Some(limit) = engine.idle_timeout().await else {
+                        continue;
+                    };
+                    let idle = engine.activity.active.load(Ordering::SeqCst) == 0
+                        && engine.activity.last.lock().unwrap().elapsed() >= limit;
+                    if idle {
+                        engine.stop_all().await;
+                    }
+                }
+            });
+        });
+    }
+
+    async fn stop_all(&self) {
+        for slot in [&self.chat, &self.embed] {
+            if let Some(inst) = slot.lock().await.take() {
+                inst.stop().await;
+            }
+        }
+    }
+
+    async fn fingerprint(&self) -> String {
+        devices::fingerprint(&self.devices().await)
+    }
+
+    fn remember_fa_off(&self, fp: &str) {
+        let mut m = self.memory.lock().unwrap();
+        if !m.fa_off.iter().any(|f| f == fp) {
+            m.fa_off.push(fp.to_string());
+            if let Ok(bytes) = serde_json::to_vec_pretty(&*m) {
+                let _ = crate::config::write_atomic(&self.cfg.state_file, &bytes);
+            }
+        }
+    }
+
+    /// Make sure `slot` runs `model` with `ctx`; (re)start it if not.
+    async fn ensure(
+        &self,
+        slot: &Mutex<Option<Instance>>,
+        role: Role,
+        model: &str,
+        ctx: u32,
+    ) -> anyhow::Result<(String, String)> {
+        let path = self.resolve_model(model)?;
+        self.start_watcher();
+        let mut guard = slot.lock().await;
+        if let Some(inst) = guard.as_mut()
+            && inst.model == path
+            && inst.ctx == ctx
+            && inst.alive()
+        {
+            return Ok((inst.base(), inst.key.clone()));
+        }
+        if let Some(old) = guard.take() {
+            old.stop().await;
+        }
+        match self.start(role, &path, ctx).await {
+            Ok(inst) => {
+                *self.last_error.lock().unwrap() = None;
+                let out = (inst.base(), inst.key.clone());
+                *guard = Some(inst);
+                Ok(out)
+            }
+            Err(e) => {
+                *self.last_error.lock().unwrap() = Some(format!("{e:#}"));
+                Err(e)
+            }
+        }
+    }
+
+    async fn start(&self, role: Role, model: &Path, ctx: u32) -> anyhow::Result<Instance> {
+        let exe = self.cfg.server_exe();
+        anyhow::ensure!(exe.is_file(), "engine not found: {}", exe.display());
+        let fp = self.fingerprint().await;
+        let mut fa = !self.memory.lock().unwrap().fa_off.contains(&fp);
+        let mut last = anyhow::anyhow!("engine did not start");
+        for attempt in 1..=MAX_STARTS {
+            match self.spawn_once(&exe, role, model, ctx, fa).await {
+                Ok(inst) => return Ok(inst),
+                Err((e, log)) => {
+                    eprintln!("engine: start {attempt}/{MAX_STARTS} failed: {e:#}");
+                    if needs_fa_fallback(fa, &log) {
+                        fa = false;
+                        self.remember_fa_off(&fp);
+                    }
+                    let tail: Vec<&str> =
+                        log.iter().rev().take(8).rev().map(String::as_str).collect();
+                    last = e.context(tail.join("\n"));
+                }
+            }
+        }
+        Err(last)
+    }
+
+    async fn spawn_once(
+        &self,
+        exe: &Path,
+        role: Role,
+        model: &Path,
+        ctx: u32,
+        flash_attn: bool,
+    ) -> Result<Instance, (anyhow::Error, Vec<String>)> {
+        let fail = |e: anyhow::Error| (e, Vec::new());
+        let port = free_port().map_err(fail)?;
+        let key = random_key().map_err(fail)?;
+        let args = server_args(&ArgSpec {
+            model,
+            port,
+            api_key: &key,
+            ctx,
+            flash_attn,
+            role,
+            n_cpu_moe: None,
+        });
+        let mut cmd = Command::new(exe);
+        cmd.args(&args)
+            .current_dir(&self.cfg.engine_dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        harden(&mut cmd);
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| fail(anyhow::anyhow!("spawn {}: {e}", exe.display())))?;
+        #[cfg(windows)]
+        if let (Some(job), Some(h)) = (&self.job, child.raw_handle())
+            && let Err(e) = job.assign(h)
+        {
+            eprintln!("engine: job assign failed: {e}");
+        }
+        let tail: LogTail = Arc::new(StdMutex::new(VecDeque::new()));
+        let file = self.open_log();
+        if let Some(out) = child.stdout.take() {
+            tokio::spawn(pump(out, tail.clone(), file.clone(), key.clone()));
+        }
+        if let Some(err) = child.stderr.take() {
+            tokio::spawn(pump(err, tail.clone(), file, key.clone()));
+        }
+        let mut inst = Instance {
+            child,
+            port,
+            key,
+            model: model.to_path_buf(),
+            ctx,
+            flash_attn,
+        };
+        match self.wait_ready(&mut inst).await {
+            Ok(()) => Ok(inst),
+            Err(e) => {
+                inst.stop().await;
+                // Let the pumps drain what the dying process wrote.
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let log = tail.lock().unwrap().iter().cloned().collect();
+                Err((e, log))
+            }
+        }
+    }
+
+    async fn wait_ready(&self, inst: &mut Instance) -> anyhow::Result<()> {
+        let deadline = Instant::now() + READY_TIMEOUT;
+        let url = format!("{}/health", inst.base());
+        let mut delay = Duration::from_millis(100);
+        loop {
+            if let Ok(Some(status)) = inst.child.try_wait() {
+                anyhow::bail!("engine exited during start ({status})");
+            }
+            let ok = self
+                .http
+                .get(&url)
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success());
+            if ok {
+                return Ok(());
+            }
+            anyhow::ensure!(
+                Instant::now() < deadline,
+                "engine did not answer within {} s",
+                READY_TIMEOUT.as_secs()
+            );
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_secs(1));
+        }
+    }
+
+    /// `engine.log`, emptied first once it grows past [`LOG_FILE_MAX`].
+    fn open_log(&self) -> Option<Arc<StdMutex<std::fs::File>>> {
+        let path = &self.cfg.log_file;
+        let too_big = std::fs::metadata(path).is_ok_and(|m| m.len() > LOG_FILE_MAX);
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(!too_big)
+            .write(true)
+            .truncate(too_big)
+            .open(path)
+            .ok()
+            .map(|f| Arc::new(StdMutex::new(f)))
+    }
+
+    async fn chat_ctx(&self) -> u32 {
+        self.settings.read().await.num_ctx
+    }
+}
+
+/// Copy a child pipe into the in-memory tail and the log file, line by line
+/// (lossy UTF-8, each line capped, the API key masked).
+async fn pump<R: AsyncRead + Unpin>(
+    r: R,
+    tail: LogTail,
+    file: Option<Arc<StdMutex<std::fs::File>>>,
+    key: String,
+) {
+    let mut reader = BufReader::new(r);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let line = super::truncate(text.trim_end(), LOG_LINE_MAX).replace(&key, "***");
+        if let Some(f) = &file {
+            let _ = writeln!(f.lock().unwrap(), "{line}");
+        }
+        let mut t = tail.lock().unwrap();
+        if t.len() == LOG_TAIL {
+            t.pop_front();
+        }
+        t.push_back(line);
+    }
+}
+
+impl Engine for LlamaEngine {
+    fn kind(&self) -> EngineKind {
+        EngineKind::Llama
+    }
+
+    fn models(&self) -> BoxFut<'_, Vec<ModelInfo>> {
+        Box::pin(async move {
+            let mut out = Vec::new();
+            for (source, dir) in &self.cfg.model_dirs {
+                let Ok(rd) = std::fs::read_dir(dir) else {
+                    continue;
+                };
+                for entry in rd.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let is_model =
+                        valid_model_id(&name) && !name.to_ascii_lowercase().starts_with("mmproj");
+                    let meta = entry.metadata().ok();
+                    if is_model && meta.as_ref().is_some_and(|m| m.is_file()) {
+                        out.push(ModelInfo {
+                            id: name,
+                            source: *source,
+                            size: meta.map(|m| m.len()),
+                            path: Some(entry.path()),
+                        });
+                    }
+                }
+            }
+            out.sort_by(|a, b| a.id.cmp(&b.id));
+            Ok(out)
+        })
+    }
+
+    fn ensure_running<'a>(&'a self, model: &'a str) -> BoxFut<'a, ()> {
+        Box::pin(async move {
+            let _busy = Busy::new(&self.activity);
+            let ctx = self.chat_ctx().await;
+            self.ensure(&self.chat, Role::Chat, model, ctx)
+                .await
+                .map(|_| ())
+        })
+    }
+
+    fn chat_stream(&self, req: ChatRequest) -> BoxFut<'_, ChatStream> {
+        Box::pin(async move {
+            // Taken first so idle unload cannot stop the server under us.
+            let busy = Busy::new(&self.activity);
+            let ctx = self.chat_ctx().await;
+            let (base, key) = self.ensure(&self.chat, Role::Chat, &req.model, ctx).await?;
+            let mut body = json!({
+                "model": req.model,
+                "messages": req.messages,
+                "stream": true,
+                "stream_options": { "include_usage": true },
+                // Reuse the KV cache of the common prefix (stable part first).
+                "cache_prompt": true,
+            });
+            if let Some(t) = req.temperature {
+                body["temperature"] = json!(t);
+            }
+            if let Some(n) = req.max_tokens {
+                body["max_tokens"] = json!(n);
+            }
+            if let Some(tools) = req.tools {
+                body["tools"] = tools;
+            }
+            if let Some(think) = req.think {
+                body["chat_template_kwargs"] = json!({ "enable_thinking": think });
+            }
+            let resp = self
+                .http
+                .post(format!("{base}/v1/chat/completions"))
+                .bearer_auth(&key)
+                .json(&body)
+                .send()
+                .await
+                .context("engine is not reachable")?;
+            if !resp.status().is_success() {
+                anyhow::bail!("engine: {}", super::error_text(resp).await);
+            }
+            Ok(super::sse::chat_events(resp, busy))
+        })
+    }
+
+    fn embed<'a>(&'a self, model: &'a str, input: Vec<String>) -> BoxFut<'a, Vec<Vec<f32>>> {
+        Box::pin(async move {
+            let _busy = Busy::new(&self.activity);
+            if input.is_empty() {
+                return Ok(Vec::new());
+            }
+            let (base, key) = self
+                .ensure(&self.embed, Role::Embed, model, EMBED_CTX)
+                .await?;
+            let n = input.len();
+            let resp = self
+                .http
+                .post(format!("{base}/v1/embeddings"))
+                .bearer_auth(&key)
+                .json(&json!({ "model": model, "input": input }))
+                .send()
+                .await
+                .context("engine is not reachable")?;
+            if !resp.status().is_success() {
+                anyhow::bail!("engine: {}", super::error_text(resp).await);
+            }
+            super::parse_embeddings(&resp.json::<Value>().await?, n)
+        })
+    }
+
+    fn unload(&self) -> BoxFut<'_, ()> {
+        Box::pin(async move {
+            self.stop_all().await;
+            Ok(())
+        })
+    }
+
+    fn status(&self) -> BoxFut<'_, EngineStatus> {
+        Box::pin(async move {
+            let name = |i: &Instance| {
+                i.model
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+            };
+            let (running, model, fa) = match self.chat.lock().await.as_mut() {
+                Some(i) => match i.alive() {
+                    true => (true, name(i), Some(i.flash_attn)),
+                    false => (false, None, None),
+                },
+                None => (false, None, None),
+            };
+            let embed_model = match self.embed.lock().await.as_mut() {
+                Some(i) => i.alive().then(|| name(i)).flatten(),
+                None => None,
+            };
+            Ok(EngineStatus {
+                kind: Some(EngineKind::Llama),
+                available: self.cfg.server_exe().is_file(),
+                running,
+                model,
+                embed_model,
+                flash_attn: fa,
+                version: Some(PINNED_BUILD.into()),
+                last_error: self.last_error.lock().unwrap().clone(),
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    fn strings(a: &[OsString]) -> Vec<String> {
+        a.iter().map(|s| s.to_string_lossy().into_owned()).collect()
+    }
+
+    fn spec(role: Role, flash_attn: bool) -> Vec<String> {
+        strings(&server_args(&ArgSpec {
+            model: Path::new(r"C:\m\Qwen3.5-4B-Q4_K_M.gguf"),
+            port: 43210,
+            api_key: "k3y",
+            ctx: 8192,
+            flash_attn,
+            role,
+            n_cpu_moe: None,
+        }))
+    }
+
+    /// The value after `flag`.
+    fn val<'a>(a: &'a [String], flag: &str) -> Option<&'a str> {
+        a.iter()
+            .position(|x| x == flag)
+            .and_then(|i| a.get(i + 1))
+            .map(String::as_str)
+    }
+
+    #[test]
+    fn chat_args_are_loopback_keyed_and_quantised() {
+        let a = spec(Role::Chat, true);
+        assert_eq!(val(&a, "--host"), Some("127.0.0.1"));
+        assert_eq!(val(&a, "--port"), Some("43210"));
+        assert_eq!(val(&a, "--api-key"), Some("k3y"));
+        assert_eq!(val(&a, "-c"), Some("8192"));
+        assert_eq!(val(&a, "-ngl"), Some("auto"));
+        assert_eq!(val(&a, "--flash-attn"), Some("on"));
+        assert_eq!(val(&a, "--cache-type-k"), Some("q8_0"));
+        assert_eq!(val(&a, "--cache-type-v"), Some("q8_0"));
+        assert_eq!(val(&a, "-m"), Some(r"C:\m\Qwen3.5-4B-Q4_K_M.gguf"));
+        assert!(a.contains(&"--no-webui".into()) && a.contains(&"--jinja".into()));
+        assert!(!a.contains(&"--n-cpu-moe".into()));
+    }
+
+    #[test]
+    fn fa_off_uses_f16_cache() {
+        let a = spec(Role::Chat, false);
+        assert_eq!(val(&a, "--flash-attn"), Some("off"));
+        assert_eq!(val(&a, "--cache-type-k"), Some("f16"));
+        assert_eq!(val(&a, "--cache-type-v"), Some("f16"));
+    }
+
+    #[test]
+    fn embed_and_moe_args() {
+        let a = spec(Role::Embed, true);
+        assert!(a.contains(&"--embeddings".into()));
+        assert_eq!(val(&a, "--pooling"), Some("cls"));
+        assert_eq!(val(&a, "-ub"), Some("2048"));
+        assert!(!a.contains(&"--cache-type-v".into()));
+        let a = strings(&server_args(&ArgSpec {
+            model: Path::new("m.gguf"),
+            port: 1,
+            api_key: "k",
+            ctx: 32768,
+            flash_attn: true,
+            role: Role::Chat,
+            n_cpu_moe: Some(20),
+        }));
+        assert_eq!(val(&a, "--n-cpu-moe"), Some("20"));
+    }
+
+    #[test]
+    fn never_dangerous_flags() {
+        for role in [Role::Chat, Role::Embed] {
+            for fa in [true, false] {
+                let a = spec(role, fa);
+                for bad in [
+                    "--rpc",
+                    "--tools",
+                    "--agent",
+                    "--connect",
+                    "--ui-mcp-proxy",
+                    "--webui",
+                ] {
+                    assert!(!a.iter().any(|x| x == bad), "{bad} in {a:?}");
+                }
+                assert!(!a.iter().any(|x| x == "0.0.0.0" || x == "::"));
+            }
+        }
+    }
+
+    #[test]
+    fn fa_fallback_decision() {
+        let log = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let unsupported = log(&[
+            "load_tensors: offloaded 25/25 layers to GPU",
+            "llama_init_from_model: V cache quantization requires flash_attn",
+        ]);
+        assert!(needs_fa_fallback(true, &unsupported));
+        assert!(needs_fa_fallback(
+            true,
+            &log(&["Flash Attention is not supported on this device"])
+        ));
+        // Already off, or a failure that has nothing to do with FA.
+        assert!(!needs_fa_fallback(false, &unsupported));
+        assert!(!needs_fa_fallback(
+            true,
+            &log(&[
+                "llama_context: flash_attn            = enabled",
+                "error: failed to load model 'x.gguf'",
+            ])
+        ));
+        assert!(!needs_fa_fallback(true, &[]));
+    }
+
+    #[test]
+    fn model_ids_are_file_names() {
+        assert!(valid_model_id("Qwen3.5-4B-Q4_K_M.gguf"));
+        assert!(valid_model_id("bge-m3.GGUF"));
+        for bad in [
+            "",
+            "x.bin",
+            r"..\x.gguf",
+            "../x.gguf",
+            r"C:\x.gguf",
+            "sub/x.gguf",
+            "a..gguf",
+        ] {
+            assert!(!valid_model_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn keys_are_random_hex() {
+        let (a, b) = (random_key().unwrap(), random_key().unwrap());
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
+}

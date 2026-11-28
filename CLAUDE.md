@@ -38,7 +38,8 @@ through Claude sessions, with no fixed computer.
 - Commit trailer: `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`
   and `Claude-Session: https://claude.ai/code/session_01H59LCK6b45r38j6yGz7oef`.
 
-Windows desktop chat client for local models via [Ollama](https://ollama.com). One `.exe`:
+Windows desktop chat client for local AI models: the bundled llama.cpp `llama-server` (pinned in
+`engine/PIN.toml`, shipped in `<exe dir>\engine\`) or the user's [Ollama](https://ollama.com). One `.exe`:
 a Rust (axum) server on `127.0.0.1:<random port>` serves the UI (vanilla ES modules, embedded
 with rust-embed) and a JSON API; a native window (tao + WebView2/wry) shows it. Arabic-first
 (RTL) UI. API contract: `docs/API.md`. Plans: `ROADMAP.md`. User docs (Arabic): `README.md`.
@@ -92,7 +93,9 @@ cargo check && cargo test
 
 ```
 src/
-  main.rs  config.rs  error.rs  single_instance.rs  window.rs  ollama.rs  storage.rs  system.rs
+  main.rs  config.rs  error.rs  single_instance.rs  window.rs  storage.rs  system.rs
+  engine/             Engine trait + backends: llama.rs (llama-server sidecar), ollama.rs (Ollama,
+                      OpenAI-style /v1), job.rs (kill-on-close Job Object), devices.rs, sse.rs, tests.rs
   update.rs           auto-update from GitHub Releases (check, download + sha256 verify, exe swap)
   assistants/         custom assistants + knowledge base (RAG): extract, chunk, embed, index, types
   server/
@@ -102,7 +105,9 @@ src/
     ollama_proxy.rs   /api/ollama/* streaming passthrough to Ollama
     routes/
       mod.rs          merges one router per feature (one `mod` + one `.merge` line each)
-      status.rs settings.rs conversations.rs export.rs system.rs assistants.rs update.rs
+      status.rs settings.rs conversations.rs export.rs system.rs assistants.rs update.rs engine.rs
+engine/PIN.toml       pinned llama.cpp build (URLs, sizes, SHA-256, shipped files); fetched at build
+                      time by tools/fetch_engine.py, never at run time
 ui/
   index.html          markup shell + <link> per feature stylesheet
   main.js             bootstrap: translateDom, icons, then init()/start() of every feature, Esc chain

@@ -2,7 +2,7 @@
 //!
 //! Architecture:
 //! - `server`  : local HTTP server (axum) serving the embedded UI and the JSON API
-//! - `ollama`  : Ollama client (health check, auto-start)
+//! - `engine`  : local inference engines (bundled llama-server sidecar, or Ollama)
 //! - `storage` : conversations persisted as JSON files
 //! - `config`  : user settings + data paths
 //! - `system`  : hardware summary (GPU/VRAM, RAM, CPU) for model suggestions
@@ -17,9 +17,9 @@
 mod assistants;
 mod config;
 mod crash_log;
+mod engine;
 mod error;
 mod more_from;
-mod ollama;
 mod server;
 mod single_instance;
 mod storage;

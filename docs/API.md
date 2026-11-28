@@ -52,6 +52,8 @@ type Settings = {
   digits: "latn" | "arab";   // digits in the Arabic UI: "latn" 123 (default) or "arab" ١٢٣
                              // (unknown → "latn"). The English UI always shows 123.
   auto_update: boolean;      // check GitHub for a newer release on start + every 6 h, default true
+  idle_unload_minutes: number; // stop the bundled engine after N minutes without a request, to free
+                             // RAM/VRAM; default 10, 0 = never, at most 1440
 };
 // settings.json that can't be parsed is renamed to `settings.json.corrupt-<unix seconds>` (and
 // logged) before the defaults are used, so it is never silently overwritten.
@@ -272,6 +274,40 @@ type MoreFromApp = {
 
 The native window opens `https://` links in the default browser and, as its only custom scheme,
 exactly `ms-windows-store://pdp/?productid=<id>` (`src/window.rs`).
+
+## Local engine — `/api/app/engine/...`
+
+Implemented in `src/server/routes/engine.rs` and `src/engine/` (Lemon 3.0, WP1). The bundled
+llama.cpp `llama-server` (pinned in `engine/PIN.toml`, run from `<exe dir>\engine\`) or the user's
+Ollama, behind one `Engine` trait. The UI still uses `/api/ollama/*` until the neutral routes
+(models, catalog, pull, delete, chat) land here in WP3.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/app/engine/status` | – | `{ llama: EngineStatus, ollama: EngineStatus, devices: Device[], ram: Ram \| null }` |
+| POST | `/api/app/engine/unload` | – | `{ "ok": true }` — stops the bundled engine now (the next request starts it again) |
+
+```ts
+type EngineStatus = {
+  kind: "llama" | "ollama";
+  available: boolean;          // llama: engine files present; ollama: Ollama answers
+  running: boolean;            // a model is loaded now
+  model: string | null;        // llama: GGUF file name; ollama: first loaded model
+  embed_model: string | null;  // llama only: the embedding instance's model
+  flash_attn: boolean | null;  // llama only: running chat instance uses flash attention
+  version: string | null;      // llama: pinned build ("b12823"); ollama: its version
+  last_error: string | null;   // llama only: why the last start failed (with the log tail)
+};
+type Device = { id: string; name: string; total_mib: number; free_mib: number }; // `--list-devices`;
+                               // an integrated GPU reports shared system memory as total
+type Ram = { total_bytes: number; available_bytes: number };
+```
+
+Sidecar rules: 127.0.0.1 only, a random port and a random 32-byte API key per start, `LLAMA_*`
+environment variables removed, never `--rpc` (the RPC backend is not shipped), a kill-on-close Job
+Object, child output in `<data>\engine.log` (emptied past 1 MB). Flash attention + q8_0 KV cache first;
+if the log says FA is unsupported it retries with FA off + f16 and remembers that per GPU set in
+`<data>\engine.json`. Up to 3 starts, each waiting ≤ 60 s for `/health`.
 
 ## Static UI (everything else)
 

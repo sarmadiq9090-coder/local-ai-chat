@@ -43,6 +43,7 @@ export const DEFAULT_SETTINGS = {
   language: getLanguage(),
   digits: "latn", // Arabic UI: "latn" 123 (owner default) or "arab" ١٢٣
   auto_update: true,
+  idle_unload_minutes: 10, // local engine: unload after N idle minutes (0 = never)
 };
 
 const CTX_OPTIONS = [2048, 4096, 8192, 16384, 32768];
