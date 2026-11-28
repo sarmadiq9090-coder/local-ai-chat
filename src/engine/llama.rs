@@ -877,9 +877,9 @@ impl Engine for LlamaEngine {
             if let Some(tools) = req.tools {
                 body["tools"] = tools;
             }
-            if let Some(think) = req.think {
-                body["chat_template_kwargs"] = json!({ "enable_thinking": think });
-            }
+            // No switch sent (deep thinking off, or a model without one): ask the template to
+            // answer directly. Templates without the flag (Gemma 4 E2B in WP5) ignore it.
+            body["chat_template_kwargs"] = json!({ "enable_thinking": req.think.unwrap_or(false) });
             let resp = self
                 .http
                 .post(format!("{base}/v1/chat/completions"))

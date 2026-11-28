@@ -267,6 +267,7 @@ async fn models(State(s): State<AppState>, Query(q): Query<Pick>) -> ApiResult<J
                 .flatten()
             {
                 v["catalog_id"] = json!(e.id);
+                v["display_name"] = json!(e.name);
                 v["licence"] = json!(e.licence);
                 v["licence_url"] = json!(e.licence_url);
             }

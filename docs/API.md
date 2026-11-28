@@ -301,7 +301,7 @@ downloads: `disk_full`, `checksum`, `network`, `io`, `busy` (409: already downlo
 | GET | `/api/app/engine/catalog` | – | `Catalog` — the pinned models (`src/engine/catalog.rs`) with install state and the pick for this PC |
 | POST | `/api/app/engine/pull` | `{ id }` (catalog id) or `{ engine: "ollama", model }` (Ollama tag; refused in Store mode) | NDJSON. Catalog: `{ status: "downloading", completed, total }` … `{ status: "verifying" }` … `{ status: "success", model }` or a final `{ error, code }`. Ollama: Ollama's own `{ status, total?, completed? }` lines. Closing the response stops the download (a catalog `.part` file is kept and resumed next time) |
 | DELETE | `/api/app/engine/delete` | `{ engine?, model }` | `{ "ok": true }` — llama: removes a user-downloaded GGUF (and its `mmproj-`/`.part` files) after stopping it; the starter model → 400 `read_only` |
-| POST | `/api/app/engine/chat` | `{ engine?, model, messages, temperature?, num_ctx?, max_tokens?, think?, tools? }` | NDJSON `ChatEvent` lines (below). `messages` are OpenAI-style objects. Unknown llama model → 404 `model_not_found` before streaming; later failures are an `{ error, code }` line. Closing the response stops the generation |
+| POST | `/api/app/engine/chat` | `{ engine?, model, messages, temperature?, num_ctx?, max_tokens?, think?, tools? }` | NDJSON `ChatEvent` lines (below). `messages` are OpenAI-style objects; with the bundled engine an absent `think` means thinking off. Unknown llama model → 404 `model_not_found` before streaming; later failures are an `{ error, code }` line. Closing the response stops the generation |
 | POST | `/api/app/engine/unload` | `?engine=` (default llama) | `{ "ok": true }` — frees the model memory now (the next request loads it again) |
 
 ```ts
@@ -324,7 +324,7 @@ type EngineModel = {
   size: number | null;         // bytes
   capabilities?: string[];     // "completion", "thinking", "embedding", "tools"… (llama: from the catalog,
                                // else guessed from the name)
-  catalog_id?: string; licence?: string; licence_url?: string; // llama files that are catalog entries
+  catalog_id?: string; display_name?: string; licence?: string; licence_url?: string; // llama files that are catalog entries
 };
 type Catalog = {
   store_mode: boolean;         // Store build: catalog downloads only

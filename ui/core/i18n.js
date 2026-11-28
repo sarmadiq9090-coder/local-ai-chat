@@ -129,15 +129,15 @@ registerStrings("core", coreStrings);
 
 // Startup: use the last language before settings arrive (core/boot.js sets dir/lang
 // even earlier, before first paint); settings.js calls setLanguage() once loaded.
-// First run (nothing stored): guess from the WebView's language, which follows the
-// Windows display language, as the backend's first-run default does (config.rs).
+// First run (nothing stored): Arabic, the app's first language; settings.js keeps it when
+// the WebView prefers Arabic, even if the backend's Windows-based default (config.rs) says English.
 let storedAtStartup = null;
 /** The language stored by an earlier run ("ar" | "en"), or null on a first run. */
 export const previousLanguage = () => storedAtStartup;
+/** True when any of the WebView's preferred languages is Arabic. */
+export const browserPrefersArabic = () =>
+  [navigator.language, ...(navigator.languages || [])].some(l => /^ar\b/i.test(l || ""));
 try {
   const saved = localStorage.getItem(LANG_KEY);
-  if (saved && saved in dictionaries) storedAtStartup = saved;
-  const first = saved ? null : (/^ar\b/i.test(navigator.language || "") ? "ar" : "en");
-  const start = saved && saved in dictionaries ? saved : first;
-  if (start) { lang = start; applyDocumentLanguage(lang); }
+  if (saved && saved in dictionaries) { storedAtStartup = saved; lang = saved; applyDocumentLanguage(lang); }
 } catch { /* storage unavailable */ }

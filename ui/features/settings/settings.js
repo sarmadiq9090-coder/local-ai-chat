@@ -11,7 +11,7 @@
 import { state, emit } from "../../core/state.js";
 import * as api from "../../core/api.js";
 import { $, el, openModal, toast } from "../../core/dom.js";
-import { t, registerStrings, setLanguage, getLanguage, previousLanguage, formatNumber } from "../../core/i18n.js";
+import { t, registerStrings, setLanguage, getLanguage, previousLanguage, browserPrefersArabic, formatNumber } from "../../core/i18n.js";
 import strings from "./strings.js";
 
 registerStrings("settings", strings);
@@ -30,8 +30,8 @@ export function promptForLanguage(prompt, lang) {
 
 const LANGUAGES = [["ar", "العربية"], ["en", "English"]]; // endonyms: readable in either UI language
 
-// Only used when the backend can't be read: the language guessed at startup (core/i18n.js)
-// instead of forcing Arabic. The backend's own first-run default follows Windows (config.rs).
+// Only used when the backend can't be read: the language at startup (core/i18n.js: the last
+// one, else Arabic). The backend's own first-run default follows Windows (config.rs).
 export const DEFAULT_SETTINGS = {
   ollama_url: "http://127.0.0.1:11434",
   system_prompt: DEFAULT_PROMPTS[getLanguage()] ?? DEFAULT_PROMPTS.ar,
@@ -95,8 +95,9 @@ export async function loadSettings() {
   state.settings = { ...DEFAULT_SETTINGS, ...saved };
   // No language saved yet, so the backend proposes the Windows display language. Someone
   // who already used the app (an earlier run stored its language) keeps that language:
-  // only a real first run follows Windows. Saving makes it the user's saved choice.
-  const before = languageUnsaved ? previousLanguage() : null;
+  // only a real first run follows Windows. Arabic-first: a WebView that prefers Arabic keeps
+  // Arabic even when Windows' display language isn't. Saving makes it the user's saved choice.
+  const before = languageUnsaved ? previousLanguage() || (browserPrefersArabic() ? "ar" : null) : null;
   if (before && before !== state.settings.language) {
     try {
       await saveSettings({ language: before, system_prompt: promptForLanguage(state.settings.system_prompt, before) });

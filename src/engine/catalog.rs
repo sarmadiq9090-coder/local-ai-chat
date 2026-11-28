@@ -231,9 +231,17 @@ pub const CATALOG: &[CatalogEntry] = &[
         arabic: "good",
         licence: APACHE,
         licence_url: GEMMA_LICENCE,
-        desc: Text {
-            ar: "النموذج المرفق مع Lemon: عربيته جيدة وسريع على أي جهاز، ويعمل بلا إنترنت من أول تشغيل.",
-            en: "The model that comes with Lemon: good Arabic and fast on any computer; works offline from the first start.",
+        // Only the Store package ships it (`<exe dir>\models\starter\`); the portable build downloads it.
+        desc: if STORE_MODE {
+            Text {
+                ar: "النموذج المرفق مع Lemon: عربيته جيدة وسريع على أي جهاز، ويعمل بلا إنترنت من أول تشغيل.",
+                en: "The model that comes with Lemon: good Arabic and fast on any computer; works offline from the first start.",
+            }
+        } else {
+            Text {
+                ar: "نموذج صغير وخفيف: عربيته جيدة وسريع على أي جهاز. بداية مناسبة لمعظم الأجهزة.",
+                en: "A small, light model: good Arabic and fast on any computer. A good first pick for most PCs.",
+            }
         },
     },
     CatalogEntry {

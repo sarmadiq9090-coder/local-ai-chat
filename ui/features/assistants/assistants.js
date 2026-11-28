@@ -27,7 +27,7 @@ import { $, el, iconButton, toast, openModal, confirmDialog, setStatus } from ".
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, getLanguage, formatNumber, localizeDigits, parseNumber } from "../../core/i18n.js";
 import { closeMobileSidebar } from "../sidebar/sidebar.js";
-import { loadModels, modelInstalled, loadCaps, supportsThinking, fmtSize, currentEngine } from "../models/models.js";
+import { loadModels, modelInstalled, loadCaps, supportsThinking, fmtSize, currentEngine, openModelManager } from "../models/models.js";
 import { send } from "../chat/chat.js";
 import strings, { NOT_IN_KNOWLEDGE, REPLY_LANGUAGE } from "./strings.js";
 import { EMBED_CATALOG, findEmbed, describeEmbed, rateEmbed, DEFAULT_EMBED, arabicKey } from "./embed-catalog.js";
@@ -166,7 +166,8 @@ async function enableWindows() {
     const err = finals.find(f => f.error);
     setStatus("");
     if (err) {
-      toast(err.missing_model ? t("asst_modelMissing", { name: err.missing_model }) : t("asst_winFailed", { error: err.error }), "error", 8000);
+      if (err.missing_model) winModelMissing(err.missing_model);
+      else toast(t("asst_winFailed", { error: err.error }), "error", 8000);
       return;
     }
     packChecked = true;
@@ -175,8 +176,15 @@ async function enableWindows() {
     startChat(WIN_ID);
   } catch (e) {
     setStatus("");
-    toast(e.missingModel ? t("asst_modelMissing", { name: e.missingModel }) : t("asst_winFailed", { error: e.message }), "error", 8000);
+    if (e.missingModel) winModelMissing(e.missingModel);
+    else toast(t("asst_winFailed", { error: e.message }), "error", 8000);
   }
+}
+
+/** Windows Helper needs the embedding model: there is no assistant editor yet, so open Models. */
+function winModelMissing(name) {
+  toast(t("asst_winModelMissing", { name }), "error", 9000);
+  openModelManager();
 }
 
 async function removeWindows() {

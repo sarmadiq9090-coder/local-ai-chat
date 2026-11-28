@@ -162,8 +162,10 @@ export async function setEngine(engine) {
 /** Hardware line parts, each in its own <bdi> so the RTL line keeps its order. */
 export const hwNodes = hw => hardwareParts(hw).flatMap((p, i) => [i ? " · " : null, el("bdi", {}, p)]).filter(Boolean);
 
-/** Model id → readable name ("Qwen3.5-4B-Q4_K_M.gguf" → "Qwen3.5-4B-Q4_K_M"). Pure. */
-export const displayName = name => String(name || "").replace(/\.gguf$/i, "");
+/** Model id → readable name: the catalog name of an installed catalog file ("Gemma 4 E2B"),
+ *  else the id without ".gguf" ("Qwen3.5-4B-Q4_K_M.gguf" → "Qwen3.5-4B-Q4_K_M"). */
+export const displayName = name => state.models.find(m => m.name === name)?.display_name
+  || String(name || "").replace(/\.gguf$/i, "");
 
 function renderModelButton() {
   const none = $("#modelBtn").disabled ? t("modelsUnavailable")
@@ -359,18 +361,25 @@ export function openModelManager() {
   const engine = currentEngine();
   const rows = el("div", { class: "model-rows" });
   const downloads = new Set(); // running downloaders (closing the dialog pauses them)
+  // One download at a time: while one runs, the other catalog Download buttons are disabled.
+  let catalogBtns = [];
+  const syncCatalogBtns = () => {
+    const busy = [...downloads].some(d => d.busy());
+    for (const b of catalogBtns) b.disabled = busy;
+  };
 
   const renderRows = () => {
     if (!state.models.length) { rows.replaceChildren(el("p", { class: "muted" }, t("noModels"))); return; }
     rows.replaceChildren(...state.models.map(m => {
-      const meta = [fmtSize(m.size), m.licence].filter(Boolean).join(" · ");
+      const meta = fmtSize(m.size);
       return el("div", { class: "model-row" },
         el("div", { class: "model-info" },
           el("div", { class: "model-name", dir: "ltr" }, displayName(m.name),
             m.source === "starter" && el("span", { class: "model-tag", dir: "auto", title: t("starterHint") }, t("starterTag")),
             !isChatModel(m) && el("span", { class: "model-tag", dir: "auto", title: t("embedModelHint") }, t("embedModelTag"))),
           el("div", { class: "model-meta", dir: "ltr" }, meta,
-            m.licence_url && el("a", { class: "licence-link", href: m.licence_url, target: "_blank", rel: "noopener noreferrer" }, t("licence")))),
+            m.licence_url && m.licence && el("a", { class: "licence-link", href: m.licence_url, target: "_blank", rel: "noopener noreferrer" },
+              `${t("licence")}: `, el("bdi", {}, m.licence)))),
         m.source === "starter" ? null : iconButton("trash", t("delete"), () => removeModel(m.name), "icon-btn danger"));
     }));
   };
@@ -412,22 +421,26 @@ export function openModelManager() {
     }
     // Recommended first, then the other chat models, then embedding models.
     const rank = e => (e.id === cat.recommended?.id ? 0 : e.kind === "chat" ? 1 : 2);
+    catalogBtns = [];
     const cards = cat.entries.slice().sort((x, y) => rank(x) - rank(y)).map(e => catalogCard(e, cat));
     catalogBox.replaceChildren(
       el("div", { class: "hw-summary" }, `${t("hwYour")} `, ...hwNodes(cat.hardware)),
       el("p", { class: "suggest-explain muted" }, t("catalogExplain")),
       ...cards);
+    syncCatalogBtns();
   };
   const catalogCard = (e, cat) => {
     const rec = cat.recommended?.id === e.id;
     const dl = catalogDownloader(e, ok => {
       downloads.delete(dl);
+      syncCatalogBtns();
       if (ok) { renderRows(); renderCatalog(true); } else if (btn.tagName === "BUTTON") btn.lastChild.textContent = t("resumeDownload");
     });
     const btn = e.installed ? el("span", { class: "suggest-fact ok" }, `✔ ${t("suggestInstalled")}`)
       : el("button", { class: "btn small primary", type: "button", html: icon("download", 14),
-        onclick: () => { downloads.add(dl); btn.disabled = true; dl.start().finally(() => { btn.disabled = false; }); } },
+        onclick: () => { downloads.add(dl); dl.start(); syncCatalogBtns(); } },
         e.partial > 0 ? t("resumeDownload") : t("download"));
+    if (btn.tagName === "BUTTON") catalogBtns.push(btn);
     const fact = (label, value) => el("span", { class: "suggest-fact" }, el("span", { class: "muted" }, `${label}: `), el("bdi", {}, value));
     return el("div", { class: "suggest-card catalog-card" + (rec ? " lvl-best" : "") },
       el("div", { class: "suggest-head" },

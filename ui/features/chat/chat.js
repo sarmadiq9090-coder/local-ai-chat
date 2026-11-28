@@ -7,7 +7,8 @@
 // Esc: stops a running generation, else leaves edit mode.
 // Events: emits "ollama-maybe-down" when a reply fails because the engine/Ollama can't be reached
 // (the status feature re-checks and updates the status line).
-// Cross-feature deps: sidebar (persistConversation, titleFrom), models (supportsThinking),
+// Cross-feature deps: sidebar (persistConversation, titleFrom), models (supportsThinking,
+// chatModels + openModelManager: the "no model installed" note in the empty state),
 // exporter (fenceFor), assistants (prepareAssistantTurn, sourcesEl: RAG turns + sources list),
 // tools (toolsEnabled, toolChat, toolsEl: Kiwi tools turns + the "tools used" list),
 // report (reportButton: «Report this response» on every answer).
@@ -17,7 +18,7 @@ import * as api from "../../core/api.js";
 import { $, el, iconButton, copyText, toast, openModal } from "../../core/dom.js";
 import { renderMarkdown } from "../../core/markdown.js";
 import { persistConversation, titleFrom } from "../sidebar/sidebar.js";
-import { supportsThinking } from "../models/models.js";
+import { supportsThinking, chatModels, openModelManager } from "../models/models.js";
 import { fenceFor } from "../exporter/exporter.js";
 import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
 import { toolsEnabled, toolChat, toolsEl } from "../tools/tools.js";
@@ -116,7 +117,11 @@ export function initChat() {
 
   inputEl.addEventListener("input", () => { autoGrow(); updateSendButton(); });
   inputEl.addEventListener("keydown", e => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!state.streaming) send(); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      if (!state.streaming) send();
+      else if (inputEl.value.trim()) toast(t("chat_waitOrStop"));
+    }
   });
   sendBtn.addEventListener("click", () => (state.streaming ? stopGeneration() : send()));
 
@@ -133,6 +138,11 @@ export function initChat() {
 
   setupDragAndDrop();
   renderExamples();
+  // Empty state with no chat model installed: say so and offer Models (instead of the examples).
+  $("#greeting").append(el("div", { id: "noModelNote", class: "no-model-note", hidden: true },
+    el("p", { dir: "auto", "data-i18n": "chat_noModelText" }, t("chat_noModelText")),
+    el("button", { type: "button", class: "btn primary", "data-i18n": "chat_openModels", onclick: () => openModelManager() }, t("chat_openModels"))));
+  on("models", updateNoModelNote);
 
   on("current", () => { cancelEdit(false); renderConversation(); });
   on("current-title", renderTitle);
@@ -174,6 +184,13 @@ function rerenderKeepingScroll() {
   const top = msgsEl.scrollTop;
   renderConversation();
   msgsEl.scrollTop = top;
+}
+
+/** Show the "no model" note once the model list loaded (backend up) and has no chat model. */
+function updateNoModelNote() {
+  const none = !$("#modelBtn").disabled && !chatModels().length;
+  $("#noModelNote").hidden = !none;
+  $("#main").classList.toggle("no-model", none);
 }
 
 function renderExamples() {
@@ -233,7 +250,7 @@ function messageEl(m, index, conv, streaming = false) {
  */
 function fillAssistant(body, m, streaming) {
   let think = body.querySelector(":scope > details.think");
-  if (m.thinking) {
+  if (m.thinking?.trim()) { // never an empty box (whitespace-only reasoning, or stopped before any)
     if (!think) {
       think = el("details", { class: "think" },
         el("summary", {}, el("span", { class: "think-ic", html: icon("bulb", 15) }), el("span", { class: "think-label" })),
@@ -516,7 +533,7 @@ async function generate(conv) {
     if (frame) cancelAnimationFrame(frame);
     if (loadingTimer) clearInterval(loadingTimer);
     delete ai.loadingSince;
-    if (!ai.thinking) delete ai.thinking;
+    if (!ai.thinking?.trim()) delete ai.thinking;
     state.controller = null;
     state.streaming = false;
     emit("streaming", false);

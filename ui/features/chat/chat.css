@@ -15,6 +15,9 @@
 #main.is-empty #exportBtn { display: none; } /* exporter's button: nothing to export yet */
 #greeting h2 { margin: 0 0 8px; font-size: 30px; font-weight: 500; }
 #greeting p { margin: 0; color: var(--muted); font-size: 15px; }
+.no-model-note { margin: 18px auto 0; max-width: 460px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; }
+#greeting .no-model-note p { margin: 0 0 12px; color: var(--text); unicode-bidi: plaintext; }
+#main.is-empty.no-model #examples { display: none; }
 
 .examples {
   grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;

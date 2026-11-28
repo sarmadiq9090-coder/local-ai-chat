@@ -38,6 +38,9 @@ export default {
     loadingModelFor: "يُحمَّل الموديل في الذاكرة… {s} ث (الموديلات الكبيرة تحتاج وقتًا أطول)",
     errOllamaDown: "تعذّر الاتصال بـ Ollama — تأكد أنه يعمل ثم أعد المحاولة",
     errNoChatSupport: "الموديل «{model}» لا يدعم المحادثة (قد يكون موديل تضمين) — اختر موديلًا آخر",
+    chat_noModelText: "لا يوجد موديل محادثة على جهازك بعد. نزّل موديلًا من «الموديلات» لتبدأ المحادثة.",
+    chat_openModels: "فتح الموديلات",
+    chat_waitOrStop: "انتظر حتى يكتمل الرد، أو اضغط «إيقاف».",
   },
   en: {
     noModelSelected: "Pick a model first (or download one from Manage models)",
@@ -74,5 +77,8 @@ export default {
     loadingModelFor: "Loading the model into memory… {s} s (large models take longer)",
     errOllamaDown: "Couldn't connect to Ollama — make sure it is running, then try again",
     errNoChatSupport: "The model “{model}” doesn't support chat (it may be an embedding model) — pick another model",
+    chat_noModelText: "There's no chat model on this computer yet. Download one from “Models” to start chatting.",
+    chat_openModels: "Open Models",
+    chat_waitOrStop: "Wait for the answer to finish, or press Stop.",
   },
 };

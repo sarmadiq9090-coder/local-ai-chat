@@ -708,11 +708,12 @@ async fn missing_instafind_gives_the_store_hint() {
     let evs = run(engine, &ctx, "x").await;
     let r = of_type(&evs, "tool_result")[0].clone();
     assert_eq!(r["code"], "instafind_missing");
+    // The card (by `code`) has the Store link; the model gets no raw URI or exe name to repeat.
+    let msg = r["message"].as_str().unwrap();
+    assert!(msg.contains("بحث سريع"), "{msg}");
     assert!(
-        r["message"]
-            .as_str()
-            .unwrap()
-            .contains(instafind::STORE_URL)
+        !msg.contains("ms-windows-store") && !msg.contains("bahth.exe"),
+        "{msg}"
     );
     assert!(
         crate::more_from::is_store_uri(instafind::STORE_URL),

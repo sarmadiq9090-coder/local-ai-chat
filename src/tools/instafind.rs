@@ -252,7 +252,13 @@ pub async fn run(ctx: &Ctx, args: &Value) -> Result<Done, ToolError> {
         if m.contains(MISSING) {
             ToolError::new(
                 "instafind_missing",
-                format!("{MISSING}. Tell the user to install InstaFind from the Microsoft Store ({STORE_URL}) or to choose bahth.exe in Settings ▸ Kiwi tools."),
+                // The UI's tool card shows the Store button (STORE_URL); the model only says
+                // so, without links or file names it would copy raw into its reply.
+                format!(
+                    "{MISSING}. Tell the user, in their language, that file search needs the free \
+                     InstaFind app (in Arabic: «بحث سريع») and that the card under this answer \
+                     has the button to get it. Don't write any link, address or file name."
+                ),
             )
         } else {
             ToolError::new("instafind_error", m)
