@@ -18,7 +18,10 @@
 //! With the sub-switch «التحكم بالملفات» (`kiwi_pc_tools`) the PC tools of
 //! [`pc`] are added (list, find, open, create, copy, move, rename, delete to
 //! the Recycle Bin, launch an app from a fixed list, undo); each change asks
-//! the user first. Nothing sends anything, and there is no shell tool.
+//! the user first; delete goes to the Recycle Bin. No tool sends files. The PC
+//! tools never run a shell: commands run only through the coding tools of
+//! [`code`] (`run_powershell`, `run_code`), behind their own switch «البرمجة»
+//! (`kiwi_code_tools`) and a card per run (see [`code::needs_card`]).
 //! With it come the document tools of [`docs`] (questions over a folder,
 //! compare two files, PDF text by page, PDF tables to a new .xlsx).
 
@@ -477,11 +480,15 @@ pub fn system_note(now: &reminder::LocalTime, pc_tools: bool) -> String {
          asks for), open_path, create_folder, copy_path, move_path, rename_path, delete_path (to \
          the Recycle Bin), launch_app and undo_last. Change files only when the user asked for \
          that change; the user sees and approves every change on a card. Never say a change was \
-         made unless the tool result says so. There is no tool to run commands or send files.          Document tools: ask_folder (passages from a whole folder; cite the file and page),          compare_files, pdf_pages (cite «صفحة N») and pdf_tables_to_excel (a new .xlsx). {}",
+         made unless the tool result says so. No tool sends files. Commands can be run only \
+         when a coding-tools note below says so; otherwise there is no tool to run commands. \
+         Document tools: ask_folder (passages from a whole folder; cite the file and page), \
+         compare_files, pdf_pages (cite «صفحة N») and pdf_tables_to_excel (a new .xlsx). {}",
             write::NOTE
         )
     } else {
-        "There is no tool to delete, move, change or send files."
+        "The PC tools are off, so there is no tool to run commands or to delete, move, change \
+         or send the user's files."
     };
     format!(
         "You can use tools: search_files (find files on this PC with InstaFind), read_file \

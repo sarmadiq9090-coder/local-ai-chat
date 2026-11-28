@@ -6,8 +6,9 @@
 //!   [`super::Ctx::tainted`]): `list_folder`, `find_files`.
 //! - Change (always a card, whatever the model says): `open_path`,
 //!   `create_folder`, `copy_path`, `move_path`, `rename_path`, `delete_path`
-//!   (Recycle Bin only), `launch_app` (a fixed list, [`APPS`]; there is no
-//!   shell or PowerShell tool and there never will be), `undo_last`.
+//!   (Recycle Bin only), `launch_app` (a fixed list, [`APPS`]; the PC tools
+//!   never run a shell: commands run only through `run_powershell`/`run_code`
+//!   in [`super::code`], behind their own switch and cards), `undo_last`.
 //! - `read_file` (in [`super::readfile`]) may then read any allowed path: with
 //!   no card inside the folders the user allowed, with a card elsewhere.
 //!

@@ -64,8 +64,7 @@ const UI_OUT: usize = 2_000;
 pub const CODE_MEMORY: usize = 1024 * 1024 * 1024;
 
 /// Added to the tools' system note when the coding tools are on.
-pub const NOTE: &str = "Coding tools are on (this replaces the line above that says there is no \
-     tool to run commands): code_search finds text or names in a folder's files; read_file reads \
+pub const NOTE: &str = "Coding tools are on, so commands can be run: code_search finds text or names in a folder's files; read_file reads \
      one; apply_patch changes a text file with a unified diff (read the file first; the context \
      and '-' lines must be its current text; the user sees the diff on a card and can undo it); \
      run_powershell runs one PowerShell command and returns its output; run_code tries a short \
