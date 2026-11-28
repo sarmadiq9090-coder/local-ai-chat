@@ -253,7 +253,7 @@ function renderSettingsSection({ form, draft, contribute } = {}) {
   contribute?.(() => ({ kiwi_tools: box.checked, kiwi_pc_tools: pcBox.checked }));
   const pcList = el("div", { class: "kt-folders" });
   const showFolders = (folders, last) => {
-    pcList.replaceChildren(
+    pcList.replaceChildren(...[
       el("p", { class: "kt-note" }, t(folders?.length ? "kt_folders" : "kt_folders_none")),
       folders?.length ? el("ul", {}, folders.map(f => el("li", {},
         el("code", { dir: "ltr" }, f), " ",
@@ -262,7 +262,8 @@ function renderSettingsSection({ form, draft, contribute } = {}) {
         } }, t("kt_folder_remove"))))) : null,
       last ? el("div", { class: "kt-actions" },
         el("span", { class: "kt-note", dir: "auto" }, t("kt_last_change", { op: opName(last.op) }), " ", el("code", { dir: "ltr" }, last.to || last.path || "")),
-        el("button", { class: "btn small", type: "button", onclick: e => undoLast(e.currentTarget) }, t("kt_undo"))) : null);
+        el("button", { class: "btn small", type: "button", onclick: e => undoLast(e.currentTarget) }, t("kt_undo"))) : null,
+    ].filter(c => c != null));
   };
   const status = el("div", { class: "kt-status", dir: "auto" });
   const showStatus = st => {
