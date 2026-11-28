@@ -498,6 +498,39 @@ character budget (`assistants::extract::pdf_pages`); a page that fails comes bac
                                                     // before the reply in later turns (`tool_messages`)
 ```
 
+## Memory «ذاكرة ليمون» and internet search «البحث في الإنترنت» — `/api/app/memory`, `/api/app/web/...`
+
+Code: `src/tools/memory/`, `src/tools/web/`, `src/server/routes/{memory,web}.rs`, UI `ui/features/memory/`.
+Settings: `memory_enabled` (default true; facts start empty), `web_search` (default false),
+`web_sources_off: string[]` (unticked sources; empty = all on).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/memory` | — | `{enabled, facts: Fact[]}` newest first. `Fact = {id, text, created: unix ms, conversation: string \| null}` |
+| POST | `/memory` | `{text}` | `Fact` (an equal fact returns the saved one); 400 `not_a_fact` (looks like instructions or a link), `bad_fact`, `memory_full` (100) |
+| PUT | `/memory/{id}` | `{text}` | `Fact`; 400 as POST; 404 `not_found` |
+| DELETE | `/memory/{id}` | — | `{ok, removed: Fact}`; 404 `not_found` |
+| DELETE | `/memory` | — | `{ok, removed: n}` («امسح الكل») |
+| GET | `/memory/prompt` | — | `{block}`: the system prompt block (≤ 1,500 chars, newest facts first, framed as data; `""` when off or empty). The UI appends it to the system prompt |
+| GET | `/web/sources` | — | `{enabled, sources: [{name, group: "knowledge"\|"code"\|"science", on}]}` |
+| POST | `/web/research/continue` | `{research_id, source?}` (the user's «أكمل البحث» / «ارجع إلى …» click) | `{ok, until: unix s \| null}` (`until` = when `source` is free again); allows exactly one more `research` round; 400 `web_off`, 404 `not_found` |
+
+Tools (with the Kiwi tools, sent only while their switch is on; `unknown_tool` otherwise):
+
+| Tool | Arguments | Card |
+|---|---|---|
+| `remember` | `fact` (3–300 chars, one line; instruction-like text and links refused) | always, with the exact text |
+| `forget` | `id` | always, with the fact's text |
+| `web_search` | `query`, `query_en?`, `source?` (`auto`, `wikipedia`, `wiktionary`, `wikidata`, `github`, `stackoverflow`, `scholar`), `lang?`, `site?` | when file text or the memory is in the turn (exact query, query_en and hosts) |
+| `fetch_url` | `url`: only a link from the user's last message or a result of this turn | same rule (exact URL) |
+| `research` | `question`, `question_en?`, `depth?` 1–3, `research_id?` (only after the user's button) | same rule; ≤ 25 requests and 90 s per round |
+
+Outbound hosts (from Rust, never the WebView): `ar/en.wikipedia.org`, `ar/en.wiktionary.org`, `www.wikidata.org`,
+`api.github.com`, `raw.githubusercontent.com`, `api.stackexchange.com`, `api.openalex.org`, `export.arxiv.org`, and
+for `fetch_url` the public host of a link the user gave or a search returned (public IPs only, robots.txt, ≤ 2 MB).
+User-Agent `Lemon (FastKiwi; https://fastkiwi.app)`. Results: `tool_result` events add `query`, `query_en`, `sources`,
+`results: [{title, url, source, agree?}]`, `url`, `title`, `fact`, `fact_id`, and for research `research_id, round,
+requests, read, sources_read, cooled: [{source, until, pending}], can_continue`. Cache: `<data dir>\web-cache` (24 h, ≤ 500 files).
 ## Voice chat — `/api/app/voice/...`
 
 Speech-to-text with the bundled whisper.cpp `whisper-server` (`src/voice`, pinned in

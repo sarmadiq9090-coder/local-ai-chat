@@ -34,7 +34,10 @@ const TOOL_NAMES = /^(search_files|read_file|amount_in_words|create_reminder|lis
 const PC_TOOLS = /^(list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last|ask_folder|compare_files|pdf_pages|pdf_tables_to_excel)$/;
 // Document tools (src/tools/docs) that only read; pdf_tables_to_excel writes a new file.
 const DOC_READ = /^(ask_folder|compare_files|pdf_pages)$/;
-const toolName = name => (TOOL_NAMES.test(name) ? t(`kt_tool_${name}`) : String(name || ""));
+// Tools of other features (e.g. features/memory): name → { name(), confirm(ev, signal) → Promise<bool>, step(s) → <li>, keep(ev) → fields }.
+const extraUI = new Map();
+export function registerToolUI(name, ui) { extraUI.set(name, ui); }
+const toolName = name => (TOOL_NAMES.test(name) ? t(`kt_tool_${name}`) : extraUI.get(name)?.name?.() ?? String(name || ""));
 // launch_app names (same list as tools::pc::APPS).
 const APP_NAMES = /^(calculator|notepad|paint|explorer|task_manager|settings|settings_(display|sound|bluetooth|network|wifi|battery|update|apps|language|date_time|privacy))$/;
 const appName = n => (APP_NAMES.test(n) ? t(`kt_app_${n}`) : String(n || ""));
@@ -118,7 +121,7 @@ const keep = ev => {
   for (const k of ["code", "message", "query", "count", "path", "truncated", "words", "title", "when", "to", "app", "op", "undoable", "recycle_bin", "journal_id"]) {
     if (ev[k] != null) out[k] = ev[k];
   }
-  return out;
+  return { ...out, ...extraUI.get(ev.name)?.keep?.(ev) };
 };
 
 /**
@@ -130,7 +133,7 @@ export async function* toolChat(payload, ai, signal) {
   const log = [];
   for await (const ev of api.toolsChatStream(payload, signal)) {
     if (ev.type === "tool_confirm") {
-      const ok = await confirmCard(ev, signal);
+      const ok = await (extraUI.get(ev.name)?.confirm ?? confirmCard)(ev, signal);
       try { await api.confirmTool(ev.confirm_id, ok); } catch { /* the turn ended meanwhile */ }
     } else if (ev.type === "tool_result") {
       log.push(keep(ev));
@@ -160,6 +163,8 @@ async function openFolder() {
 }
 
 function stepEl(s) {
+  const extra = extraUI.get(s.name)?.step;
+  if (extra) return extra(s);
   const name = toolName(s.name);
   if (!s.ok) {
     if (s.code === "instafind_missing") {

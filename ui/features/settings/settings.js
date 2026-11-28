@@ -51,6 +51,9 @@ export const DEFAULT_SETTINGS = {
   instafind_path: "",      // user-picked bahth.exe (features/tools)
   kiwi_pc_tools: false,    // «التحكم بالملفات» (features/tools)
   kiwi_allowed_folders: [], // folders read without a card (features/tools)
+  memory_enabled: true,    // «ذاكرة ليمون» (features/memory)
+  web_search: false,       // «البحث في الإنترنت» (features/memory)
+  web_sources_off: [],     // web sources the user unticked (features/memory)
 };
 
 const CTX_OPTIONS = [2048, 4096, 8192, 16384, 32768];
