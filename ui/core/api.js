@@ -83,6 +83,8 @@ export const listModels = engine => request("GET", `/api/app/engine/models${engi
 export const getCatalog = () => request("GET", "/api/app/engine/catalog");
 export const warmModel = model => request("POST", "/api/app/engine/warmup", { model });
 export const deleteModel = model => request("DELETE", "/api/app/engine/delete", { model });
+/** «دفتر ليمون»: old passages of a chat matching a question. → {excerpts:[{role,text}], mode}. */
+export const recall = (body, signal) => request("POST", "/api/app/recall", body, signal);
 
 /** Stream a chat completion. Yields ChatEvent objects ({type: "loading" | "content" | "reasoning" | "tool_calls" | "done", ...}). */
 export const chatStream = (payload, signal) => streamPost("/api/app/engine/chat", payload, signal);

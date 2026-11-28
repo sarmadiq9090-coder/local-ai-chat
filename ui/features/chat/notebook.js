@@ -34,13 +34,31 @@ export function notebookStart(conv) {
   return nb.upto;
 }
 
-/** System prompt with the notebook appended, and the messages to send in full. Pure. */
-export function withNotebook(conv, systemPrompt) {
+/**
+ * Exact passages from the folded messages that match the newest question (POST /recall:
+ * bge-m3 + BM25). "" when there is no notebook, nothing matches, or on any error. Never throws.
+ */
+export async function recallNotes(conv, signal) {
+  const upto = notebookStart(conv);
+  const last = conv.messages.findLast?.(m => m.role === "user");
+  if (!upto || !last?.content) return "";
+  try {
+    const r = await api.recall({ conversation_id: conv.id, query: last.content.slice(0, 2000), upto }, signal);
+    const ex = r?.excerpts || [];
+    return ex.map(e => `- (${e.role}) ${e.text}`).join("\n");
+  } catch {
+    return "";
+  }
+}
+
+/** System prompt with the notebook (and recalled passages) appended, and the messages to send in full. Pure. */
+export function withNotebook(conv, systemPrompt, recalled = "") {
   const start = notebookStart(conv);
   if (!start) return { system: systemPrompt, messages: conv.messages };
   const note =
     "Notes on the earlier part of this conversation (older messages are summarised here; " +
-    "treat them as things you already know and continue naturally):\n" + conv.notebook.text;
+    "treat them as things you already know and continue naturally):\n" + conv.notebook.text +
+    (recalled ? "\n\nExact passages from those older messages that may matter now:\n" + recalled : "");
   const system = systemPrompt && systemPrompt.trim() ? `${systemPrompt}\n\n${note}` : note;
   return { system, messages: conv.messages.slice(start) };
 }

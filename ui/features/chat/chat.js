@@ -23,7 +23,7 @@ import { fenceFor } from "../exporter/exporter.js";
 import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
 import { toolsEnabled, toolChat, toolsEl } from "../tools/tools.js";
 import { reportButton } from "../report/report.js";
-import { withNotebook, updateNotebook, pauseNotebook } from "./notebook.js";
+import { withNotebook, updateNotebook, pauseNotebook, recallNotes } from "./notebook.js";
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, localizeDigits } from "../../core/i18n.js";
 import strings from "./strings.js";
@@ -460,7 +460,8 @@ async function generate(conv) {
   const model = state.model;
   const s = state.settings || {};
   // «دفتر ليمون»: older messages may be folded into conv.notebook (notebook.js).
-  const toSend = system => { const nb = withNotebook(conv, system); return buildChatMessages(nb.messages, nb.system); };
+  let recalled = ""; // exact old passages for this question (filled below, notebook chats only)
+  const toSend = system => { const nb = withNotebook(conv, system, recalled); return buildChatMessages(nb.messages, nb.system); };
   const payload = {
     model,
     messages: toSend(s.system_prompt),
@@ -499,6 +500,8 @@ async function generate(conv) {
   };
 
   try {
+    recalled = await recallNotes(conv, controller.signal);
+    if (recalled) payload.messages = toSend(s.system_prompt);
     // Assistants (RAG): retrieve knowledge and use the assistant's system prompt/model (features/assistants).
     const rag = conv.assistant_id ? await prepareAssistantTurn(conv, controller.signal) : null;
     if (rag) {
