@@ -4,8 +4,14 @@ Text of the articles
   All articles are original text written for Lemon (Modern Standard Arabic) and
   covered by this project's licence. No sentence is copied or translated from
   support.microsoft.com, whose terms do not allow reuse, or from any other
-  Microsoft page. Every article is marked `unverified: true` until a reviewer has
-  followed its steps on Windows 11 and Windows 10 and has set `last_checked`.
+  Microsoft page. On 2026-11-28 every article's facts (menu paths, option names,
+  shortcuts, commands, error-code meanings, dates) were checked against Microsoft
+  Learn and support.microsoft.com pages, read only, and rewritten in our own
+  words; `checked_against` lists the pages and `last_checked` the date. An article
+  that could not be checked keeps `unverified: true` with a `todo` note. The
+  hands-on check on Windows 11 and Windows 10 (WP7 acceptance) is still to do.
+  tools/check_pack_overlap.py refuses any 8-word run shared with a reference
+  text (quoted «UI labels», `commands` and URLs are left out of the comparison).
 
 Facts checked against CC BY 4.0 documentation
   Source: MicrosoftDocs repositories on GitHub, licence CC BY 4.0

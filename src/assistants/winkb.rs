@@ -62,6 +62,8 @@ pub struct Article {
     pub last_checked: String,
     /// Not yet checked by hand on Windows: a reviewer must verify it.
     pub unverified: bool,
+    /// Pages the facts were checked against (required once verified).
+    pub checked_against: Vec<String>,
     /// Markdown after the front matter (starts with the `# title` line).
     pub body: String,
 }
@@ -132,6 +134,7 @@ pub fn parse_article(raw: &str) -> anyhow::Result<Article> {
             .context("missing last_checked")?
             .to_string(),
         unverified: get("unverified") == Some("true"),
+        checked_against: list("checked_against"),
         body: body.trim().to_string(),
         id,
     })
@@ -337,6 +340,14 @@ mod tests {
             assert!(a.body.contains("## الخطوات"), "{} has no steps", a.id);
             assert!(a.body.contains("## إذا لم"), "{}: no fallback step", a.id);
             assert_eq!(a.last_checked.len(), 10, "{}", a.id);
+            assert!(
+                a.unverified || !a.checked_against.is_empty(),
+                "{}: verified but no checked_against",
+                a.id
+            );
+            for u in &a.checked_against {
+                assert!(u.starts_with("https://"), "{}: bad source {u}", a.id);
+            }
             assert!(a.body.chars().count() < 2500, "{} is too long", a.id);
             if let Some(u) = &a.settings_uri {
                 assert!(
