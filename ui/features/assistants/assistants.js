@@ -27,7 +27,7 @@ import { $, el, iconButton, toast, openModal, confirmDialog } from "../../core/d
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, getLanguage, formatNumber, localizeDigits, parseNumber } from "../../core/i18n.js";
 import { closeMobileSidebar } from "../sidebar/sidebar.js";
-import { loadModels, modelInstalled, loadCaps, supportsThinking, fmtSize } from "../models/models.js";
+import { loadModels, modelInstalled, loadCaps, supportsThinking, fmtSize, currentEngine } from "../models/models.js";
 import { send } from "../chat/chat.js";
 import strings, { NOT_IN_KNOWLEDGE, REPLY_LANGUAGE } from "./strings.js";
 import { EMBED_CATALOG, findEmbed, describeEmbed, rateEmbed, DEFAULT_EMBED, arabicKey } from "./embed-catalog.js";
@@ -669,12 +669,14 @@ export function openEditor(a) {
   const pullText = el("div", { class: "asst-progress-text muted", dir: "ltr" });
   const pullBox = el("div", { class: "asst-progress", hidden: true }, pullBar, pullText);
   let pullCtl = null;
+  // Bundled engine: only the catalog's embedding model (bge-m3) can be downloaded from here.
+  const pullable = m => currentEngine() !== "llama" || /^bge-m3(\.gguf)?$/i.test(m);
   const renderEmbedState = () => {
     const m = embed.value.trim();
     const ok = m && modelInstalled(m);
     embedState.className = "asst-embed-state " + (ok ? "ok" : "missing");
     embedState.textContent = ok ? t("asst_embedInstalled") : t("asst_embedMissing");
-    pullBtn.hidden = ok || !m || !!pullCtl;
+    pullBtn.hidden = ok || !m || !!pullCtl || !pullable(m);
   };
   embed.addEventListener("input", renderEmbedState);
 
@@ -697,7 +699,7 @@ export function openEditor(a) {
     const typed = embed.value.trim();
     const cg = chatGb();
     embedSel.replaceChildren(
-      ...EMBED_CATALOG.map(m => {
+      ...EMBED_CATALOG.filter(m => currentEngine() !== "llama" || m.name === "bge-m3").map(m => {
         const r = rateEmbed(m, sysInfo, cg);
         return el("option", { value: m.name }, [
           m.recommended ? `★ ${m.name}` : m.name,
@@ -767,7 +769,7 @@ export function openEditor(a) {
     setBar(pullBar, 0);
     pullText.textContent = t("asst_pulling");
     try {
-      for await (const p of api.pullModel(m, pullCtl.signal)) {
+      for await (const p of (currentEngine() === "llama" ? api.pullCatalog("bge-m3", pullCtl.signal) : api.pullModel(m, pullCtl.signal))) {
         let text = p.status || "";
         if (p.total) {
           const pct = Math.min(100, ((p.completed || 0) / p.total) * 100);

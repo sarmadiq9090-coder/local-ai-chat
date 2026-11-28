@@ -57,8 +57,20 @@ export const chatModels = () => state.models.filter(isChatModel);
 /** Does the given model support a thinking switch? */
 export const supportsThinking = name => (state.caps[name] || []).includes("thinking");
 
-/** Is `name` installed? A tag-less name also matches its ":latest" tag (Ollama). */
-export const modelInstalled = name => !!name && state.models.some(m => m.name === name || m.name === `${name}:latest`);
+/**
+ * Is `name` installed? A tag-less name also matches its ":latest" tag (Ollama). With the bundled
+ * engine models are .gguf files: "bge-m3" also matches the embedding model file "bge-m3-Q8_0.gguf".
+ */
+export function modelInstalled(name) {
+  if (!name) return false;
+  if (state.models.some(m => m.name === name || m.name === `${name}:latest`)) return true;
+  if (currentEngine() !== "llama") return false;
+  const base = String(name).replace(/\.gguf$/i, "").toLowerCase();
+  return state.models.some(m => {
+    const n = m.name.replace(/\.gguf$/i, "").toLowerCase();
+    return n === base || (!isChatModel(m) && n.startsWith(base));
+  });
+}
 
 /** Capabilities of `name` (from the model list); [] if unknown. Kept async for callers. */
 export async function loadCaps(name) {

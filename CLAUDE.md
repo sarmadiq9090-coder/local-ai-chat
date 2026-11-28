@@ -102,7 +102,9 @@ src/
                       sse.rs, tests.rs; catalog.rs (pinned HF models, tiers, STORE_MODE),
                       download.rs (Range resume, free-space check, SHA-256 before rename)
   update.rs           auto-update from GitHub Releases (check, download + sha256 verify, exe swap)
-  assistants/         custom assistants + knowledge base (RAG): extract, chunk, embed, index, types
+  assistants/         custom assistants + knowledge base (RAG): extract, chunk, embed + llm (via the Engine
+                      trait, Backend = active engine), bm25 + index (hybrid retrieval, RRF), types;
+                      normalize.rs = InstaFind's normaliser, vendored in vendor/fk-normalize (see SOURCE)
   server/
     mod.rs            AppState + router assembly (/api/app, static UI)
     assets.rs         embedded ui/ files
@@ -111,6 +113,7 @@ src/
       mod.rs          merges one router per feature (one `mod` + one `.merge` line each)
       status.rs settings.rs conversations.rs export.rs system.rs assistants.rs update.rs
       engine.rs       /api/app/engine/{status,models,catalog,pull,delete,chat,unload} (llama or Ollama)
+vendor/fk-<name>/      files copied from other FastKiwi apps, each with SOURCE (origin commit + sha256)
 engine/PIN.toml       pinned llama.cpp build (URLs, sizes, SHA-256, shipped files); fetched at build
                       time by tools/fetch_engine.py, never at run time
 tools/check_catalog.py read-only weekly check of the model catalog pins against the HF API
