@@ -15,6 +15,7 @@ mod crash;
 mod engine;
 mod export;
 mod memory;
+mod imagegen;
 mod more_from;
 mod notices;
 mod online;
@@ -55,4 +56,5 @@ pub fn router() -> Router<AppState> {
         .merge(screen::router())
         .merge(memory::router())
         .merge(web::router())
+        .merge(imagegen::router())
 }

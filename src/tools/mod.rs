@@ -83,6 +83,8 @@ pub enum Tool {
     WebSearch,
     FetchUrl,
     Research,
+    /// `crate::imagegen::tool` (offered only when image generation is ready).
+    GenerateImage,
 }
 
 impl Tool {
@@ -153,6 +155,7 @@ impl Tool {
             Tool::WebSearch => "web_search",
             Tool::FetchUrl => "fetch_url",
             Tool::Research => "research",
+            Tool::GenerateImage => crate::imagegen::tool::NAME,
         }
     }
 
@@ -165,6 +168,7 @@ impl Tool {
             .chain(screen::TOOLS)
             .chain(memory::TOOLS)
             .chain(web::TOOLS)
+            .chain([Tool::GenerateImage])
             .find(|t| t.name() == name)
     }
 
@@ -195,6 +199,7 @@ impl Tool {
             t if screen::is_screen(t) => screen::description(t),
             t if memory::is_memory(t) => memory::description(t),
             t if web::is_web(t) => web::description(t),
+            Tool::GenerateImage => crate::imagegen::tool::DESCRIPTION,
             t => pc::description(t),
         }
     }
@@ -251,6 +256,7 @@ impl Tool {
             t if screen::is_screen(t) => screen::schema(t),
             t if memory::is_memory(t) => memory::schema(t),
             t if web::is_web(t) => web::schema(t),
+            Tool::GenerateImage => crate::imagegen::tool::schema(),
             t => pc::schema(t),
         }
     }
@@ -739,7 +745,10 @@ pub async fn run_turn(
     for round in 0..=max_rounds {
         req.tools = (round < max_rounds).then(|| {
             let defs = docs::with_docs(turn_definitions(ctx.pc.is_some()), ctx.pc.is_some());
-            memory::with_extra(screen::with_screen(defs, on_screen), ext.as_ref())
+            crate::imagegen::tool::with_tool(memory::with_extra(
+                screen::with_screen(defs, on_screen),
+                ext.as_ref(),
+            ))
         });
         let mut stream = engine.chat_stream(req.clone()).await?;
         let mut text = String::new();
@@ -829,6 +838,7 @@ async fn execute_with(
     let result = check(call).and_then(|(t, a)| {
         if ((t.is_pc() || docs::is_docs(t) || t.is_write()) && ctx.pc.is_none())
             || (screen::is_screen(t) && !screen::active(&ctx.conversation_id))
+            || (t == Tool::GenerateImage && !crate::imagegen::tool::ready())
         {
             Err(ToolError::new(
                 "unknown_tool",
@@ -863,6 +873,7 @@ async fn execute_with(
         t if screen::is_screen(t) => screen::run(t, ctx, &args).await,
         t if memory::is_memory(t) => memory::run(t, ctx, &args).await,
         t if web::is_web(t) => web::run(t, ctx, &args).await,
+        Tool::GenerateImage => crate::imagegen::tool::run(ctx, llm, &args).await,
         t => match &ctx.pc {
             Some(p) => pc::run(t, ctx, p, &args).await,
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),

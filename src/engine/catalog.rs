@@ -34,6 +34,9 @@ pub enum Kind {
     Embed,
     /// Speech-to-text model for voice chat (whisper.cpp `.bin`, run by `crate::voice`).
     Speech,
+    /// Image model (stable-diffusion.cpp, run by `crate::imagegen`); only in
+    /// [`IMAGE_CATALOG`], downloaded to `models\images\` so chat lists never see it.
+    Image,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -410,6 +413,38 @@ pub const CATALOG: &[CatalogEntry] = &[
         desc: Text {
             ar: "تحويل الكلام إلى نص للأجهزة الضعيفة: سريع جدًا، لكن دقة العربية أقل بوضوح. لا يصلح للمحادثة.",
             en: "Speech to text for slower PCs: very fast, but Arabic accuracy is clearly lower. Not for chat.",
+        },
+    },
+];
+
+/// Image models (`crate::imagegen`), kept out of [`CATALOG`] so the chat model
+/// lists and downloads never show them. Checked against the HF API on 2026-11-28.
+pub const IMAGE_CATALOG: &[CatalogEntry] = &[
+    CatalogEntry {
+        id: "sd-turbo",
+        name: "SD-Turbo",
+        kind: Kind::Image,
+        repo: "Green-Sky/SD-Turbo-GGUF",
+        revision: "19a31586d02d64a73b4419bc193b3ecfaf38e1f0",
+        model: CatalogFile {
+            file: "sd_turbo-f16-q8_0.gguf",
+            size: 2_023_745_376,
+            sha256: "d50be7655f0a554cf8041c145d88b210bd5f3c545423119dee62ae08cae51580",
+        },
+        mmproj: None,
+        params: "865M",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        // Its text encoder reads English only: Arabic descriptions are translated first.
+        arabic: "weak",
+        licence: "Stability AI Community License",
+        licence_url: "https://huggingface.co/stabilityai/sd-turbo/blob/main/LICENSE.md",
+        desc: Text {
+            ar: "نموذج رسم صغير وسريع (\u{2066}512×512\u{2069}): صورة في ثوانٍ مع كرت شاشة. يفهم الوصف بالإنجليزية، ويُترجَم الوصف العربي تلقائيًا.",
+            en: "A small, fast image model (512×512): an image in seconds with a graphics card. It reads English; Arabic descriptions are translated first.",
         },
     },
 ];
