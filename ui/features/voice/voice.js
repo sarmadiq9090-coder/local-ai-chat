@@ -98,7 +98,7 @@ function speak(content, btn) {
     const a = count(text, ARABIC), l = count(text, LATIN);
     return { text, arabic: a >= l, voice: a >= l ? ar || (l ? en : null) : en || (a ? ar : null) };
   });
-  if (parts.some(p => p.arabic) && !ar) showArabicHint();
+  if (parts.some(p => p.arabic) && !ar && speechSynthesis.getVoices().length) showArabicHint(); // empty = not loaded yet
   const queue = parts.filter(p => p.voice);
   if (!queue.length) { toast(t("voice_nothingToRead")); return Promise.resolve(); }
   const job = { btn, cancelled: false, utterances: [] };
@@ -216,7 +216,8 @@ async function record() {
       let sum = 0;
       for (const x of data) sum += x * x;
       const rms = Math.sqrt(sum / data.length);
-      if (frames++ < 25) floor = Math.max(floor, rms); // the first ~200 ms: room noise
+      // The first ~200 ms set the room noise, capped: the user may already be talking (hold-to-talk).
+      if (frames++ < 25) floor = Math.min(Math.max(floor, rms), 0.02);
       const loud = rms > Math.max(0.015, floor * 2.5);
       if (loud) { voicedMs += ms; quietMs = 0; } else quietMs += ms;
       if (holding) return; // hold-to-talk: the release ends it
