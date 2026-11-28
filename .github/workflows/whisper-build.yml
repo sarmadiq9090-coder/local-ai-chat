@@ -1,0 +1,136 @@
+name: whisper-build
+
+# Builds Lemon's speech engine: whisper.cpp at the commit pinned in
+# engine/WHISPER_PIN.toml, with the Vulkan GPU backend (NVIDIA, AMD and Intel
+# cards through their normal drivers) and every x64 CPU backend variant as the
+# fallback, all loaded at run time (GGML_BACKEND_DL). Linked against the STATIC
+# Visual C++ runtime (/MT) and without OpenMP, so it needs no redistributable;
+# the job fails if any file imports VCRUNTIME/MSVCP/VCOMP or the UCRT DLLs.
+# Without a Vulkan driver (or vulkan-1.dll) ggml skips ggml-vulkan.dll and runs
+# on the CPU.
+#
+# Output: artifact `whisper-vulkan-x64` = whisper-b5907-vulkan-x64.zip (flat:
+# the files in WHISPER_PIN.toml [builds.vulkan-x64].ship, LICENSE, BUILD-INFO.txt)
+# plus its .sha256. Copy the size and digest into [builds.vulkan-x64] and fetch it
+# with `python -I tools/fetch_whisper.py --build vulkan-x64 --zip <zip>`.
+#
+# Run by hand only (Actions > whisper-build > Run workflow). Every `uses:` is
+# pinned to a full commit SHA; the Vulkan SDK installer is pinned by version and
+# SHA-256 (LunarG's signed installer, free; the runner is admin, so the
+# unattended install works there).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whisper-build
+  cancel-in-progress: false
+
+env:
+  WHISPER_BUILD: b5907
+  WHISPER_COMMIT: 5eaee0cc9024eb9e9a99469199920c8b7f5cb9ec
+  VULKAN_VERSION: 1.4.363.1
+  VULKAN_SHA256: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Fetch whisper.cpp at the pinned commit
+        shell: pwsh
+        run: |
+          git init src
+          git -C src remote add origin https://github.com/ggml-org/whisper.cpp
+          git -C src fetch --depth 1 origin $env:WHISPER_COMMIT
+          git -C src checkout --detach FETCH_HEAD
+          $head = git -C src rev-parse HEAD
+          if ($head -ne $env:WHISPER_COMMIT) { throw "got $head, expected $env:WHISPER_COMMIT" }
+
+      - name: Install the Vulkan SDK (LunarG, pinned)
+        shell: pwsh
+        run: |
+          $exe = "$env:RUNNER_TEMP\vulkansdk.exe"
+          $url = "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+          curl.exe -fsSL --retry 3 -o $exe $url
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          if ($sha -ne $env:VULKAN_SHA256) { throw "Vulkan SDK sha256 $sha != pinned $env:VULKAN_SHA256" }
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'LunarG') { throw "bad signature: $($sig.Status)" }
+          $root = "C:\VulkanSDK\$env:VULKAN_VERSION"
+          $p = Start-Process $exe -Wait -PassThru -ArgumentList '--root', $root, '--accept-licenses', '--default-answer', '--confirm-command', 'install', 'copy_only=1'
+          if ($p.ExitCode -ne 0) { throw "Vulkan SDK install failed: $($p.ExitCode)" }
+          if (-not (Test-Path "$root\Bin\glslc.exe")) { throw "glslc.exe missing" }
+          "VULKAN_SDK=$root" >> $env:GITHUB_ENV
+          "$root\Bin" >> $env:GITHUB_PATH
+
+      - name: Configure and build (MSVC, static runtime, Vulkan + all CPU variants)
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S src -B build -G Ninja ^
+            -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded ^
+            -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF ^
+            -DGGML_OPENMP=OFF -DGGML_VULKAN=ON ^
+            -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF || exit /b 1
+          rem All targets: the backends are run-time modules, not dependencies of whisper-server.
+          cmake --build build -j %NUMBER_OF_PROCESSORS% || exit /b 1
+
+      - name: Check that nothing needs the Visual C++ redistributable
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
+          set BAD=0
+          for %%f in (build\bin\whisper-server.exe build\bin\*.dll) do (
+            echo == %%~nxf
+            dumpbin /nologo /dependents %%f | findstr /i "\.dll"
+            dumpbin /nologo /dependents %%f | findstr /i "vcruntime msvcp vcomp api-ms-win-crt ucrtbase" && set BAD=1
+          )
+          if %BAD%==1 (echo a file imports the dynamic C/C++ runtime & exit /b 1)
+          rem The last findstr found nothing (errorlevel 1): that is the clean case.
+          exit /b 0
+
+      - name: Smoke test (whisper-server --help runs; its import DLLs load without the redistributable)
+        shell: pwsh
+        run: |
+          $p = Start-Process build\bin\whisper-server.exe -PassThru -ArgumentList '--help' -RedirectStandardError help.txt -RedirectStandardOutput out.txt -Wait
+          if (-not (Select-String -Path help.txt, out.txt -Pattern '--device' -Quiet)) { throw "whisper-server --help did not run" }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ship = @(
+            'whisper-server.exe', 'whisper.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-vulkan.dll',
+            'ggml-cpu-x64.dll', 'ggml-cpu-sse42.dll', 'ggml-cpu-sandybridge.dll', 'ggml-cpu-haswell.dll',
+            'ggml-cpu-skylakex.dll', 'ggml-cpu-icelake.dll', 'ggml-cpu-alderlake.dll',
+            'ggml-cpu-cannonlake.dll', 'ggml-cpu-cascadelake.dll'
+          )
+          New-Item -ItemType Directory out | Out-Null
+          foreach ($f in $ship) { Copy-Item "build\bin\$f" out\ -ErrorAction Stop }
+          Copy-Item src\LICENSE out\LICENSE
+          @(
+            "whisper.cpp $env:WHISPER_BUILD commit $env:WHISPER_COMMIT",
+            "Vulkan SDK $env:VULKAN_VERSION (sha256 $env:VULKAN_SHA256)",
+            "MSVC static runtime (/MT), GGML_OPENMP=OFF, GGML_BACKEND_DL=ON, GGML_CPU_ALL_VARIANTS=ON, GGML_VULKAN=ON",
+            "workflow run $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          ) | Set-Content out\BUILD-INFO.txt -Encoding utf8
+          $zip = "whisper-$env:WHISPER_BUILD-vulkan-x64.zip"
+          Compress-Archive -Path out\* -DestinationPath $zip
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$sha  $zip" | Set-Content "$zip.sha256" -Encoding ascii
+          "size $((Get-Item $zip).Length) sha256 $sha" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: whisper-vulkan-x64
+          path: |
+            whisper-*-vulkan-x64.zip
+            whisper-*-vulkan-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 90

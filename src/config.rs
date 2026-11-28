@@ -124,6 +124,9 @@ pub struct Settings {
     pub web_search: bool,
     /// Web sources the user unticked (names from `tools::web::sources`); empty = all on.
     pub web_sources_off: Vec<String>,
+    /// Voice chat's speech-to-text model: "auto" (by hardware, `voice::auto_tier`,
+    /// default) or a speech catalog id. Unknown values become "auto".
+    pub voice_model: String,
     /// Not stored: true while settings.json holds no `language` (the first-run
     /// default is in use). GET /settings reports it so the UI can keep the language
     /// an existing user already had; any save stores `language` and clears it.
@@ -165,6 +168,7 @@ impl Default for Settings {
             memory_enabled: true,
             web_search: false,
             web_sources_off: Vec::new(),
+            voice_model: "auto".into(),
             language_unsaved: false,
             engine_unsaved: false,
         }
@@ -387,6 +391,9 @@ impl Settings {
         self.web_sources_off.retain(|n| {
             crate::tools::web::sources::Source::by_name(n).is_some() && seen_src.insert(n.clone())
         });
+        if !crate::voice::is_model_setting(&self.voice_model) {
+            self.voice_model = "auto".into();
+        }
         // Keep the built-in prompt in the UI language; never touch a custom one.
         let (own, other) = if self.language == "en" {
             (DEFAULT_PROMPT_EN, DEFAULT_PROMPT_AR)

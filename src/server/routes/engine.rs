@@ -308,7 +308,7 @@ async fn catalog_list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
             v["installed"] = json!(have.is_some());
             v["source"] = json!(have.map(|m| m.source));
             // voice: the speech model is not a .gguf, so the engine's list never has it.
-            if e.kind == catalog::Kind::Speech && crate::voice::model_path(&s.paths).is_some() {
+            if e.kind == catalog::Kind::Speech && crate::voice::entry_path(&s.paths, e).is_some() {
                 v["installed"] = json!(true);
                 v["source"] = json!(ModelSource::User);
             }

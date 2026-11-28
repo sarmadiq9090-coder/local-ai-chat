@@ -55,6 +55,7 @@ export const DEFAULT_SETTINGS = {
   memory_enabled: true,    // «ذاكرة ليمون» (features/memory)
   web_search: false,       // «البحث في الإنترنت» (features/memory)
   web_sources_off: [],     // web sources the user unticked (features/memory)
+  voice_model: "auto",     // speech-to-text model: "auto" or a speech catalog id (features/voice)
 };
 
 const CTX_OPTIONS = [2048, 4096, 8192, 16384, 32768];

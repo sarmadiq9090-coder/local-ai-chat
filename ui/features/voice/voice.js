@@ -2,19 +2,28 @@
 //  • read aloud: a speaker button on every assistant reply (Web Speech `speechSynthesis`
 //    with the Windows voices installed on this PC; local voices only, never online ones);
 //    each paragraph gets an Arabic or English voice by its script;
-//  • speech-to-text: the mic button records (getUserMedia + AudioWorklet at 16 kHz),
-//    stops on silence (RMS), encodes a 16 kHz mono WAV and sends it to
-//    POST /api/app/voice/transcribe (whisper.cpp, docs/API.md); the text goes into the composer;
+//  • speech-to-text: the mic button records (getUserMedia + AudioWorklet at 16 kHz) and
+//    stops on silence (RMS). While the user talks, the utterance is cut at short pauses
+//    (segments.js) and each piece is sent at once as a 16 kHz mono WAV to
+//    POST /api/app/voice/transcribe (whisper.cpp, docs/API.md) with the text so far as
+//    `prompt` and the first piece's language, so after the last word only the last
+//    short piece is left to decode;
+//  • dictation into any text field: the composer's mic, a mic in the sidebar search box,
+//    or Ctrl+Shift+Space / F9 for whichever text box has focus (Esc cancels); the text
+//    goes in at the caret and an `input` event lets the field react (search filters live);
 //  • «محادثة صوتية»: listen → send → read the reply aloud → listen again, until Esc,
-//    the button, silence or an error/stopped reply.
+//    the button, silence or an error/stopped reply;
+//  • Settings: a «تحويل الكلام إلى نص» section picks the speech model (auto by hardware).
 // Cross-feature deps: chat/chat.js send() (the turn), models/models.js openModelManager()
-// and fmtSize(). Buttons are added to chat's DOM (#box .box-row, .msg.ai .actions) from here.
+// and fmtSize(), settings "settings-open" (contribute). Buttons are added to chat's DOM
+// (#box .box-row, .msg.ai .actions) and the sidebar search box (#search) from here.
 
 import { on, state } from "../../core/state.js";
 import { $, el, openModal, toast } from "../../core/dom.js";
 import { getLanguage, registerStrings, t } from "../../core/i18n.js";
 import { send } from "../chat/chat.js";
 import { fmtSize, openModelManager } from "../models/models.js";
+import { Segmenter, insertAt, isNoise, joinSegments } from "./segments.js";
 import strings from "./strings.js";
 
 registerStrings("voice", strings);
@@ -36,9 +45,11 @@ const HOLD_MS = 400;       // a longer press is hold-to-talk
 const AR_HINT_KEY = "voice.arHintShown";
 
 let micBtn, modeBtn, statusEl;
+const fieldMics = [];   // { btn, field }: mics next to other text fields (sidebar search)
 let voiceStatus = null; // GET /api/app/voice/status
 let voiceMode = false;
 let rec = null;         // the running recording
+let recField = null;    // the field the running dictation writes into
 let speaking = null;    // { btn, cancelled }
 let transcribing = false;
 let cancels = 0;       // bumped by stopVoiceMode: a recording still starting up must not begin
@@ -176,8 +187,12 @@ function encodeWav(samples) {
   return new Blob([buf], { type: "audio/wav" });
 }
 
-/** Record one utterance; resolves to a WAV Blob, or null when nobody spoke (or it was cancelled). */
-async function record() {
+/**
+ * Record one utterance. Pieces cut at short pauses go to `onPiece(samples)` while the
+ * user is still talking. Resolves to `{ last, pieces, cancelled }`: `last` = the final
+ * piece's samples (null when it holds no speech), `pieces` = how many went to onPiece.
+ */
+async function record(onPiece) {
   const ticket = cancels;
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   const ctx = new AudioContext({ sampleRate: RATE });
@@ -188,12 +203,22 @@ async function record() {
   if (ticket !== cancels) { // stopped while the microphone was opening
     stream.getTracks().forEach(tr => tr.stop());
     ctx.close();
-    return null;
+    return { last: null, pieces: 0, cancelled: true };
   }
-  const chunks = [];
-  let floor = 0, frames = 0, voicedMs = 0, quietMs = 0, totalMs = 0;
+  let buf = new Float32Array(RATE * 8), len = 0;
+  const append = d => {
+    if (len + d.length > buf.length) {
+      const b = new Float32Array(Math.max(buf.length * 2, len + d.length));
+      b.set(buf.subarray(0, len));
+      buf = b;
+    }
+    buf.set(d, len);
+    len += d.length;
+  };
+  const seg = new Segmenter(RATE);
+  let floor = 0, frames = 0, voicedMs = 0, quietMs = 0, totalMs = 0, pieces = 0;
   return new Promise(resolve => {
-    const done = keep => {
+    const done = (keep, cancelled = false) => {
       if (!rec || rec.done) return;
       rec.done = true;
       node.port.onmessage = null;
@@ -202,15 +227,13 @@ async function record() {
       ctx.close();
       rec = null;
       setMic();
-      const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
-      let at = 0;
-      for (const c of chunks) { all.set(c, at); at += c.length; }
-      resolve(keep && voicedMs >= MIN_SPEECH_MS ? encodeWav(all) : null);
+      const p = keep && voicedMs >= MIN_SPEECH_MS ? seg.finish(len) : null;
+      resolve({ last: p ? buf.slice(p.start, p.end) : null, pieces, cancelled });
     };
-    rec = { stop: () => done(true), cancel: () => done(false) };
+    rec = { stop: () => done(true), cancel: () => done(false, true) };
     setMic();
     node.port.onmessage = ({ data }) => {
-      chunks.push(data);
+      append(data);
       const ms = (data.length / RATE) * 1000;
       totalMs += ms;
       let sum = 0;
@@ -220,6 +243,8 @@ async function record() {
       if (frames++ < 25) floor = Math.min(Math.max(floor, rms), 0.02);
       const loud = rms > Math.max(0.015, floor * 2.5);
       if (loud) { voicedMs += ms; quietMs = 0; } else quietMs += ms;
+      const piece = seg.push(data.length, loud);
+      if (piece) { pieces++; onPiece(buf.slice(piece.start, piece.end)); }
       if (holding) return; // hold-to-talk: the release ends it
       if ((voicedMs >= MIN_SPEECH_MS && quietMs >= SILENCE_MS) || totalMs >= MAX_MS) done(true);
       else if (!voicedMs && totalMs >= NO_SPEECH_MS) done(false);
@@ -227,39 +252,65 @@ async function record() {
   });
 }
 
-async function transcribe(wav) {
-  transcribing = true;
-  setStatus("voice_transcribing");
-  setMic();
-  try {
-    const res = await fetch(`/api/app/voice/transcribe?lang=${getLanguage()}`, { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(j.error || `HTTP ${res.status}`), { code: j.code });
-    const text = (j.text || "").trim();
-    // whisper writes [BLANK_AUDIO], (music)… for noise: not speech.
-    if (/^[[(（].*[\])）]$/.test(text) || !/[\p{L}\p{N}]/u.test(text)) return "";
-    return text;
-  } finally {
-    transcribing = false;
-    setStatus(null);
-    setMic();
+/** POST one WAV; `{ text, language }` ("" for noise). */
+async function transcribeWav(wav, { prompt = "", language = "" } = {}) {
+  const q = new URLSearchParams({ lang: getLanguage() });
+  if (prompt) q.set("prompt", prompt);
+  if (language) q.set("language", language);
+  const res = await fetch(`/api/app/voice/transcribe?${q}`, { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(j.error || `HTTP ${res.status}`), { code: j.code });
+  // whisper writes [BLANK_AUDIO], (music)… for noise: not speech.
+  const text = (j.text || "").trim();
+  return { text: isNoise(text) ? "" : text, language: j.language || "" };
+}
+
+/** The pieces of one utterance, transcribed one after another as they arrive. */
+class Stream {
+  constructor() { this.texts = []; this.lang = ""; this.chain = Promise.resolve(); this.error = null; this.dropped = false; }
+  add(samples) {
+    this.chain = this.chain.then(async () => {
+      if (this.error || this.dropped) return;
+      try {
+        // The text so far is whisper's context; later pieces keep the first one's language.
+        const r = await transcribeWav(encodeWav(samples), { prompt: joinSegments(this.texts), language: this.lang });
+        if (!this.lang && (r.language === "arabic" || r.language === "english")) this.lang = r.language;
+        this.texts.push(r.text);
+      } catch (e) { this.error = e; }
+    });
+  }
+  async result() {
+    await this.chain;
+    if (this.error) throw this.error;
+    return joinSegments(this.texts);
   }
 }
 
-/** Listen once: record → transcribe. Returns the text ("" = nothing heard), or null after an error. */
+/** Listen once: record (pieces transcribed meanwhile) → the rest. Returns the text
+ *  ("" = nothing heard), or null after an error or a cancel. */
 async function listen() {
   if (!(await ready())) return null;
   setStatus("voice_listening");
-  let wav;
-  try { wav = await record(); } catch (e) {
+  const stream = new Stream();
+  let r;
+  try { r = await record(samples => stream.add(samples)); } catch (e) {
     console.error(e);
     setStatus(null);
     showError(e.name === "NotAllowedError" || e.name === "NotFoundError" ? "mic" : e);
     return null;
   }
   setStatus(null);
-  if (!wav) return "";
-  try { return await transcribe(wav); } catch (e) { showError(e); return null; }
+  if (r.cancelled) { stream.dropped = true; return null; }
+  if (r.last) stream.add(r.last);
+  if (!r.pieces && !r.last) return "";
+  transcribing = true;
+  setStatus("voice_transcribing");
+  setMic();
+  try { return await stream.result(); } catch (e) { showError(e); return null; } finally {
+    transcribing = false;
+    setStatus(null);
+    setMic();
+  }
 }
 
 function showError(e) {
@@ -269,34 +320,54 @@ function showError(e) {
   else toast(t("voice_failed", { error: e.message }), "error", 8000);
 }
 
+const modelName = id => voiceStatus?.models?.find(m => m.id === id)?.name || id;
+
 /** Speech-to-text available? Otherwise explain (engine missing) or offer the model download. */
 async function ready() {
-  try { voiceStatus = await (await fetch("/api/app/voice/status")).json(); } catch { /* keep the last one */ }
+  await refreshStatus();
   if (!voiceStatus) return false;
   if (!voiceStatus.engine) { toast(t("voice_engineMissing"), "error", 8000); return false; }
   if (!voiceStatus.model) {
-    notice(t("voice_modelTitle"), el("p", { dir: "auto" }, t("voice_modelText", { size: fmtSize(voiceStatus.model_size) })),
+    notice(t("voice_modelTitle"), el("p", { dir: "auto" }, t("voice_modelText", { name: modelName(voiceStatus.model_id), size: fmtSize(voiceStatus.model_size) })),
       { label: t("voice_openModels"), run: openModelManager });
     return false;
   }
   return true;
 }
 
+async function refreshStatus() {
+  try { voiceStatus = await (await fetch("/api/app/voice/status")).json(); } catch { /* keep the last one */ }
+}
+
 // ---------- dictation and voice mode ----------
 
-/** Mic button in normal mode: the transcript goes into the composer (the user sends it). */
-async function dictate() {
-  const text = await listen();
+/** A text box dictation can write into (not passwords, not read-only). */
+function textField(node) {
+  if (!node || node.disabled || node.readOnly) return null;
+  if (node.tagName === "TEXTAREA") return node;
+  if (node.tagName === "INPUT" && (node.type === "text" || node.type === "search")) return node;
+  return null;
+}
+
+/** Record and put the transcript into `field` at its caret (the user sends it). */
+async function dictate(field = $("#input")) {
+  if (rec || recField || transcribing || voiceMode || !field) return;
+  recField = field;
+  let text;
+  try { text = await listen(); } finally { recField = null; setMic(); }
   if (text === "") toast(t("voice_nothingHeard"));
-  if (!text) return;
-  const input = $("#input");
-  input.value = input.value.trim() ? `${input.value.trimEnd()} ${text}` : text;
-  input.dispatchEvent(new Event("input")); // chat: grow the box, enable Send
-  input.focus();
+  if (!text || !field.isConnected) return;
+  if (field.type === "search") text = text.replace(/[.!?؟،,]+$/u, ""); // a query, not a sentence
+  const at = field.selectionStart ?? field.value.length;
+  const r = insertAt(field.value, at, field.selectionEnd ?? at, text);
+  field.value = r.value;
+  field.focus();
+  field.setSelectionRange?.(r.caret, r.caret);
+  field.dispatchEvent(new Event("input", { bubbles: true })); // chat: grow the box; search: filter
 }
 
 async function startVoiceMode() {
-  if (voiceMode || !(await ready())) return;
+  if (voiceMode || rec || !(await ready())) return;
   voiceMode = true;
   setMode();
   while (voiceMode) {
@@ -328,17 +399,41 @@ function stopVoiceMode() {
   return was;
 }
 
+/** Ctrl+Shift+Space or F9: start/stop dictation into the focused text box (else the
+ *  composer). Esc while recording cancels it before anything else (a dialog stays open). */
+function onKey(e) {
+  if (e.key === "Escape" && rec) {
+    e.preventDefault();
+    e.stopPropagation();
+    stopVoiceMode();
+    return;
+  }
+  const plain = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
+  const combo = (e.ctrlKey && e.shiftKey && !e.altKey && e.code === "Space") || (e.key === "F9" && plain);
+  if (!combo) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  if (rec) rec.stop();
+  else if (recField && !transcribing) stopVoiceMode(); // a second press while the mic opens: cancel
+  else if (!transcribing && !voiceMode) dictate(textField(document.activeElement) || $("#input"));
+}
+
 // ---------- buttons ----------
 
+function setMicButton(btn, on, idle) {
+  btn.innerHTML = on ? ICON.wave : ICON.mic;
+  btn.title = t(on ? "voice_micStop" : idle);
+  btn.setAttribute("aria-label", btn.title);
+  btn.classList.toggle("voice-rec", on);
+  btn.classList.toggle("voice-busy", transcribing);
+  btn.disabled = transcribing;
+}
+
 function setMic() {
-  if (!micBtn) return;
-  const on = !!rec;
-  micBtn.innerHTML = on ? ICON.wave : ICON.mic;
-  micBtn.title = t(on ? "voice_micStop" : "voice_mic");
-  micBtn.setAttribute("aria-label", micBtn.title);
-  micBtn.classList.toggle("voice-rec", on);
-  micBtn.classList.toggle("voice-busy", transcribing);
-  micBtn.disabled = transcribing;
+  // The composer's mic shows every recording except one into a field with its own mic.
+  const own = fieldMics.find(m => m.field === recField);
+  if (micBtn) setMicButton(micBtn, !!rec && !own, "voice_mic");
+  for (const m of fieldMics) setMicButton(m.btn, !!rec && m === own, "voice_fieldMic");
 }
 
 function setMode() {
@@ -355,6 +450,38 @@ function setStatus(key) {
   statusEl.hidden = !key;
 }
 
+/** A small mic inside another text box (the sidebar search). */
+function addFieldMic(field) {
+  if (!field) return;
+  const btn = el("button", { type: "button", class: "icon-btn voice-field-mic" });
+  btn.addEventListener("pointerdown", e => e.preventDefault()); // keep the caret in the field
+  btn.addEventListener("click", () => {
+    if (rec) rec.stop();
+    else if (recField && !transcribing) stopVoiceMode();
+    else if (!transcribing && !voiceMode) dictate(field);
+  });
+  field.after(btn);
+  fieldMics.push({ btn, field });
+}
+
+/** «تحويل الكلام إلى نص» in Settings: the speech model ("auto" by hardware, or one). */
+function settingsSection({ form, draft, contribute }) {
+  if (!form || !voiceStatus?.models) return; // a backend without voice
+  const st = voiceStatus;
+  const sel = el("select", { class: "input", id: "voiceModel" },
+    el("option", { value: "auto" }, t("voice_setAuto", { name: modelName(st.recommended) })),
+    st.models.map(m => el("option", { value: m.id, dir: "auto" },
+      `${m.name} (${fmtSize(m.size)})${m.installed ? "" : ` — ${t("voice_setMissing")}`}`)));
+  const want = (draft ?? state.settings)?.voice_model;
+  sel.value = st.models.some(m => m.id === want) ? want : "auto";
+  contribute?.(() => ({ voice_model: sel.value }));
+  form.append(el("div", { class: "field voice-settings" },
+    el("label", { class: "field-label", for: "voiceModel" }, t("voice_setTitle")),
+    sel,
+    el("p", { class: "muted voice-set-note", dir: "auto" }, t(st.gpu ? "voice_setGpu" : "voice_setCpu"), " ", t("voice_setArabic")),
+    el("p", { class: "muted voice-set-note", dir: "auto" }, t("voice_setShortcut"))));
+}
+
 function initVoice() {
   const row = $("#box .box-row");
   const sendBtn = $("#send");
@@ -364,6 +491,7 @@ function initVoice() {
     el("span", { class: "voice-mode-ic", html: ICON.wave }), el("span", {}));
   statusEl = el("span", { class: "voice-status muted", dir: "auto", "aria-live": "polite", hidden: true });
   sendBtn.before(statusEl, modeBtn, micBtn);
+  addFieldMic($("#search"));
   setMic();
   setMode();
 
@@ -373,7 +501,7 @@ function initVoice() {
   let holdTimer = 0;
   const begin = () => {
     if (voiceMode) stopSpeaking();
-    else dictate();
+    else dictate($("#input"));
   };
   micBtn.addEventListener("pointerdown", () => {
     pressStarted = !rec && !transcribing;
@@ -392,10 +520,13 @@ function initVoice() {
     else if (!transcribing) begin(); // keyboard (Enter/Space) has no pointerdown
   });
   modeBtn.addEventListener("click", () => (voiceMode ? stopVoiceMode() : startVoiceMode()));
+  window.addEventListener("keydown", onKey, true);
 
   new MutationObserver(decorate).observe($("#list"), { childList: true });
   decorate();
   on("language", onLanguage);
+  on("settings-open", settingsSection);
+  on("settings", () => { refreshStatus(); }); // the speech model may have changed
 }
 
 function onLanguage() {
@@ -406,7 +537,7 @@ function onLanguage() {
 
 async function startFeature() {
   speechSynthesis.getVoices(); // starts loading the voice list (filled on "voiceschanged")
-  try { voiceStatus = await (await fetch("/api/app/voice/status")).json(); } catch { /* backend down */ }
+  await refreshStatus();
 }
 
 export default { name: "voice", init: initVoice, start: startFeature, onEscape: stopVoiceMode };
