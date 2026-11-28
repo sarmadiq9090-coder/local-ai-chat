@@ -351,7 +351,7 @@ function textField(node) {
 
 /** Record and put the transcript into `field` at its caret (the user sends it). */
 async function dictate(field = $("#input")) {
-  if (rec || transcribing || voiceMode || !field) return;
+  if (rec || recField || transcribing || voiceMode || !field) return;
   recField = field;
   let text;
   try { text = await listen(); } finally { recField = null; setMic(); }
@@ -414,6 +414,7 @@ function onKey(e) {
   e.preventDefault();
   if (e.repeat) return;
   if (rec) rec.stop();
+  else if (recField && !transcribing) stopVoiceMode(); // a second press while the mic opens: cancel
   else if (!transcribing && !voiceMode) dictate(textField(document.activeElement) || $("#input"));
 }
 
@@ -456,6 +457,7 @@ function addFieldMic(field) {
   btn.addEventListener("pointerdown", e => e.preventDefault()); // keep the caret in the field
   btn.addEventListener("click", () => {
     if (rec) rec.stop();
+    else if (recField && !transcribing) stopVoiceMode();
     else if (!transcribing && !voiceMode) dictate(field);
   });
   field.after(btn);

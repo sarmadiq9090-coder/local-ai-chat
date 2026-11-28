@@ -67,7 +67,8 @@ export function isNoise(text) {
 
 const word = w => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
-/** Pieces' texts as one: noise dropped, a repeated overlap (up to 6 words) removed. */
+/** Pieces' texts as one: noise dropped, a repeated overlap of 2-6 words removed (one word
+ *  may be real speech: the audio of two pieces never overlaps). */
 export function joinSegments(parts) {
   let out = "";
   for (const raw of parts) {
@@ -75,7 +76,7 @@ export function joinSegments(parts) {
     let next = raw.trim().split(/\s+/);
     if (out) {
       const prev = out.split(/\s+/);
-      for (let k = Math.min(6, prev.length, next.length); k > 0; k--) {
+      for (let k = Math.min(6, prev.length, next.length); k >= 2; k--) {
         const a = prev.slice(-k).map(word).join(" ");
         const b = next.slice(0, k).map(word).join(" ");
         if (a && a === b) { next = next.slice(k); break; }

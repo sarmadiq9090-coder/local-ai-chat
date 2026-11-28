@@ -47,8 +47,9 @@ test("joins pieces, drops noise and repeated overlap", () => {
   assert.equal(joinSegments(["Please remind me", "to call my brother."]), "Please remind me to call my brother.");
   assert.equal(joinSegments(["call my brother", "my brother tomorrow"]), "call my brother tomorrow");
   assert.equal(joinSegments(["Hello.", "[BLANK_AUDIO]", "(music)", "  ", "World"]), "Hello. World");
-  assert.equal(joinSegments(["ذكّرني أن أتصل", "أتصل بأخي غدًا"]), "ذكّرني أن أتصل بأخي غدًا");
-  assert.equal(joinSegments(["Stop.", "stop"]), "Stop.", "case and punctuation do not matter");
+  assert.equal(joinSegments(["ذكّرني أن أتصل", "أن أتصل بأخي غدًا"]), "ذكّرني أن أتصل بأخي غدًا");
+  assert.equal(joinSegments(["Call me now.", "call me NOW tomorrow"]), "Call me now. tomorrow", "case and punctuation do not matter");
+  assert.equal(joinSegments(["very", "very good"]), "very very good", "one repeated word is kept");
   assert.equal(joinSegments([]), "");
   assert.ok(isNoise("[BLANK_AUDIO]") && isNoise("...") && !isNoise("ok"));
 });

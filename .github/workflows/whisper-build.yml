@@ -93,8 +93,10 @@ jobs:
             dumpbin /nologo /dependents %%f | findstr /i "vcruntime msvcp vcomp api-ms-win-crt ucrtbase" && set BAD=1
           )
           if %BAD%==1 (echo a file imports the dynamic C/C++ runtime & exit /b 1)
+          rem The last findstr found nothing (errorlevel 1): that is the clean case.
+          exit /b 0
 
-      - name: Smoke test (CPU, the server starts and answers /health)
+      - name: Smoke test (whisper-server --help runs; its import DLLs load without the redistributable)
         shell: pwsh
         run: |
           $p = Start-Process build\bin\whisper-server.exe -PassThru -ArgumentList '--help' -RedirectStandardError help.txt -RedirectStandardOutput out.txt -Wait
