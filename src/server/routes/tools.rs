@@ -319,17 +319,31 @@ async fn folders(State(s): State<AppState>, Json(b): Json<FoldersBody>) -> ApiRe
     Ok(Json(json!({ "allowed_folders": list })))
 }
 
-/// The UI's «تراجع عن آخر تغيير» button (the user's click is the confirmation).
-async fn undo(State(s): State<AppState>) -> ApiResult<Json<Value>> {
+#[derive(Deserialize, Default)]
+struct UndoBody {
+    /// The journal entry of the clicked result: undone only while it is the last change.
+    #[serde(default)]
+    id: Option<String>,
+}
+
+/// The UI's «تراجع» buttons (the user's click is the confirmation).
+async fn undo(State(s): State<AppState>, b: Option<Json<UndoBody>>) -> ApiResult<Json<Value>> {
     if let Some(e) = pc_off(&*s.settings.read().await) {
         return Err(e);
     }
+    let want = b.and_then(|Json(b)| b.id);
     let file = pc::journal::path_in(&s.paths.data_dir);
     let rules = pc_rules(&s);
     let done = tokio::task::spawn_blocking(move || {
         let last = pc::journal::last_change(&file).ok_or_else(|| {
             tools::ToolError::new("nothing_to_undo", "there is no change to undo")
         })?;
+        if want.as_ref().is_some_and(|id| *id != last.id) {
+            return Err(tools::ToolError::new(
+                "not_last",
+                "this change was already undone, or a later change must be undone first",
+            ));
+        }
         pc::journal::undo(&file, &rules, &last)
     })
     .await

@@ -360,7 +360,8 @@ impl Settings {
         let mut seen = std::collections::HashSet::new();
         let rules = crate::tools::pc::safety::Rules::system(&[]);
         self.kiwi_allowed_folders.retain(|f| {
-            crate::tools::pc::safety::key(f).is_some_and(|k| {
+            !crate::tools::is_remote(f)
+                && crate::tools::pc::safety::key(f).is_some_and(|k| {
                 !crate::tools::pc::safety::is_drive_root(&k)
                     && !rules.protected(&k)
                     && seen.insert(k)

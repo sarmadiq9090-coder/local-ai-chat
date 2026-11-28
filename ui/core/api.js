@@ -147,5 +147,5 @@ export const openReminders = () => request("POST", "/api/app/tools/open-reminder
 /** «التحكم بالملفات»: allow / remove a folder read without a card. → {allowed_folders}. */
 export const allowToolFolder = path => request("POST", "/api/app/tools/folders", { add: path });
 export const removeToolFolder = path => request("POST", "/api/app/tools/folders", { remove: path });
-/** Undo the PC tools' last change. → {ok, undone: {op, path, to, recycle_bin}}; 400 nothing_to_undo. */
-export const undoToolChange = () => request("POST", "/api/app/tools/undo");
+/** Undo the PC tools' last change (`id`: only if that entry is still the last). → {ok, undone: {op, path, to, recycle_bin}}; 400 nothing_to_undo | not_last. */
+export const undoToolChange = id => request("POST", "/api/app/tools/undo", id ? { id } : {});

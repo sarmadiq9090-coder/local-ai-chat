@@ -446,7 +446,7 @@ Videos) are not moved, renamed or deleted (`fixed_folder`).
 | POST | `/tools/pick-instafind` | `{title?, label?}` | `{path \| null}`, saved as `instafind_path`; 400 `not_instafind` |
 | POST | `/tools/open-reminders` | — | `{ok, path}` (Explorer on the reminders folder) |
 | POST | `/tools/folders` | `{add?: path, remove?: path}` (the user's click) | `{allowed_folders}`; 400 with the tool error code (`protected`, `fixed_folder`, `not_folder`, `not_found`…); 403 `pc_tools_off` |
-| POST | `/tools/undo` | — (the user's click is the confirmation) | `{ok: true, undone: {op, path, to, recycle_bin}}`; 400 `nothing_to_undo`, `exists`, `undo_error`…; 403 `pc_tools_off` |
+| POST | `/tools/undo` | `{id?}` (the user's click is the confirmation; `id` = a result's `journal_id`: undone only while it is still the last change) | `{ok: true, undone: {op, path, to, recycle_bin}}`; 400 `nothing_to_undo`, `not_last`, `exists`, `undo_error`…; 403 `pc_tools_off` |
 
 `/tools/chat` lines: `/engine/chat`'s (`loading`, `content`, `reasoning`, one final `done`, or
 `{error, code}`) plus:
@@ -465,7 +465,7 @@ Videos) are not moved, renamed or deleted (`fixed_folder`).
                                                     // PC tools: bad_path, remote_path, not_found, protected,
                                                     // hidden, link, exists, fixed_folder, not_folder, bad_name,
                                                     // runnable, no_recycle_bin, copy_refused, nothing_to_undo…
-                                                    // A PC change result has `undoable`
+                                                    // A PC change result has `undoable` and `journal_id`
 { type: "tool_trace", messages }                    // the assistant tool_calls + tool messages, sent back
                                                     // before the reply in later turns (`tool_messages`)
 ```

@@ -45,10 +45,10 @@ impl Pc {
 /// not protected. Returns its canonical path.
 pub fn allowable_folder(raw: &str, rules: &Rules) -> Result<PathBuf, ToolError> {
     let t = safety::resolve(raw, rules)?;
-    if safety::is_drive_root(&t.shown()) {
+    if safety::is_drive_root(&t.shown()) || rules.holds_protected(&t.key) {
         return Err(ToolError::new(
             "fixed_folder",
-            "a whole drive cannot be allowed",
+            "a whole drive, or a folder that holds app or system data, cannot be allowed",
         ));
     }
     t.existing_plain()?;
@@ -441,25 +441,27 @@ async fn open_path(ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, ToolError> 
     })
 }
 
-/// Writes the journal line; a failure is told, the change itself stays.
-fn journal(pc: &Pc, op: &str, path: &Path, to: Option<&Path>) -> Option<String> {
+/// Writes the journal line: its id, or a warning (the change itself stays).
+fn journal(pc: &Pc, op: &str, path: &Path, to: Option<&Path>) -> Result<String, String> {
     journal::record(&pc.journal, op, path, to)
-        .err()
-        .map(|e| format!("the change was made, but it could not be saved for undo: {e}"))
+        .map(|e| e.id)
+        .map_err(|e| format!("the change was made, but it could not be saved for undo: {e}"))
 }
 
-fn changed(what: Value, warning: Option<String>, ui: Value) -> Done {
+fn changed(what: Value, recorded: Result<String, String>, ui: Value) -> Done {
     let mut content = what;
-    content["undo"] = json!(if warning.is_none() {
+    content["undo"] = json!(if recorded.is_ok() {
         "the user can undo this change (undo_last, or the undo button)"
     } else {
         "this change cannot be undone by Lemon"
     });
-    if let Some(w) = &warning {
-        content["warning"] = json!(w);
-    }
     let mut ui = ui;
-    ui["undoable"] = json!(warning.is_none());
+    ui["undoable"] = json!(recorded.is_ok());
+    match recorded {
+        // The UI's undo button undoes this entry only (`POST /tools/undo {id}`).
+        Ok(id) => ui["journal_id"] = json!(id),
+        Err(w) => content["warning"] = json!(w),
+    }
     Done {
         content: content.to_string(),
         ui,

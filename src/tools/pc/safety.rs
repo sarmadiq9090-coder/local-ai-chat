@@ -129,11 +129,14 @@ impl Rules {
         if let Some(home) = dirs::home_dir() {
             dirs.push(home.join("AppData"));
         }
-        if let Some(exe_dir) = std::env::current_exe()
-            .ok()
-            .and_then(|e| e.parent().map(Path::to_path_buf))
-        {
-            dirs.push(exe_dir);
+        // Lemon's exe and the engine and models next to it (not the whole folder:
+        // a portable exe may sit in Downloads or on the Desktop).
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                dirs.push(dir.join("engine"));
+                dirs.push(dir.join("models"));
+            }
+            dirs.push(exe);
         }
         dirs.extend(extra.iter().cloned());
         let mut fixed: Vec<PathBuf> = Vec::new();
@@ -175,13 +178,18 @@ impl Rules {
         let top = key
             .split('\\')
             .nth(1)
-            .filter(|_| is_drive_root(&key[..key.len().min(3)]));
+            .filter(|_| key.get(..3).is_some_and(is_drive_root));
         top.is_some_and(|t| PROTECTED_TOP.contains(&t)) || self.roots.iter().any(|r| within(key, r))
     }
 
     /// `key` is a drive root or one of the fixed folders.
     pub fn fixed(&self, key: &str) -> bool {
         is_drive_root(key) || self.fixed.iter().any(|f| f == key)
+    }
+
+    /// A protected folder lies inside `key` (e.g. the home folder holds AppData).
+    pub fn holds_protected(&self, key: &str) -> bool {
+        self.roots.iter().any(|r| r != key && within(r, key))
     }
 }
 
@@ -309,7 +317,14 @@ pub fn resolve(raw: &str, rules: &Rules) -> Result<Target, ToolError> {
             err("bad_path", format!("cannot use {}: {e}", parent.display()))
         }
     })?;
-    let path = parent.join(name);
+    let mut path = parent.join(name);
+    let meta = std::fs::symlink_metadata(&path).ok();
+    // An existing item that is not a link: its own long name too (`PROGRA~1`).
+    if meta.as_ref().is_some_and(|m| !is_link(m))
+        && let Ok(full) = canonical(&path)
+    {
+        path = full;
+    }
     let k = key(&path.to_string_lossy()).ok_or_else(|| err("bad_path", "not a plain path"))?;
     if rules.protected(&k) {
         return Err(err(
@@ -317,7 +332,6 @@ pub fn resolve(raw: &str, rules: &Rules) -> Result<Target, ToolError> {
             "this place belongs to Windows, to installed programs or to app data; Lemon does not touch it",
         ));
     }
-    let meta = std::fs::symlink_metadata(&path).ok();
     Ok(Target { path, key: k, meta })
 }
 
@@ -376,10 +390,11 @@ impl Target {
 
     /// May be moved, renamed or deleted (not a drive root or a main user folder).
     pub fn movable(&self, rules: &Rules) -> Result<&Self, ToolError> {
-        if rules.fixed(&self.key) {
+        if rules.fixed(&self.key) || rules.holds_protected(&self.key) {
             return Err(err(
                 "fixed_folder",
-                "a drive or a main folder (Users, Desktop, Documents, Downloads…) is not moved, renamed or deleted",
+                "a drive, a main folder (Users, Desktop, Documents, Downloads…) or a folder that holds \
+                 app or system data is not moved, renamed or deleted",
             ));
         }
         Ok(self)

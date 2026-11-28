@@ -113,7 +113,7 @@ function confirmCard(ev, signal) {
 /** What a reply keeps of each tool result (shown by toolsEl, saved with the conversation). */
 const keep = ev => {
   const out = { name: ev.name, ok: !!ev.ok };
-  for (const k of ["code", "message", "query", "count", "path", "truncated", "words", "title", "when", "to", "app", "op", "undoable", "recycle_bin"]) {
+  for (const k of ["code", "message", "query", "count", "path", "truncated", "words", "title", "when", "to", "app", "op", "undoable", "recycle_bin", "journal_id"]) {
     if (ev[k] != null) out[k] = ev[k];
   }
   return out;
@@ -142,13 +142,13 @@ export async function* toolChat(payload, ai, signal) {
 }
 
 /** «تراجع عن آخر تغيير» (POST /tools/undo; the click is the confirmation). */
-async function undoLast(btn) {
+async function undoLast(btn, id) {
   if (btn) btn.disabled = true;
   try {
-    const r = await api.undoToolChange();
+    const r = await api.undoToolChange(id);
     toast(t(r?.undone?.recycle_bin ? "kt_undo_recycle" : "kt_undo_done"));
   } catch (e) {
-    toast(e.code === "nothing_to_undo" ? t("kt_undo_nothing") : e.message, "error");
+    toast(e.code === "nothing_to_undo" ? t("kt_undo_nothing") : e.code === "not_last" ? t("kt_undo_not_last") : e.message, "error");
     if (btn) btn.disabled = false;
   }
 }
@@ -186,7 +186,7 @@ function stepEl(s) {
       return el("li", { dir: "auto" }, t(s.recycle_bin ? "kt_undo_recycle" : "kt_pc_done_undo_last", { op: opName(s.op) }));
     default:
       if (PC_TOOLS.test(s.name)) {
-        const undo = s.undoable ? el("button", { class: "btn small", type: "button", onclick: e => undoLast(e.currentTarget) }, t("kt_undo")) : null;
+        const undo = s.undoable && s.journal_id ? el("button", { class: "btn small", type: "button", onclick: e => undoLast(e.currentTarget, s.journal_id) }, t("kt_undo")) : null;
         return el("li", {},
           el("span", { dir: "auto" }, t(`kt_pc_done_${s.name}`, { count: formatNumber(s.count || 0), query: s.query || "" }), " "),
           s.path ? el("code", { dir: "ltr" }, s.path) : null,

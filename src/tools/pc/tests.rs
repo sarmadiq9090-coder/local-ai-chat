@@ -714,7 +714,7 @@ fn allowable_folders_exclude_roots_files_and_protected() {
     let (ctx, _, dir) = setup(true);
     let rules = &ctx.pc.as_ref().unwrap().rules;
     std::fs::write(dir.join("f.txt"), "x").unwrap();
-    assert!(allowable_folder(&s(&dir), rules).is_ok());
+    assert!(allowable_folder(&s(&dir.join("fixed")), rules).is_ok());
     assert_eq!(
         allowable_folder(r"C:\", rules).unwrap_err().code,
         "fixed_folder"
@@ -751,4 +751,34 @@ async fn pc_tools_are_unknown_when_the_switch_is_off() {
     let ev = rx.recv().await.unwrap();
     assert_eq!(ev["ok"], false);
     assert!(dir.join("fixed").exists() && cards(&c) == 0);
+}
+
+#[test]
+fn short_names_and_folders_holding_protected_data_are_caught() {
+    // 8.3 names resolve to the long name, so `PROGRA~1` is Program Files.
+    let r = Rules::default();
+    match safety::resolve(r"C:\PROGRA~1", &r) {
+        Err(e) => assert!(matches!(e.code, "protected" | "not_found"), "{}", e.code),
+        Ok(t) => panic!("not refused: {}", t.shown()),
+    }
+    // A folder that holds a protected folder is not moved, deleted or allowed.
+    let (ctx, _, dir) = setup(true);
+    let rules = &ctx.pc.as_ref().unwrap().rules;
+    let t = safety::resolve(&s(&dir), rules).unwrap();
+    assert_eq!(t.movable(rules).unwrap_err().code, "fixed_folder");
+    assert_eq!(
+        allowable_folder(&s(&dir), rules).unwrap_err().code,
+        "fixed_folder"
+    );
+}
+
+#[tokio::test]
+async fn a_change_result_carries_its_journal_id() {
+    let (ctx, _, dir) = setup(true);
+    let d = call(&ctx, Tool::CreateFolder, json!({"path": s(&dir.join("x"))}))
+        .await
+        .unwrap();
+    let last = journal::last_change(&ctx.pc.as_ref().unwrap().journal).unwrap();
+    assert_eq!(d.ui["journal_id"], last.id);
+    assert_eq!(d.ui["undoable"], true);
 }
