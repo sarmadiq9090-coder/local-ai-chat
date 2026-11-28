@@ -1580,6 +1580,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tafqit",
  "tao",
  "tokio",
  "unicode-normalization",
@@ -1723,6 +1724,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "model"
+version = "0.1.0"
+
+[[package]]
 name = "multer"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1826,6 +1831,10 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "numparse"
+version = "0.1.0"
 
 [[package]]
 name = "objc2"
@@ -2985,6 +2994,14 @@ dependencies = [
  "pkg-config",
  "toml 0.8.2",
  "version-compare",
+]
+
+[[package]]
+name = "tafqit"
+version = "0.1.0"
+dependencies = [
+ "model",
+ "numparse",
 ]
 
 [[package]]

@@ -1,0 +1,22 @@
+fk-tafqit: vendored from InstaConvert (same owner, FastKiwi). Crate name kept: `tafqit`.
+
+origin repo   : InstaConvert (E:\fast kiwi pro neq\instaconvert, sarmadiq9090-coder/instaconvert)
+origin dir    : crates/tafqit
+origin commit : 20fa2718bd51bbd78e3042a82d2ca54bb552e8b8 (HEAD when copied, 2026-11-28)
+last change   : src/lib.rs, src/units.rs 01cf4a775140ed315545748b353cfcca10236dfa
+                src/read.rs a5cd1c932f2ba551a7f09b4e031d7de24543f6f6
+                tests/golden.json, tests/golden.rs, tests/SOURCE 20fa2718bd51bbd78e3042a82d2ca54bb552e8b8
+sha256 (LF, byte-identical copies):
+  060b65b49467e581e9625d4026578faeba7ba705b97b6a34dc0af503f7fa3896  src/lib.rs
+  47c5d1e83ee52399ba7404edbdf84008b5395ecab0348ef644f714e1bbb1d3f6  src/read.rs
+  79bca9858336f309182bab4982e088dd0bd34f625916d6dff88dd254eb523e5f  src/units.rs
+  976f42f809d2177a85bc0dcb367d7fcdc426d90d1a0456f8fdfd444f39b61193  tests/golden.json
+  a7c98df2206271e3b7d451878d324a76483bf12febf353db373fe1ec0e8ef016  tests/golden.rs
+  e034fca336b29b54af125fa4a7c08c61de4efb8e347994c90979bce5f63aa00d  tests/SOURCE
+                (tests/SOURCE is the InstaWords provenance of golden.json; golden.rs checks it)
+licence       : proprietary, same owner; a Rust port of InstaWords (same owner). No third-party code.
+local changes : Cargo.toml is new (no workspace keys; path dependencies on ../fk-numparse and
+                ../fk-model). tests/minor_units.rs is not copied: it needs numparse's
+                CurrencyRules, which is not vendored. The golden tests run from Lemon's
+                tests/tafqit_golden.rs, which includes tests/golden.rs unchanged.
+update        : re-copy the files, recompute the sha256 lines, update the commit lines.
