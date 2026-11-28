@@ -229,8 +229,11 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         };
         if let Err(e) = r {
             let error = format!("{e:#}");
-            // The model's template cannot take tools: the UI answers once without them.
-            let code = if error.contains("tools_unsupported") {
+            // The model's template cannot take tools (an HTTP error marked by the engine, or
+            // an error inside the stream): the UI answers once without them.
+            let code = if error.contains("tools_unsupported")
+                || crate::engine::is_tool_template_error(&error)
+            {
                 "tools_unsupported"
             } else {
                 "engine_error"

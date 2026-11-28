@@ -16,8 +16,8 @@
 // Cross-feature deps: sidebar (persistConversation, titleFrom), models (supportsThinking,
 // chatModels + openModelManager: the "no model installed" note in the empty state),
 // exporter (fenceFor), assistants (prepareAssistantTurn, sourcesEl: RAG turns + sources list),
-// tools (toolsFor, markNoTools, isToolsUnsupported, toolChat, toolsEl: Kiwi tools turns for models
-// that can take them, a plain-chat fallback once a template refuses tools, the "tools used" list),
+// tools (toolsFor, isToolsUnsupported, toolChat, toolsEl: Kiwi tools turns for models that can take
+// them, one plain-chat retry when a template refuses tools, the "tools used" list),
 // report (reportButton: «Report this response» on every answer),
 // models (currentEngine, fmtSize, loadCatalog; downloads.offerVisionFile: the vision-file download).
 
@@ -31,7 +31,7 @@ import { offerVisionFile } from "../models/downloads.js";
 import { loadCatalog } from "../models/catalog.js";
 import { fenceFor } from "../exporter/exporter.js";
 import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
-import { toolsFor, markNoTools, isToolsUnsupported, toolChat, toolsEl } from "../tools/tools.js";
+import { toolsFor, isToolsUnsupported, toolChat, toolsEl } from "../tools/tools.js";
 import { reportButton } from "../report/report.js";
 import { withNotebook, updateNotebook, pauseNotebook, recallNotes, dropStaleNotebook } from "./notebook.js";
 import { withMemory } from "../memory/memory.js";
@@ -835,7 +835,6 @@ async function generate(conv, fromSend = false) {
       } catch (e) {
         // The model's template cannot take tools: answer this turn once without them.
         if (!isToolsUnsupported(e) || ai.content || ai.thinking || ai.tools?.length) throw e;
-        markNoTools(payload.model);
         useTools = false;
         if (loadingTimer) { clearInterval(loadingTimer); loadingTimer = 0; }
         delete ai.tool_messages;

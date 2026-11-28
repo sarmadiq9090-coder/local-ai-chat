@@ -9,9 +9,10 @@
 // button, and the allowed folders (read without a card) in the settings section.
 // With «التحكم بالشاشة» (`kiwi_screen_tools`) also the screen tools: their cards, steps and the
 // stop banner come from features/screen (this file emits "screen-active" while a screen task runs).
-// Exports for chat.js: toolsEnabled(), toolsFor(model), markNoTools(model), isToolsUnsupported(e),
+// Exports for chat.js: toolsEnabled(), toolsFor(model), isToolsUnsupported(e),
 // toolChat(payload, ai, signal), toolsEl(list). Which models take tool turns: gate.js.
-// Cross-feature deps: settings ("settings-open", "settings" events; state.settings);
+// Cross-feature deps: settings ("settings-open", "settings" events; state.settings); models ("model",
+// "models" events; state.model, state.caps);
 // screen (isScreenTool, screenCard, screenStepEl).
 
 import { state, on, emit } from "../../core/state.js";
@@ -38,14 +39,8 @@ export function toolsEnabled() {
   return !!s.kiwi_tools && s.engine !== "ollama";
 }
 
-// Models whose template refused tools this session (tools_unsupported): plain chat from then on.
-const noTools = new Set();
-
 /** Does a turn with `model` go through the tools route? Tools on and the model can take them. */
-export const toolsFor = model => toolsEnabled() && !noTools.has(model) && modelUsesTools(state.caps?.[model]);
-
-/** `model` refused tools: its next turns are plain chat (until the app restarts). */
-export const markNoTools = model => { if (model) noTools.add(model); };
+export const toolsFor = model => toolsEnabled() && modelUsesTools(state.caps?.[model]);
 
 const TOOL_NAMES = /^(search_files|read_file|amount_in_words|create_reminder|list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last|ask_folder|compare_files|pdf_pages|pdf_tables_to_excel)$/;
 const PC_TOOLS = /^(list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last|ask_folder|compare_files|pdf_pages|pdf_tables_to_excel)$/;
@@ -327,7 +322,8 @@ async function pickForChat() {
 }
 
 function updatePickButton() {
-  if (pickBtn) pickBtn.hidden = !toolsEnabled();
+  // The picked path is read by a tool call: only for a model that takes tool turns.
+  if (pickBtn) pickBtn.hidden = !toolsFor(state.model);
 }
 
 export default {
@@ -335,6 +331,8 @@ export default {
   init() {
     on("settings-open", renderSettingsSection);
     on("settings", updatePickButton);
+    on("model", updatePickButton);
+    on("models", updatePickButton); // capabilities arrive with the model list
     const attach = $("#attachBtn");
     if (attach) {
       pickBtn = el("button", { class: "icon-btn round", type: "button", hidden: true, title: t("kt_pick_file"), "aria-label": t("kt_pick_file"), onclick: pickForChat },
