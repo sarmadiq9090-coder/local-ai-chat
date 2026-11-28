@@ -14,8 +14,8 @@
 import { state, on } from "../../core/state.js";
 import * as api from "../../core/api.js";
 import { el, openModal, confirmDialog, toast } from "../../core/dom.js";
-import { t, registerStrings, localizeDigits } from "../../core/i18n.js";
-import { saveSettings, settingsLoaded } from "../settings/settings.js";
+import { t, registerStrings, localizeDigits, setLanguage, getLanguage } from "../../core/i18n.js";
+import { saveSettings, settingsLoaded, promptForLanguage } from "../settings/settings.js";
 import { catalogDownloader, selectModel, setEngine, fmtSize, currentEngine, hwNodes, engineDownloadCard } from "../models/models.js";
 import { loadCatalog, describe, recommendedEntry, downloadTimeText } from "../models/catalog.js";
 import { conversationToMarkdown } from "../exporter/exporter.js";
@@ -69,6 +69,33 @@ function recommendedCard(entry) {
     !entry.installed && el("p", { class: "muted small-note" }, t("offlineAfterDownload")),
     dl.node);
   return { card, dl };
+}
+
+/** First run, before the welcome: the user picks the UI language (owner, 2026-11-28).
+ *  Bilingual on purpose (the language isn't known yet). Closing keeps the current one. */
+const LANG_CHOSEN = "ui.langChosen";
+function chooseLanguage() {
+  try { if (localStorage.getItem(LANG_CHOSEN)) return Promise.resolve(); } catch { /* no storage: ask */ }
+  return new Promise(resolve => {
+    const pick = code => async () => {
+      try {
+        await saveSettings({ language: code, system_prompt: promptForLanguage(state.settings?.system_prompt, code) });
+      } catch { /* keep going in the picked language even if saving failed */ }
+      setLanguage(code, state.settings?.digits);
+      try { localStorage.setItem(LANG_CHOSEN, code); } catch { /* asked again next first run */ }
+      m.close(true);
+    };
+    const btn = (code, label) => el("button", {
+      type: "button", class: `btn lang-pick${getLanguage() === code ? " primary" : ""}`,
+      lang: code, dir: code === "ar" ? "rtl" : "ltr", onclick: pick(code),
+    }, label);
+    const m = openModal({
+      title: "اختر اللغة · Choose your language",
+      className: "firstrun lang-choice",
+      body: el("div", { class: "lang-picks" }, btn("ar", "العربية"), btn("en", "English")),
+      onClose: () => resolve(),
+    });
+  });
 }
 
 async function showFirstRun() {
@@ -139,6 +166,6 @@ export default {
   },
   async start() {
     await settingsLoaded;
-    if (!state.settings?.firstrun_done) await showFirstRun();
+    if (!state.settings?.firstrun_done) { await chooseLanguage(); await showFirstRun(); }
   },
 };

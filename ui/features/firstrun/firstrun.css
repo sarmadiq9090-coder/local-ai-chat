@@ -16,3 +16,7 @@
 .fr-data { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .fr-data p { margin: 0; font-size: 13px; line-height: 1.7; color: var(--muted); text-align: start; }
 .fr-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* First-run language choice: two big buttons, each in its own script. */
+.lang-picks { display: flex; gap: 12px; justify-content: center; padding: 12px 0 4px; flex-wrap: wrap; }
+.lang-pick { min-width: 160px; padding: 14px 24px; font-size: 1.15rem; justify-content: center; text-align: center; }

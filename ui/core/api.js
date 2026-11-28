@@ -81,6 +81,7 @@ export const exportMarkdown = (filename, content) => request("POST", "/api/app/e
 export const getEngineStatus = () => request("GET", "/api/app/engine/status");
 export const listModels = engine => request("GET", `/api/app/engine/models${engine ? `?engine=${enc(engine)}` : ""}`);
 export const getCatalog = () => request("GET", "/api/app/engine/catalog");
+export const warmModel = model => request("POST", "/api/app/engine/warmup", { model });
 export const deleteModel = model => request("DELETE", "/api/app/engine/delete", { model });
 
 /** Stream a chat completion. Yields ChatEvent objects ({type: "loading" | "content" | "reasoning" | "tool_calls" | "done", ...}). */

@@ -146,6 +146,8 @@ export async function selectModel(name, remember = true) {
   renderModelButton();
   updateThinkToggle();
   emit("model", name);
+  // Load it in the background now, so the first answer doesn't wait for the model load.
+  if (name && currentEngine() === "llama") api.warmModel(name).catch(() => {});
   if (remember && name && state.settings?.default_model !== name) {
     saveSettings({ default_model: name }).catch(() => {});
   }

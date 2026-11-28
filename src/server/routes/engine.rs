@@ -39,6 +39,7 @@ pub fn router() -> Router<AppState> {
         .route("/engine/delete", delete(remove))
         .route("/engine/chat", post(chat))
         .route("/engine/unload", post(unload))
+        .route("/engine/warmup", post(warmup))
 }
 
 #[derive(Deserialize, Default)]
@@ -555,6 +556,25 @@ async fn unload(State(s): State<AppState>, Query(q): Query<Pick>) -> ApiResult<J
     let kind = q.engine.unwrap_or(EngineKind::Llama);
     s.engines.get(kind).unload().await.map_err(api_error)?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct Warm {
+    model: String,
+}
+
+/// Built-in engine only: start loading `model` in the background and answer at once.
+/// No-op when Ollama is the engine (it loads on the first request itself).
+async fn warmup(State(s): State<AppState>, Json(w): Json<Warm>) -> Json<Value> {
+    if pick(&s, None).await == EngineKind::Llama {
+        let llama = s.engines.llama.clone();
+        tokio::spawn(async move {
+            if let Err(e) = llama.warm(&w.model).await {
+                eprintln!("warm-up of {} failed: {e:#}", w.model);
+            }
+        });
+    }
+    Json(json!({ "ok": true }))
 }
 
 #[cfg(test)]

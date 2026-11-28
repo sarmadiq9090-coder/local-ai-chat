@@ -303,6 +303,7 @@ downloads: `disk_full`, `checksum`, `network`, `io`, `busy` (409: already downlo
 | DELETE | `/api/app/engine/delete` | `{ engine?, model }` | `{ "ok": true }` — llama: removes a user-downloaded GGUF (and its `mmproj-`/`.part` files) after stopping it; the starter model → 400 `read_only` |
 | POST | `/api/app/engine/chat` | `{ engine?, model, messages, temperature?, num_ctx?, max_tokens?, think?, tools? }` | NDJSON `ChatEvent` lines (below). `messages` are OpenAI-style objects; with the bundled engine an absent `think` means thinking off. Unknown llama model → 404 `model_not_found` before streaming; later failures are an `{ error, code }` line. Closing the response stops the generation |
 | POST | `/api/app/engine/unload` | `?engine=` (default llama) | `{ "ok": true }` — frees the model memory now (the next request loads it again) |
+| POST | `/api/app/engine/warmup` | `{ model }` | `{ "ok": true }` at once — built-in engine only: loads `model` in the background so the first answer does not wait (no-op on Ollama). The UI calls it whenever a model is selected |
 
 ```ts
 type EngineStatus = {

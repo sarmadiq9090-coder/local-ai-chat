@@ -746,6 +746,13 @@ impl LlamaEngine {
         }
     }
 
+    /// Load `model` as the chat instance ahead of the first message, so the first answer
+    /// doesn't wait for the load. A model switch still waits for running streams.
+    pub async fn warm(&self, model: &str) -> anyhow::Result<()> {
+        let ctx = self.chat_ctx(None).await;
+        self.ensure_chat(model, ctx).await.map(|_| ())
+    }
+
     /// Stop the chat/embedding instance that runs `model` (before deleting it).
     pub async fn release(&self, model: &str) {
         for slot in [&self.chat, &self.embed] {
