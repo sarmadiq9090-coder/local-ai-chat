@@ -151,6 +151,8 @@ export const allowToolFolder = path => request("POST", "/api/app/tools/folders",
 export const removeToolFolder = path => request("POST", "/api/app/tools/folders", { remove: path });
 /** Undo the PC tools' last change (`id`: only if that entry is still the last). → {ok, undone: {op, path, to, recycle_bin}}; 400 nothing_to_undo | not_last. */
 export const undoToolChange = id => request("POST", "/api/app/tools/undo", id ? { id } : {});
+/** «⏹ إيقاف»: stop every screen task now (features/screen). */
+export const stopScreen = () => request("POST", "/api/app/screen/stop");
 
 // ---------- chat attachments (the composer's «+» menu) ----------
 /** Text of a PDF or Word file (`blob` = the file). → {name, text, truncated, warning}. */

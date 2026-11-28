@@ -1,0 +1,10 @@
+/* screen.css — «التحكم بالشاشة»: the stop banner at the top of Lemon's window while a screen task runs. */
+.sc-banner { position: fixed; inset-block-start: 8px; inset-inline: 0; margin-inline: auto; inline-size: max-content; max-inline-size: calc(100% - 32px);
+  z-index: 1000; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding: 8px 14px; border-radius: 12px;
+  background: var(--panel, var(--bg)); color: var(--text); border: 2px solid var(--danger); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); font-size: 14px; }
+.sc-banner[hidden] { display: none; }
+.sc-dot { inline-size: 10px; block-size: 10px; border-radius: 50%; background: var(--danger); animation: sc-pulse 1.2s ease-in-out infinite; }
+.sc-stop { background: var(--danger); color: #fff; border-color: var(--danger); font-weight: 700; font-size: 15px; }
+.sc-hint { color: var(--muted); font-size: 12px; }
+@keyframes sc-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .sc-dot { animation: none; } }

@@ -27,6 +27,7 @@ pub mod instafind;
 pub mod pc;
 pub mod readfile;
 pub mod reminder;
+pub mod screen;
 pub mod tafqit;
 
 use std::collections::{HashMap, HashSet};
@@ -64,6 +65,12 @@ pub enum Tool {
     CompareFiles,
     PdfPages,
     PdfTablesToExcel,
+    Screenshot,
+    Click,
+    MoveMouse,
+    Scroll,
+    TypeText,
+    PressKeys,
 }
 
 impl Tool {
@@ -112,6 +119,12 @@ impl Tool {
             Tool::CompareFiles => "compare_files",
             Tool::PdfPages => "pdf_pages",
             Tool::PdfTablesToExcel => "pdf_tables_to_excel",
+            Tool::Screenshot => "screenshot",
+            Tool::Click => "click",
+            Tool::MoveMouse => "move_mouse",
+            Tool::Scroll => "scroll",
+            Tool::TypeText => "type_text",
+            Tool::PressKeys => "press_keys",
         }
     }
 
@@ -120,6 +133,7 @@ impl Tool {
             .into_iter()
             .chain(Tool::PC)
             .chain(docs::TOOLS)
+            .chain(screen::TOOLS)
             .find(|t| t.name() == name)
     }
 
@@ -146,6 +160,7 @@ impl Tool {
                  is asked first."
             }
             t if docs::is_docs(t) => docs::description(t),
+            t if screen::is_screen(t) => screen::description(t),
             t => pc::description(t),
         }
     }
@@ -198,6 +213,7 @@ impl Tool {
                 "additionalProperties": false
             }),
             t if docs::is_docs(t) => docs::schema(t),
+            t if screen::is_screen(t) => screen::schema(t),
             t => pc::schema(t),
         }
     }
@@ -662,9 +678,13 @@ pub async fn run_turn(
 ) -> anyhow::Result<()> {
     let mut trace: Vec<Value> = Vec::new();
     let mut last_done: Option<ChatEvent> = None;
-    for round in 0..=MAX_ROUNDS {
-        req.tools = (round < MAX_ROUNDS)
-            .then(|| docs::with_docs(definitions_for(ctx.pc.is_some()), ctx.pc.is_some()));
+    let on_screen = screen::active(&ctx.conversation_id);
+    let max_rounds = if on_screen { screen::MAX_ROUNDS } else { MAX_ROUNDS };
+    for round in 0..=max_rounds {
+        req.tools = (round < max_rounds).then(|| {
+            let defs = docs::with_docs(definitions_for(ctx.pc.is_some()), ctx.pc.is_some());
+            screen::with_screen(defs, on_screen)
+        });
         let mut stream = engine.chat_stream(req.clone()).await?;
         let mut text = String::new();
         let mut parts = CallParts::default();
@@ -681,7 +701,7 @@ pub async fn run_turn(
             }
         }
         let calls = parts.finish();
-        if calls.is_empty() || round == MAX_ROUNDS {
+        if calls.is_empty() || round == max_rounds {
             break;
         }
         let assistant = json!({
@@ -708,6 +728,15 @@ pub async fn run_turn(
             req.messages.push(msg.clone());
             trace.push(msg);
         }
+        // A screenshot goes to the model as a user message after the round's tool
+        // messages (tool results are text); it is not kept in the trace.
+        if let Some(img) = screen::take_image_message(&ctx.conversation_id) {
+            screen::forget_old_images(&mut req.messages, screen::KEEP_IMAGES.saturating_sub(1));
+            req.messages.push(img);
+        }
+        if screen::stopped(&ctx.conversation_id) {
+            break;
+        }
     }
     if !trace.is_empty() {
         send(tx, json!({ "type": "tool_trace", "messages": trace })).await?;
@@ -727,7 +756,9 @@ fn error_content(e: &ToolError) -> String {
 /// Validate and run one call. Returns the tool message content for the model.
 async fn execute(call: &Call, ctx: &Ctx, tx: &mpsc::Sender<Value>) -> anyhow::Result<String> {
     let result = check(call).and_then(|(t, a)| {
-        if (t.is_pc() || docs::is_docs(t)) && ctx.pc.is_none() {
+        if ((t.is_pc() || docs::is_docs(t)) && ctx.pc.is_none())
+            || (screen::is_screen(t) && !screen::active(&ctx.conversation_id))
+        {
             Err(ToolError::new(
                 "unknown_tool",
                 format!("there is no tool named `{}`", call.name),
@@ -754,6 +785,7 @@ async fn execute(call: &Call, ctx: &Ctx, tx: &mpsc::Sender<Value>) -> anyhow::Re
         Tool::AmountInWords => tafqit::run(&args),
         Tool::CreateReminder => reminder::run(ctx, &args).await,
         t if docs::is_docs(t) => docs::run(t, ctx, &args).await,
+        t if screen::is_screen(t) => screen::run(t, ctx, &args).await,
         t => match &ctx.pc {
             Some(p) => pc::run(t, ctx, p, &args).await,
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),

@@ -32,6 +32,7 @@ import online from "./online/online.js";
 import tools from "./tools/tools.js";
 import report from "./report/report.js";
 import voice from "./voice/voice.js";
+import screen from "./screen/screen.js";
 
 export default [
   models,        // Esc 1: model dropdown
@@ -54,4 +55,5 @@ export default [
   tools,
   report,
   voice,         // Esc: stop voice chat (after chat's "stop generation")
+  screen,        // «التحكم بالشاشة»: settings switch (after tools), stop banner
 ];

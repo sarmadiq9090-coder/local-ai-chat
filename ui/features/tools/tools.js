@@ -7,15 +7,19 @@
 // With the sub-switch «التحكم بالملفات» (`kiwi_pc_tools`) also the PC tools (list, find, open, create,
 // copy, move, rename, delete to the Recycle Bin, launch an app, undo): their cards, results with an undo
 // button, and the allowed folders (read without a card) in the settings section.
+// With «التحكم بالشاشة» (`kiwi_screen_tools`) also the screen tools: their cards, steps and the
+// stop banner come from features/screen (this file emits "screen-active" while a screen task runs).
 // Exports for chat.js: toolsEnabled(), toolChat(payload, ai, signal), toolsEl(list).
-// Cross-feature deps: settings ("settings-open", "settings" events; state.settings).
+// Cross-feature deps: settings ("settings-open", "settings" events; state.settings);
+// screen (isScreenTool, screenCard, screenStepEl).
 
-import { state, on } from "../../core/state.js";
+import { state, on, emit } from "../../core/state.js";
 import * as api from "../../core/api.js";
 import { $, el, openModal, toast } from "../../core/dom.js";
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, formatDate, formatNumber } from "../../core/i18n.js";
 import strings from "./strings.js";
+import { isScreenTool, screenCard, screenStepEl } from "../screen/screen.js";
 
 registerStrings("tools", strings);
 
@@ -34,7 +38,7 @@ const TOOL_NAMES = /^(search_files|read_file|amount_in_words|create_reminder|lis
 const PC_TOOLS = /^(list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last|ask_folder|compare_files|pdf_pages|pdf_tables_to_excel)$/;
 // Document tools (src/tools/docs) that only read; pdf_tables_to_excel writes a new file.
 const DOC_READ = /^(ask_folder|compare_files|pdf_pages)$/;
-const toolName = name => (TOOL_NAMES.test(name) ? t(`kt_tool_${name}`) : String(name || ""));
+const toolName = name => (TOOL_NAMES.test(name) || isScreenTool(name) ? t(`kt_tool_${name}`) : String(name || ""));
 // launch_app names (same list as tools::pc::APPS).
 const APP_NAMES = /^(calculator|notepad|paint|explorer|task_manager|settings|settings_(display|sound|bluetooth|network|wifi|battery|update|apps|language|date_time|privacy))$/;
 const appName = n => (APP_NAMES.test(n) ? t(`kt_app_${n}`) : String(n || ""));
@@ -99,11 +103,13 @@ function confirmCard(ev, signal) {
         row(t("kt_field_title"), ev.title || ""),
         row(t("kt_field_when"), whenText(ev.when)),
         row(t("kt_field_repeat"), t(`kt_repeat_${/^(daily|weekly|monthly|yearly)$/.test(ev.repeat) ? ev.repeat : "none"}`)));
+    const sc = screenCard(ev); // features/screen: the screen task grant, risky key combos
+    if (sc) yes.textContent = sc.yes;
     const m = openModal({
-      title: isPc ? toolName(ev.name) : t(isSearch ? "kt_card_search_title" : isRead ? "kt_card_read_title" : "kt_card_reminder_title"),
+      title: sc ? sc.title : isPc ? toolName(ev.name) : t(isSearch ? "kt_card_search_title" : isRead ? "kt_card_read_title" : "kt_card_reminder_title"),
       className: "small kt-confirm",
-      body,
-      actions: allowFolder ? [no, allowFolder, yes] : [no, yes],
+      body: sc ? sc.body : body,
+      actions: allowFolder && !sc ? [no, allowFolder, yes] : [no, yes],
       onClose: () => { signal?.removeEventListener("abort", onAbort); resolve(ok); },
     });
     const onAbort = () => m.close(true);
@@ -115,7 +121,7 @@ function confirmCard(ev, signal) {
 /** What a reply keeps of each tool result (shown by toolsEl, saved with the conversation). */
 const keep = ev => {
   const out = { name: ev.name, ok: !!ev.ok };
-  for (const k of ["code", "message", "query", "count", "path", "truncated", "words", "title", "when", "to", "app", "op", "undoable", "recycle_bin", "journal_id"]) {
+  for (const k of ["code", "message", "query", "count", "path", "truncated", "words", "title", "when", "to", "app", "op", "undoable", "recycle_bin", "journal_id", "width", "height", "chars", "keys"]) {
     if (ev[k] != null) out[k] = ev[k];
   }
   return out;
@@ -128,7 +134,13 @@ const keep = ev => {
  */
 export async function* toolChat(payload, ai, signal) {
   const log = [];
+  let screen = false;
+  try {
   for await (const ev of api.toolsChatStream(payload, signal)) {
+    if (!screen && (ev.type === "tool_confirm" || ev.type === "tool_start") && isScreenTool(ev.name)) {
+      screen = true;
+      emit("screen-active", true);
+    }
     if (ev.type === "tool_confirm") {
       const ok = await confirmCard(ev, signal);
       try { await api.confirmTool(ev.confirm_id, ok); } catch { /* the turn ended meanwhile */ }
@@ -140,6 +152,9 @@ export async function* toolChat(payload, ai, signal) {
     } else if (ev.type !== "tool_start") {
       yield ev;
     }
+  }
+  } finally {
+    if (screen) emit("screen-active", false);
   }
 }
 
@@ -161,6 +176,8 @@ async function openFolder() {
 
 function stepEl(s) {
   const name = toolName(s.name);
+  const sc = isScreenTool(s.name) ? screenStepEl(s, name) : null;
+  if (sc) return sc;
   if (!s.ok) {
     if (s.code === "instafind_missing") {
       return el("li", { class: "kt-bad" }, t("kt_missing"), " ",

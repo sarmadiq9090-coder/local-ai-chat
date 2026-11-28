@@ -18,6 +18,7 @@ mod more_from;
 mod notices;
 mod online;
 mod recall;
+mod screen;
 mod settings;
 mod status;
 mod system;
@@ -47,4 +48,5 @@ pub fn router() -> Router<AppState> {
         .merge(recall::router())
         .merge(attach::router())
         .merge(voice::router())
+        .merge(screen::router())
 }
