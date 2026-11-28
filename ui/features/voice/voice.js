@@ -110,11 +110,14 @@ function showArabicHint() {
 /** Lemon's own Arabic voice is ready (engine in the build, voice downloaded). */
 const localArabic = () => !!(voiceStatus?.tts?.engine && voiceStatus.tts.model);
 
-/** The local voice would work after a one-time download from «الموديلات». */
+/** The local voice would work after a one-time download (the background manager, models/downloads.js). */
 const canDownloadVoice = () => !!(voiceStatus?.tts?.engine && !voiceStatus.tts.model);
 
-function offerVoiceDownload() {
-  notice(t("voice_ttsTitle"), el("p", { dir: "auto" }, t("voice_ttsText", { size: fmtSize(voiceStatus.tts.model_size) })),
+/** One click downloads the voice in the background like the other models; «الموديلات» if the catalog can't be read. */
+async function offerVoiceDownload() {
+  const size = fmtSize(voiceStatus.tts.model_size);
+  if (await offerCatalog(voiceStatus.tts.model_id, { title: t("voice_ttsTitle"), text: t("voice_ttsDlText", { size }) })) return;
+  notice(t("voice_ttsTitle"), el("p", { dir: "auto" }, t("voice_ttsText", { size })),
     { label: t("voice_openModels"), run: openModelManager });
 }
 

@@ -1,6 +1,7 @@
 //! Background model downloads (`crate::engine::downloads`): start, list, cancel.
-//! Any catalog id works: chat, embedding and speech models go to the models
-//! folder, the image model to `imagegen::models_dir`. See `docs/API.md`.
+//! Any catalog id works: chat, embedding and speech models and the read-aloud
+//! voice (`Kind::Tts`, fetched from its repo's `onnx/` folder by `CatalogEntry::url`)
+//! go to the models folder, the image model to `imagegen::models_dir`. See `docs/API.md`.
 
 use axum::{Json, Router, extract::State, routing::get, routing::post};
 use serde::Deserialize;

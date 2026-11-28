@@ -48,6 +48,7 @@ export default {
     voice_cancelSend: "إلغاء",
     voice_ttsTitle: "الصوت العربي غير منزَّل",
     voice_ttsText: "ليقرأ ليمون الردود العربية بصوت عالٍ يلزم تنزيل «الصوت العربي» (حوالي ⁦{size}⁩) مرة واحدة من «الموديلات». بعدها يعمل بلا إنترنت ولا يحتاج أي إعداد في ويندوز.",
+    voice_ttsDlText: "ليقرأ ليمون الردود العربية بصوت عالٍ يلزم تنزيل «الصوت العربي» (حوالي ⁦{size}⁩) مرة واحدة. يُنزَّل في الخلفية، وبعدها يعمل بلا إنترنت ولا يحتاج أي إعداد في ويندوز.",
     voice_ttsFailed: "تعذّرت قراءة النص العربي بصوت عالٍ.",
   },
   en: {
@@ -98,6 +99,7 @@ export default {
     voice_cancelSend: "Cancel",
     voice_ttsTitle: "Arabic voice not downloaded",
     voice_ttsText: "For Lemon to read Arabic replies aloud, download the “Arabic voice” (about {size}) once from “Models”. After that it works offline, with no Windows setup.",
+    voice_ttsDlText: "For Lemon to read Arabic replies aloud, download the “Arabic voice” (about {size}) once. It downloads in the background; after that it works offline, with no Windows setup.",
     voice_ttsFailed: "Couldn't read the Arabic text aloud.",
   },
 };
