@@ -101,8 +101,7 @@ async function clearData() {
   render();
   try {
     await api.clearOnline();
-    shown = "";
-    toast(t("onl_cleared"));
+    shown = ""; // the result (cleared / pending / failed) arrives as an event
   } catch (e) {
     toast(e.message, "error");
   }
@@ -183,6 +182,10 @@ async function pollEvents(after) {
       if (e.seq > after) {
         after = e.seq;
         if (e.kind === "google") showAlert(e.site);
+        // Honest result of "clear data": deleted, signed out but files still locked, or not done.
+        else if (e.kind === "cleared") toast(t("onl_cleared"));
+        else if (e.kind === "cleared_pending") toast(t("onl_clearedPending"));
+        else if (e.kind === "clear_failed") toast(t("onl_clearFailed"), "error");
       }
     } catch {
       await new Promise(r => setTimeout(r, 5000));

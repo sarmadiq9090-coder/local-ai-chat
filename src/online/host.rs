@@ -12,43 +12,53 @@
 //! new-window filter are set (the unit test in `tests.rs` keeps it that way).
 //! Downloads keep WebView2's own prompt and land in the user's Downloads folder.
 //! SmartScreen stays on for these panes (wry turns it off by default).
+//! Every pane has its own profile folder (`profiles.rs`), and frames inside a page may load
+//! only the hosts `frame_allowed` lists.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use tao::window::Window;
+use webview2_com::NavigationStartingEventHandler;
+use windows_core::PWSTR;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
-use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
+use wry::{
+    NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
+    WebViewExtWindows,
+};
 
-use super::{Cmd, EventKind, Nav, Rect, Site, decide, embedded, notify};
+use super::profiles::{
+    new_profile_name, read_current, remove_old_profiles, site_dir, write_current,
+};
+use super::{Cmd, EventKind, Nav, Rect, Site, decide, embedded, frame_allowed, notify};
 
 /// wry's default list minus `msSmartScreenProtection`.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
-/// Names the profile folder in use inside `webview-online\`.
-const CURRENT_FILE: &str = "current";
+
+/// One site's pane. The context (its profile folder) lives as long as the pane.
+struct Pane {
+    id: &'static str,
+    view: WebView,
+    _context: WebContext,
+}
 
 pub struct Host {
     root: PathBuf,
+    /// The generation folder in use (`profiles.rs`).
     profile: String,
-    context: Option<WebContext>,
-    panes: Vec<(&'static str, WebView)>,
+    panes: Vec<Pane>,
 }
 
 impl Host {
-    /// `root`: `<local data>\webview-online`. Profiles discarded earlier are deleted now.
+    /// `root`: `<local data>\webview-online`. Generations discarded earlier (or the old
+    /// one-profile layout) are deleted now.
     pub fn new(root: PathBuf) -> Self {
-        let profile = std::fs::read_to_string(root.join(CURRENT_FILE))
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| valid_profile_name(s))
-            .unwrap_or_else(new_profile_name);
-        let host = Self {
+        let profile = read_current(&root).unwrap_or_else(new_profile_name);
+        remove_old_profiles(&root, &profile);
+        Self {
             root,
             profile,
-            context: None,
             panes: Vec::new(),
-        };
-        remove_old_profiles(&host.root, &host.profile);
-        host
+        }
     }
 
     pub fn handle(&mut self, cmd: Cmd, window: &Window) {
@@ -56,19 +66,19 @@ impl Host {
             Cmd::Show { site, rect } => self.show(site, rect, window),
             Cmd::Bounds(rect) => {
                 if let Some(b) = bounds(rect) {
-                    for (_, p) in &self.panes {
-                        let _ = p.set_bounds(b);
+                    for p in &self.panes {
+                        let _ = p.view.set_bounds(b);
                     }
                 }
             }
             Cmd::Home(site) => {
-                if let Some((_, p)) = self.panes.iter().find(|(id, _)| *id == site.id) {
-                    let _ = p.load_url(site.home);
+                if let Some(p) = self.panes.iter().find(|p| p.id == site.id) {
+                    let _ = p.view.load_url(site.home);
                 }
             }
             Cmd::Hide => {
-                for (_, p) in &self.panes {
-                    let _ = p.set_visible(false);
+                for p in &self.panes {
+                    let _ = p.view.set_visible(false);
                 }
             }
             Cmd::Clear => self.clear(),
@@ -80,26 +90,26 @@ impl Host {
         if !embedded(site) {
             return;
         }
-        for (id, p) in &self.panes {
-            if *id != site.id {
-                let _ = p.set_visible(false);
+        for p in &self.panes {
+            if p.id != site.id {
+                let _ = p.view.set_visible(false);
             }
         }
-        if let Some((_, p)) = self.panes.iter().find(|(id, _)| *id == site.id) {
-            let _ = p.set_bounds(b);
-            let _ = p.set_visible(true);
+        if let Some(p) = self.panes.iter().find(|p| p.id == site.id) {
+            let _ = p.view.set_bounds(b);
+            let _ = p.view.set_visible(true);
             return;
         }
-        let dir = self.root.join(&self.profile);
+        // The generation is recorded (atomically) before the first pane writes into it.
+        let dir = site_dir(&self.root, &self.profile, site.id);
         if std::fs::create_dir_all(&dir).is_err()
-            || std::fs::write(self.root.join(CURRENT_FILE), &self.profile).is_err()
+            || (read_current(&self.root).as_deref() != Some(self.profile.as_str())
+                && write_current(&self.root, &self.profile).is_err())
         {
             return;
         }
-        let context = self
-            .context
-            .get_or_insert_with(|| WebContext::new(Some(dir)));
-        let built = WebViewBuilder::new_with_web_context(context)
+        let mut context = WebContext::new(Some(dir));
+        let built = WebViewBuilder::new_with_web_context(&mut context)
             .with_url(site.home)
             .with_bounds(b)
             .with_visible(true)
@@ -129,34 +139,74 @@ impl Host {
                 NewWindowResponse::Deny
             })
             .build_as_child(window);
-        if let Ok(p) = built {
-            self.panes.push((site.id, p));
+        if let Ok(view) = built {
+            restrict_frames(&view, site);
+            self.panes.push(Pane {
+                id: site.id,
+                view,
+                _context: context,
+            });
         }
     }
 
-    /// Close every pane and switch to a fresh, empty profile folder at once, so a
-    /// pane opened again is signed out. The old folder is deleted as soon as the
-    /// WebView2 processes let go of it, or at the next start.
+    /// Close every pane and switch to a new, empty generation of profile folders at once,
+    /// so a pane opened again is signed out. The new generation is recorded first, atomically:
+    /// if that fails nothing is cleared and the UI is told. The old folders are deleted as
+    /// soon as the WebView2 processes let go (retried here for a while, and at the next
+    /// start); the UI is told honestly when that is still pending.
     fn clear(&mut self) {
-        if let Some((_, p)) = self.panes.first() {
-            let _ = p.clear_all_browsing_data();
+        let next = new_profile_name();
+        if write_current(&self.root, &next).is_err() {
+            notify(EventKind::ClearFailed, None);
+            return;
+        }
+        // Every service has its own profile: wipe each, then close them all.
+        for p in &self.panes {
+            let _ = p.view.clear_all_browsing_data();
         }
         self.panes.clear();
-        self.context = None;
-        let old = std::mem::replace(&mut self.profile, new_profile_name());
-        let _ = std::fs::create_dir_all(&self.root);
-        let _ = std::fs::write(self.root.join(CURRENT_FILE), &self.profile);
-        let old_dir = self.root.join(old);
+        self.profile = next;
+        if remove_old_profiles(&self.root, &self.profile) == 0 {
+            notify(EventKind::Cleared, None);
+            return;
+        }
+        notify(EventKind::ClearedPending, None);
+        let (root, keep) = (self.root.clone(), self.profile.clone());
         std::thread::spawn(move || {
             for _ in 0..60 {
-                if !old_dir.exists() || std::fs::remove_dir_all(&old_dir).is_ok() {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if remove_old_profiles(&root, &keep) == 0 {
                     break;
                 }
-                std::thread::sleep(std::time::Duration::from_secs(1));
             }
         });
-        notify(EventKind::Cleared, None);
     }
+}
+
+/// Frame policy: a frame inside an allowed page may navigate only to hosts that
+/// `frame_allowed` lists (the site, its sign-in providers, captcha and bot checks).
+/// Anything else is cancelled, so an allowed page cannot render an unlisted site inside Lemon.
+fn restrict_frames(view: &WebView, site: &'static Site) {
+    let handler = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else {
+            return Ok(());
+        };
+        let uri = {
+            let mut uri = PWSTR::null();
+            unsafe { args.Uri(&mut uri)? };
+            webview2_com::take_pwstr(uri)
+        };
+        if !frame_allowed(site, &uri) {
+            unsafe { args.SetCancel(true)? };
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY: called on the window thread that owns the webview.
+    let _ = unsafe {
+        view.webview()
+            .add_FrameNavigationStarting(&handler, &mut token)
+    };
 }
 
 fn bounds(rect: Rect) -> Option<wry::Rect> {
@@ -165,56 +215,4 @@ fn bounds(rect: Rect) -> Option<wry::Rect> {
         position: PhysicalPosition::new(x, y).into(),
         size: PhysicalSize::new(w, h).into(),
     })
-}
-
-fn new_profile_name() -> String {
-    format!("p{}", uuid::Uuid::new_v4().simple())
-}
-
-/// Only names this module makes (`p` + 32 hex), so `current` can't point elsewhere.
-fn valid_profile_name(s: &str) -> bool {
-    s.len() == 33 && s.starts_with('p') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-/// Delete every profile folder except `keep` (left over from "clear data").
-fn remove_old_profiles(root: &Path, keep: &str) {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return;
-    };
-    for e in entries.flatten() {
-        let name = e.file_name();
-        let name = name.to_string_lossy();
-        if name != keep && valid_profile_name(&name) && e.path().is_dir() {
-            let _ = std::fs::remove_dir_all(e.path());
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn profile_names() {
-        let n = new_profile_name();
-        assert!(valid_profile_name(&n), "{n}");
-        assert!(!valid_profile_name("../../x"));
-        assert!(!valid_profile_name("webview"));
-        assert!(!valid_profile_name(&format!("p{}", "g".repeat(32))));
-    }
-
-    #[test]
-    fn old_profiles_are_removed_and_others_kept() {
-        let root = std::env::temp_dir().join(format!("lemon-online-{}", new_profile_name()));
-        let keep = new_profile_name();
-        let old = new_profile_name();
-        for d in [&keep, &old, &"other".to_string()] {
-            std::fs::create_dir_all(root.join(d).join("Default")).unwrap();
-        }
-        remove_old_profiles(&root, &keep);
-        assert!(root.join(&keep).exists());
-        assert!(!root.join(&old).exists());
-        assert!(root.join("other").exists());
-        std::fs::remove_dir_all(&root).unwrap();
-    }
 }

@@ -185,7 +185,9 @@ New shared state goes on `AppState` in `server/mod.rs`; new settings fields go i
 
 The online panes (`src/online`) are plain browsers for the user's own accounts. Never add to them:
 an initialization script, an IPC handler, a custom protocol, a changed user agent, `evaluate_script`,
-or anything that reads page content, cookies or forwards local chats (`tests.rs` checks `host.rs`).
+or anything that reads page content, cookies or forwards local chats (`tests.rs` checks `host.rs`). The only handlers are navigation/new-window filters and the
+frame policy (`frame_allowed`, hosts in `FRAME_HOSTS`); each service has its own profile folder
+(`profiles.rs`).
 DevTools only in debug builds. Navigation stays inside each site's allowlist (`SITES` in
 `online/mod.rs`); other links and every pop-up open in the user's browser; `accounts.google.com`
 is refused with an explanation (Google blocks embedded sign-in; never spoof the user agent).

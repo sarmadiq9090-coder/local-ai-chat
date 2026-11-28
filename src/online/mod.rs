@@ -6,8 +6,11 @@
 //! - Each pane is a plain top-level WebView2 navigation of the site: nothing is
 //!   added to the page, no messages are exchanged with it, and its page content is
 //!   never read. DevTools only in debug builds.
-//! - All panes share one profile folder of their own (`<local>\webview-online\<id>`),
-//!   separate from Lemon's UI profile, and "Sign out and clear data" discards it.
+//! - Each service has its own profile folder (`<local>\webview-online\<generation>\<site>`,
+//!   see `profiles.rs`), separate from Lemon's UI profile and from each other, so one site's
+//!   sign-in is never shared with another's. "Sign out and clear data" starts a new generation
+//!   and deletes the old one (a locked folder is retried, and deleted at the next start; the
+//!   UI is told when that is still pending).
 //! - Navigation is limited to a per-site allowlist ([`decide`]). Other web links and
 //!   every new-window request open in the user's browser. Google sign-in
 //!   (`accounts.google.com`) is blocked, because Google refuses embedded browsers,
@@ -24,6 +27,8 @@ use tokio::sync::watch;
 
 #[cfg(windows)]
 pub mod host;
+#[cfg(windows)]
+pub mod profiles;
 
 /// Embed the sites in Lemon's window. `false`: every site opens in the user's browser.
 pub const ONLINE_EMBED: bool = cfg!(feature = "online-embed");
@@ -217,17 +222,66 @@ fn is_loopback(u: &reqwest::Url) -> bool {
     host == "localhost" || host.ends_with(".localhost")
 }
 
+/// Hosts any site may load in a *frame* (iframe) besides its own `hosts` and [`COMMON_HOSTS`]:
+/// bot-check and captcha providers, and sign-in frames of identity providers. Frames only: a
+/// top-level navigation to these still goes through [`decide`] (Google sign-in stays refused
+/// there). Everything else is refused in frames by [`frame_allowed`]. Add a host here only
+/// after checking the sign-in or challenge live.
+pub const FRAME_HOSTS: &[&str] = &[
+    // Captcha / bot checks.
+    "hcaptcha.com",
+    "*.hcaptcha.com",
+    "www.recaptcha.net",
+    "*.arkoselabs.com", // ChatGPT's challenge
+    "*.funcaptcha.com",
+    // Sign-in frames of the identity providers the sites offer.
+    "idmsa.apple.com", // Sign in with Apple
+    "appleid.cdn-apple.com",
+    "accounts.google.com", // the "Sign in with Google" button frame; its pop-up goes to the browser
+    "www.gstatic.com",
+];
+
+/// May a frame (not the top page) of `site` navigate to `url`? Allowed: the site's own
+/// allowlist, the common challenge hosts, [`FRAME_HOSTS`], blank/srcdoc frames, blob: files of
+/// those, and `www.google.com/recaptcha/` (the rest of google.com is refused). https only.
+pub fn frame_allowed(site: &Site, url: &str) -> bool {
+    if url == "about:blank" || url == "about:srcdoc" {
+        return true;
+    }
+    let Ok(u) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if u.scheme() == "blob" {
+        return decide(site, url) == Nav::Allow;
+    }
+    if u.scheme() != "https"
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.port().is_some()
+    {
+        return false;
+    }
+    let Some(host) = u.host_str() else {
+        return false;
+    };
+    host_matches(
+        site.hosts.iter().chain(COMMON_HOSTS).chain(FRAME_HOSTS),
+        host,
+    ) || (host == "www.google.com" && u.path().starts_with("/recaptcha/"))
+}
+
 /// `host` is already lower-case ASCII (IDNA/punycode) from the URL parser.
 fn host_allowed(site: &Site, host: &str) -> bool {
-    site.hosts
-        .iter()
-        .chain(COMMON_HOSTS)
-        .any(|pat| match pat.strip_prefix("*.") {
-            Some(base) => host
-                .strip_suffix(base)
-                .is_some_and(|rest| rest.len() > 1 && rest.ends_with('.')),
-            None => host == *pat,
-        })
+    host_matches(site.hosts.iter().chain(COMMON_HOSTS), host)
+}
+
+fn host_matches<'a>(mut patterns: impl Iterator<Item = &'a &'static str>, host: &str) -> bool {
+    patterns.any(|pat| match pat.strip_prefix("*.") {
+        Some(base) => host
+            .strip_suffix(base)
+            .is_some_and(|rest| rest.len() > 1 && rest.ends_with('.')),
+        None => host == *pat,
+    })
 }
 
 // ------------------------------------------------------------------ commands
@@ -304,8 +358,13 @@ pub enum EventKind {
     None,
     /// A pane tried to open Google sign-in and was stopped.
     Google,
-    /// The profile was discarded.
+    /// The profiles were discarded and deleted from disk.
     Cleared,
+    /// Signed out (new, empty profiles), but the old folders are still locked: they are
+    /// deleted as soon as WebView2 lets go, or at the next start.
+    ClearedPending,
+    /// Nothing was cleared (the new profile could not be recorded): still signed in.
+    ClearFailed,
 }
 
 /// The latest pane event, for the UI's long poll (`GET /api/app/online/events`).

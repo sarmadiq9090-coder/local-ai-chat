@@ -199,3 +199,61 @@ fn nested_blob_prefixes_do_not_recurse() {
         Nav::Allow
     );
 }
+
+#[test]
+fn frames_may_only_load_known_hosts() {
+    let gpt = s("chatgpt");
+    for url in [
+        "about:blank",
+        "about:srcdoc",
+        "https://chatgpt.com/frame",
+        "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile",
+        "https://login.live.com/oauth20_authorize.srf",
+        "https://appleid.apple.com/auth/authorize",
+        "https://idmsa.apple.com/appleauth/auth/authorize/signin",
+        "https://newassets.hcaptcha.com/captcha/v1/x/static/hcaptcha.html",
+        "https://client-api.arkoselabs.com/v2/x/api.js",
+        "https://www.google.com/recaptcha/api2/anchor",
+        "https://accounts.google.com/gsi/button",
+        "blob:https://chatgpt.com/uuid",
+    ] {
+        assert!(frame_allowed(gpt, url), "{url}");
+    }
+    for url in [
+        "https://example.org/",
+        "https://www.google.com/",
+        "https://www.google.com/search?q=recaptcha/",
+        "https://evil.io/challenges.cloudflare.com",
+        "https://challenges.cloudflare.com.evil.io/",
+        "https://hcaptcha.com.evil.io/",
+        "http://chatgpt.com/",
+        "https://chatgpt.com:8443/",
+        "https://user@chatgpt.com/",
+        "https://127.0.0.1:5123/",
+        "data:text/html,<b>x</b>",
+        "javascript:alert(1)",
+        "file:///C:/x",
+        "blob:https://example.org/uuid",
+        "not a url",
+    ] {
+        assert!(!frame_allowed(gpt, url), "{url}");
+    }
+    // Each site's frames follow that site's own hosts.
+    assert!(!frame_allowed(s("claude"), "https://login.live.com/"));
+    assert!(frame_allowed(s("claude"), "https://claude.ai/x"));
+    assert!(frame_allowed(s("copilot"), "https://login.live.com/"));
+}
+
+/// The frame policy and the per-service profile must stay wired into every pane (the handler
+/// itself needs a live WebView2, which a unit test cannot start).
+#[test]
+fn every_pane_gets_the_frame_policy_and_its_own_profile() {
+    let src = include_str!("host.rs");
+    assert!(src.contains("add_FrameNavigationStarting"));
+    assert!(src.contains("frame_allowed("));
+    assert!(src.contains("site_dir("), "one profile folder per site");
+    assert!(
+        !src.contains("context: Option<WebContext>"),
+        "a shared context again"
+    );
+}
