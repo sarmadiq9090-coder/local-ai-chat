@@ -51,6 +51,12 @@ export async function recallNotes(conv, signal) {
   }
 }
 
+/** After an edit cut the chat below the folded part, the notebook describes messages that are
+ *  gone: drop it so it can never come back when the chat grows again. Mutates `conv`. */
+export function dropStaleNotebook(conv) {
+  if (conv?.notebook && !(conv.notebook.upto < conv.messages.length)) delete conv.notebook;
+}
+
 /** System prompt with the notebook (and recalled passages) appended, and the messages to send in full. Pure. */
 export function withNotebook(conv, systemPrompt, recalled = "") {
   const start = notebookStart(conv);

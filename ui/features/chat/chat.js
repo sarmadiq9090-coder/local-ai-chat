@@ -23,7 +23,7 @@ import { fenceFor } from "../exporter/exporter.js";
 import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
 import { toolsEnabled, toolChat, toolsEl } from "../tools/tools.js";
 import { reportButton } from "../report/report.js";
-import { withNotebook, updateNotebook, pauseNotebook, recallNotes } from "./notebook.js";
+import { withNotebook, updateNotebook, pauseNotebook, recallNotes, dropStaleNotebook } from "./notebook.js";
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, localizeDigits } from "../../core/i18n.js";
 import strings from "./strings.js";
@@ -96,6 +96,7 @@ function replyError(e, model) {
     return t("errOllamaDown");
   }
   if (/does not support (chat|generate)/i.test(msg)) return t("errNoChatSupport", { model: model || "" });
+  if (/context_too_long/.test(msg)) return t("errContextTooLong");
   return t("errorPrefix") + msg;
 }
 
@@ -419,7 +420,7 @@ export async function send(presetText) {
   if (isNew) conv = createConversation();
   if (isNew && state.assistantId) conv.assistant_id = state.assistantId; // assistants: bind the new chat
   const editing = isNew ? null : state.editIndex;
-  if (editing != null) conv.messages = conv.messages.slice(0, editing);
+  if (editing != null) { conv.messages = conv.messages.slice(0, editing); dropStaleNotebook(conv); }
   state.editIndex = null;
   $("#editBar").hidden = true;
 

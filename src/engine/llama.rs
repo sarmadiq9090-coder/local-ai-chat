@@ -955,9 +955,9 @@ impl Engine for LlamaEngine {
                         body["messages"] = Value::Array(msgs);
                         tries += 1;
                     }
+                    // The UI maps the `context_too_long` marker to its own message.
                     _ if overflow_tokens(&err).is_some() => anyhow::bail!(
-                        "engine: the message is too long for the context length ({ctx} tokens). \
-                         Raise «ذاكرة المحادثة» in Settings, or shorten the message or attachment."
+                        "context_too_long: the message is too long for the context length ({ctx} tokens)"
                     ),
                     _ => anyhow::bail!("engine: {err}"),
                 }
