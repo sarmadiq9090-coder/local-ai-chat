@@ -68,10 +68,23 @@ fn credentials_ports_and_odd_schemes_are_refused() {
     assert_eq!(decide(gpt, "https://u:p@chatgpt.com/"), Nav::Block);
     assert_eq!(decide(gpt, "https://chatgpt.com:8443/"), Nav::External);
     assert_eq!(decide(gpt, "http://chatgpt.com/"), Nav::External);
-    assert_eq!(
-        decide(gpt, "https://127.0.0.1:5123/api/app/status"),
-        Nav::External
-    );
+    // This computer is never a destination (Lemon's own server is on 127.0.0.1).
+    for url in [
+        "https://127.0.0.1:5123/api/app/status",
+        "http://127.0.0.1:5123/api/app/update/check?local=1",
+        "http://localhost:5123/",
+        "https://localhost/",
+        "http://app.localhost/",
+        "http://[::1]:5123/",
+        "http://[::ffff:127.0.0.1]/",
+        "http://127.1/",
+        "http://0x7f.0.0.1/",
+        "http://2130706433/",
+        "http://0.0.0.0/",
+        "blob:https://localhost/uuid",
+    ] {
+        assert_eq!(decide(gpt, url), Nav::Block, "{url}");
+    }
     for url in [
         "file:///C:/Windows/System32/calc.exe",
         "javascript:alert(1)",
@@ -163,4 +176,26 @@ fn events_count_up() {
     let e = subscribe().borrow().clone();
     assert!(e.seq > before);
     assert_eq!(e.kind, EventKind::Google);
+}
+
+/// A reviewer's input: one parse per prefix would recurse once for each `blob:`.
+#[test]
+fn nested_blob_prefixes_do_not_recurse() {
+    let url = format!("{}https://chatgpt.com/x", "blob:".repeat(3000));
+    // A tiny stack: a recursive `decide` would overflow it long before depth 3000.
+    let r = std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(move || decide(s("chatgpt"), &url))
+        .unwrap()
+        .join()
+        .expect("decide overflowed the stack");
+    assert_eq!(r, Nav::Block);
+    assert_eq!(
+        decide(s("chatgpt"), "blob:blob:https://chatgpt.com/x"),
+        Nav::Block
+    );
+    assert_eq!(
+        decide(s("chatgpt"), "blob:https://chatgpt.com/x"),
+        Nav::Allow
+    );
 }

@@ -153,18 +153,33 @@ pub fn decide(site: &Site, url: &str) -> Nav {
     let Ok(u) = reqwest::Url::parse(url) else {
         return Nav::Block;
     };
+    if u.scheme() == "blob" {
+        // A file the page made itself (e.g. a generated image): same rule as its origin.
+        // Exactly one `blob:` prefix is stripped and the rest is judged once, with no
+        // recursion, so a `blob:blob:blob:...` string costs one parse and is refused.
+        let Ok(inner) = reqwest::Url::parse(u.path()) else {
+            return Nav::Block;
+        };
+        return match inner.scheme() {
+            "https" if decide_web(site, &inner) == Nav::Allow => Nav::Allow,
+            _ => Nav::Block,
+        };
+    }
+    decide_web(site, &u)
+}
+
+/// The rules for a parsed, non-blob URL.
+fn decide_web(site: &Site, u: &reqwest::Url) -> Nav {
     if !u.username().is_empty() || u.password().is_some() {
+        return Nav::Block;
+    }
+    // This computer is never a destination from a pane: Lemon's own server listens on
+    // 127.0.0.1, and the default browser would load it as a fresh, top-level navigation.
+    if is_loopback(u) {
         return Nav::Block;
     }
     match u.scheme() {
         "https" => {}
-        // A file the page made itself (e.g. a generated image): same rule as its origin.
-        "blob" => {
-            return match decide(site, u.path()) {
-                Nav::Allow if u.path().starts_with("https://") => Nav::Allow,
-                _ => Nav::Block,
-            };
-        }
         "http" => return Nav::External,
         _ => return Nav::Block,
     }
@@ -181,6 +196,25 @@ pub fn decide(site: &Site, url: &str) -> Nav {
     } else {
         Nav::External
     }
+}
+
+/// localhost (and `*.localhost`), 127.0.0.0/8, ::1 and the unspecified addresses.
+fn is_loopback(u: &reqwest::Url) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    let Some(host) = u.host_str() else {
+        return false;
+    };
+    if let Some(v6) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        return v6.parse::<Ipv6Addr>().is_ok_and(|ip| {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        });
+    }
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return ip.is_loopback() || ip.is_unspecified();
+    }
+    host == "localhost" || host.ends_with(".localhost")
 }
 
 /// `host` is already lower-case ASCII (IDNA/punycode) from the URL parser.
