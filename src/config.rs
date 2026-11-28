@@ -113,6 +113,14 @@ pub struct Settings {
     /// Folders `read_file` may read without a card (added with the card's "allow
     /// this folder" or `POST /tools/folders`). At most 20; protected ones are dropped.
     pub kiwi_allowed_folders: Vec<String>,
+    /// «ذاكرة ليمون»: facts about the user in memory.json go into the system prompt and the
+    /// model may propose `remember`/`forget` (each on a card). On by default, empty (`tools::memory`).
+    pub memory_enabled: bool,
+    /// «البحث في الإنترنت»: the `web_search`/`fetch_url`/`research` tools (free official APIs
+    /// only, `tools::web`). Off by default: it sends the query over the internet.
+    pub web_search: bool,
+    /// Web sources the user unticked (names from `tools::web::sources`); empty = all on.
+    pub web_sources_off: Vec<String>,
     /// Not stored: true while settings.json holds no `language` (the first-run
     /// default is in use). GET /settings reports it so the UI can keep the language
     /// an existing user already had; any save stores `language` and clears it.
@@ -150,6 +158,9 @@ impl Default for Settings {
             instafind_path: String::new(),
             kiwi_pc_tools: false,
             kiwi_allowed_folders: Vec::new(),
+            memory_enabled: true,
+            web_search: false,
+            web_sources_off: Vec::new(),
             language_unsaved: false,
             engine_unsaved: false,
         }

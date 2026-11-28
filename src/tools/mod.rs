@@ -24,10 +24,12 @@
 
 pub mod docs;
 pub mod instafind;
+pub mod memory;
 pub mod pc;
 pub mod readfile;
 pub mod reminder;
 pub mod tafqit;
+pub mod web;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -64,6 +66,11 @@ pub enum Tool {
     CompareFiles,
     PdfPages,
     PdfTablesToExcel,
+    Remember,
+    Forget,
+    WebSearch,
+    FetchUrl,
+    Research,
 }
 
 impl Tool {
@@ -112,6 +119,11 @@ impl Tool {
             Tool::CompareFiles => "compare_files",
             Tool::PdfPages => "pdf_pages",
             Tool::PdfTablesToExcel => "pdf_tables_to_excel",
+            Tool::Remember => "remember",
+            Tool::Forget => "forget",
+            Tool::WebSearch => "web_search",
+            Tool::FetchUrl => "fetch_url",
+            Tool::Research => "research",
         }
     }
 
@@ -120,6 +132,8 @@ impl Tool {
             .into_iter()
             .chain(Tool::PC)
             .chain(docs::TOOLS)
+            .chain(memory::TOOLS)
+            .chain(web::TOOLS)
             .find(|t| t.name() == name)
     }
 
@@ -146,6 +160,8 @@ impl Tool {
                  is asked first."
             }
             t if docs::is_docs(t) => docs::description(t),
+            t if memory::is_memory(t) => memory::description(t),
+            t if web::is_web(t) => web::description(t),
             t => pc::description(t),
         }
     }
@@ -198,6 +214,8 @@ impl Tool {
                 "additionalProperties": false
             }),
             t if docs::is_docs(t) => docs::schema(t),
+            t if memory::is_memory(t) => memory::schema(t),
+            t if web::is_web(t) => web::schema(t),
             t => pc::schema(t),
         }
     }
@@ -662,9 +680,12 @@ pub async fn run_turn(
 ) -> anyhow::Result<()> {
     let mut trace: Vec<Value> = Vec::new();
     let mut last_done: Option<ChatEvent> = None;
+    let ext = memory::current().await;
+    web::note_turn(&ctx.conversation_id, &req.messages);
     for round in 0..=MAX_ROUNDS {
         req.tools = (round < MAX_ROUNDS)
-            .then(|| docs::with_docs(definitions_for(ctx.pc.is_some()), ctx.pc.is_some()));
+            .then(|| docs::with_docs(definitions_for(ctx.pc.is_some()), ctx.pc.is_some()))
+            .map(|d| memory::with_extra(d, ext.as_ref()));
         let mut stream = engine.chat_stream(req.clone()).await?;
         let mut text = String::new();
         let mut parts = CallParts::default();
@@ -754,6 +775,8 @@ async fn execute(call: &Call, ctx: &Ctx, tx: &mpsc::Sender<Value>) -> anyhow::Re
         Tool::AmountInWords => tafqit::run(&args),
         Tool::CreateReminder => reminder::run(ctx, &args).await,
         t if docs::is_docs(t) => docs::run(t, ctx, &args).await,
+        t if memory::is_memory(t) => memory::run(t, ctx, &args).await,
+        t if web::is_web(t) => web::run(t, ctx, &args).await,
         t => match &ctx.pc {
             Some(p) => pc::run(t, ctx, p, &args).await,
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),

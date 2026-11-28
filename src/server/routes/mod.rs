@@ -14,6 +14,7 @@ mod conversations;
 mod crash;
 mod engine;
 mod export;
+mod memory;
 mod more_from;
 mod notices;
 mod online;
@@ -23,6 +24,7 @@ mod status;
 mod system;
 mod tools;
 mod voice;
+mod web;
 #[cfg(not(feature = "store"))]
 mod update;
 #[cfg(feature = "store")]
@@ -47,4 +49,6 @@ pub fn router() -> Router<AppState> {
         .merge(recall::router())
         .merge(attach::router())
         .merge(voice::router())
+        .merge(memory::router())
+        .merge(web::router())
 }
