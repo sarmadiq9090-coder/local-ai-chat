@@ -881,8 +881,13 @@ impl Engine for LlamaEngine {
                         valid_model_id(&name) && !name.to_ascii_lowercase().starts_with("mmproj");
                     let meta = entry.metadata().ok();
                     if is_model && meta.as_ref().is_some_and(|m| m.is_file()) {
+                        let mut caps = capabilities(&name);
+                        // Its projector next to it (`mmproj-<file>`): the model can see images.
+                        if dir.join(super::catalog::mmproj_name(&name)).is_file() {
+                            caps.push("vision".into());
+                        }
                         out.push(ModelInfo {
-                            capabilities: Some(capabilities(&name)),
+                            capabilities: Some(caps),
                             id: name,
                             source: *source,
                             size: meta.map(|m| m.len()),

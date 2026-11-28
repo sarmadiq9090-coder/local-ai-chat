@@ -444,7 +444,7 @@ pub fn extract_listed(zip: &Path, ship: &[String], engine_dir: &Path) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::Ordering;
 
     use sha2::{Digest, Sha256};

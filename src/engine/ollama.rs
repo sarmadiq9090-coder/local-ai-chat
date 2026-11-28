@@ -387,6 +387,27 @@ fn ollama_line(v: &Value, out: &mut Vec<anyhow::Result<ChatEvent>>, calls_seen: 
 fn to_ollama_messages(mut msgs: Vec<Value>) -> Vec<Value> {
     let mut names: Vec<(String, String)> = Vec::new();
     for m in &mut msgs {
+        // OpenAI content parts (text + `data:` image URLs) → `content` text + base64 `images`.
+        if let Some(parts) = m.get("content").and_then(Value::as_array).cloned() {
+            let mut text = String::new();
+            let mut images = Vec::new();
+            for p in &parts {
+                match p.get("type").and_then(Value::as_str) {
+                    Some("text") => text.push_str(p["text"].as_str().unwrap_or("")),
+                    Some("image_url") => {
+                        let url = p["image_url"]["url"].as_str().unwrap_or("");
+                        if let Some((_, b64)) = url.split_once(";base64,") {
+                            images.push(json!(b64));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            m["content"] = json!(text);
+            if !images.is_empty() {
+                m["images"] = json!(images);
+            }
+        }
         if let Some(calls) = m.get_mut("tool_calls").and_then(Value::as_array_mut) {
             for c in calls {
                 let id = c
@@ -636,6 +657,19 @@ mod tests {
         assert_eq!(m[1]["tool_calls"][1]["function"]["arguments"], json!({}));
         assert_eq!(m[2]["tool_name"], "amount_in_words");
         assert_eq!(m[2]["content"], "خمسة");
+    }
+
+    #[test]
+    fn image_parts_become_ollama_images() {
+        let msgs = vec![json!({"role":"user","content":[
+            {"type":"text","text":"ما هذا؟"},
+            {"type":"image_url","image_url":{"url":"data:image/jpeg;base64,QUJD"}}
+        ]})];
+        let m = to_ollama_messages(msgs);
+        assert_eq!(
+            m[0],
+            json!({"role":"user","content":"ما هذا؟","images":["QUJD"]})
+        );
     }
 
     #[test]
