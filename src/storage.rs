@@ -17,7 +17,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::config::write_atomic;
+use crate::config::{strip_bom, write_atomic};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ConversationMeta {
@@ -167,7 +167,7 @@ impl ConversationStore {
     /// unreadable, or [`CorruptConversation`] if it isn't valid JSON.
     pub fn get(&self, id: &str) -> anyhow::Result<Option<Value>> {
         match std::fs::read(self.file(id)) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(bytes) => match serde_json::from_slice(strip_bom(&bytes)) {
                 Ok(v) => Ok(Some(v)),
                 Err(e) => Err(CorruptConversation(e.to_string()).into()),
             },
@@ -207,7 +207,7 @@ impl ConversationStore {
 /// unreadable file or one whose name isn't a valid id.
 fn read_meta(path: &Path, modified: Option<SystemTime>) -> Option<ConversationMeta> {
     let bytes = std::fs::read(path).ok()?;
-    ConversationMeta::parse(&bytes).or_else(|| {
+    ConversationMeta::parse(strip_bom(&bytes)).or_else(|| {
         let stem = path.file_stem()?.to_str()?;
         ConversationStore::valid_id(stem)
             .then(|| ConversationMeta::corrupt(stem.to_string(), modified))
@@ -223,6 +223,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lac-conv-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         (ConversationStore::new(&dir), dir)
+    }
+
+    #[test]
+    fn a_bom_is_not_corruption() {
+        let (store, dir) = temp_store();
+        std::fs::write(
+            dir.join("c.json"),
+            b"\xEF\xBB\xBF{\"id\":\"c\",\"title\":\"C\",\"updated_at\":3}",
+        )
+        .unwrap();
+        let list = store.list().unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(!list[0].corrupt, "{:?}", list[0].corrupt);
+        assert_eq!(store.get("c").unwrap().unwrap()["title"], "C");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

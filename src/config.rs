@@ -222,7 +222,7 @@ impl Settings {
         let Ok(bytes) = std::fs::read(path) else {
             return defaults;
         };
-        let obj = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        let obj = match serde_json::from_slice::<serde_json::Value>(strip_bom(&bytes)) {
             Ok(serde_json::Value::Object(obj)) => obj,
             Ok(_) | Err(_) => {
                 let backup = corrupt_backup_path(path);
@@ -382,6 +382,12 @@ fn corrupt_backup_path(path: &Path) -> PathBuf {
         .expect("a free backup name")
 }
 
+/// `bytes` without a leading UTF-8 BOM (Notepad and some editors add one; JSON
+/// readers would call the file corrupt).
+pub fn strip_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
 /// Write via a temp file + rename so a crash never leaves a half-written file.
 /// Each call uses its own temp name, so concurrent writes never collide.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
@@ -399,6 +405,25 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod language_tests {
     use super::*;
+
+    #[test]
+    fn a_bom_is_not_corruption() {
+        assert_eq!(strip_bom(b"\xEF\xBB\xBF{}"), b"{}");
+        assert_eq!(strip_bom(b"{}"), b"{}");
+        let dir = std::env::temp_dir().join(format!("lac-bom-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(
+            &file,
+            b"\xEF\xBB\xBF{\"language\":\"en\",\"theme\":\"light\"}",
+        )
+        .unwrap();
+        let s = Settings::load(&file);
+        assert_eq!((s.language.as_str(), s.theme), ("en", Theme::Light));
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(names.len(), 1, "no .corrupt backup");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn language_defaults_and_sanitizes() {
