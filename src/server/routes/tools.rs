@@ -228,9 +228,14 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
             r = tools::run_turn(engine, req, &ctx, &tx) => r,
         };
         if let Err(e) = r {
-            let _ = tx
-                .send(json!({ "error": format!("{e:#}"), "code": "engine_error" }))
-                .await;
+            let error = format!("{e:#}");
+            // The model's template cannot take tools: the UI answers once without them.
+            let code = if error.contains("tools_unsupported") {
+                "tools_unsupported"
+            } else {
+                "engine_error"
+            };
+            let _ = tx.send(json!({ "error": error, "code": code })).await;
         }
     });
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {

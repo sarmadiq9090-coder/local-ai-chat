@@ -20,7 +20,7 @@ async fn get_settings(State(s): State<AppState>) -> ApiResult<Json<Value>> {
     }
     // What «تلقائي» picks on this PC, also while a manual value is set (not stored).
     let (ram, vram) = hardware(&s);
-    body["num_ctx_auto_value"] = crate::config::auto_num_ctx(ram, vram).into();
+    body["num_ctx_auto_value"] = crate::config::auto_num_ctx(ram, vram, current.kiwi_tools).into();
     Ok(Json(body))
 }
 
@@ -72,6 +72,6 @@ async fn put_settings(
     new.save(&s.paths.settings_file)?;
     *current = new.clone();
     let mut body = serde_json::to_value(&new)?;
-    body["num_ctx_auto_value"] = crate::config::auto_num_ctx(ram, vram).into();
+    body["num_ctx_auto_value"] = crate::config::auto_num_ctx(ram, vram, new.kiwi_tools).into();
     Ok(Json(body))
 }

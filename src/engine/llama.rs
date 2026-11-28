@@ -880,24 +880,36 @@ fn trim_history(msgs: &[Value], need: usize, have: usize) -> Option<Vec<Value>> 
 }
 
 /// What a GGUF can do: from its catalog entry, else guessed from the name.
+/// "tools" (the chat sends turns through the Kiwi tools route): catalog entries with
+/// `tools: true`, and chat files that are not in the catalog (unknown: allowed; the chat
+/// falls back to a plain reply once when the engine refuses tools, `tools_unsupported`).
 pub(crate) fn capabilities(file: &str) -> Vec<String> {
     use super::catalog::{Kind, by_file};
-    let caps: &[&str] = match by_file(file) {
-        Some(e) if e.kind == Kind::Embed => &["embedding"],
-        Some(e) if e.thinking => &["completion", "thinking"],
-        Some(_) => &["completion"],
+    let mut caps: Vec<&str> = match by_file(file) {
+        Some(e) if e.kind == Kind::Embed => vec!["embedding"],
+        Some(e) => {
+            let mut c = vec!["completion"];
+            if e.thinking {
+                c.push("thinking");
+            }
+            if e.tools {
+                c.push("tools");
+            }
+            c
+        }
         None => {
             let n = file.to_ascii_lowercase();
             if ["embed", "bge", "minilm", "nomic", "e5-"]
                 .iter()
                 .any(|k| n.contains(k))
             {
-                &["embedding"]
+                vec!["embedding"]
             } else {
-                &["completion"]
+                vec!["completion", "tools"]
             }
         }
     };
+    caps.dedup();
     caps.iter().map(|c| c.to_string()).collect()
 }
 
@@ -1003,6 +1015,10 @@ impl Engine for LlamaEngine {
                     }
                     // The UI maps the `tool_args_invalid` marker to its own message.
                     anyhow::bail!("tool_args_invalid: {err}");
+                }
+                // The model's chat template cannot take tools: the UI answers once without them.
+                if body.get("tools").is_some() && super::is_tool_template_error(&err) {
+                    anyhow::bail!("tools_unsupported: {err}");
                 }
                 let fit = overflow_tokens(&err).and_then(|(need, have)| {
                     let msgs = body["messages"].as_array()?;
@@ -1302,12 +1318,21 @@ mod unit {
     fn capabilities_from_catalog_or_name() {
         assert_eq!(
             capabilities("Qwen3.5-4B-Q4_K_M.gguf"),
-            ["completion", "thinking"]
+            ["completion", "thinking", "tools"]
         );
+        // Catalog `tools: false`: plain chat only.
         assert_eq!(capabilities("gemma-4-E4B-it-Q4_K_M.gguf"), ["completion"]);
         assert_eq!(capabilities("bge-m3-Q8_0.gguf"), ["embedding"]);
         assert_eq!(capabilities("bge-m3.gguf"), ["embedding"]);
-        assert_eq!(capabilities("my-model.gguf"), ["completion"]);
+        // Not in the catalog: tools allowed (fallback on a tools_unsupported error).
+        assert_eq!(capabilities("my-model.gguf"), ["completion", "tools"]);
+        // Every catalog chat entry: "tools" exactly when its flag says so.
+        for e in crate::engine::catalog::CATALOG {
+            if e.kind == crate::engine::catalog::Kind::Chat {
+                let caps = capabilities(e.model.file);
+                assert_eq!(caps.iter().any(|c| c == "tools"), e.tools, "{}", e.id);
+            }
+        }
     }
 
     /// A projector next to a model (`mmproj-<file>`) adds "vision"; it is not listed itself.
@@ -1338,8 +1363,8 @@ mod unit {
         assert_eq!(
             caps,
             [
-                ("a.gguf", vec!["completion".into(), "vision".into()]),
-                ("b.gguf", vec!["completion".to_string()]),
+                ("a.gguf", vec!["completion".into(), "tools".into(), "vision".into()]),
+                ("b.gguf", vec!["completion".to_string(), "tools".to_string()]),
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

@@ -124,7 +124,8 @@ pub struct Settings {
     pub instafind_path: String,
     /// «التحكم بالملفات»: with `kiwi_tools`, also the PC tools (list, open, copy,
     /// move, rename, delete to the Recycle Bin, launch an app; `tools::pc`) and the
-    /// document and writing tools. On by default: looking needs no card, every change does.
+    /// document and writing tools. On by default (looking needs no card, every change
+    /// does), except on a fresh install on a PC under 14 GiB of RAM (`first_run`).
     pub kiwi_pc_tools: bool,
     /// Folders `read_file` may read without a card (added with the card's "allow
     /// this folder" or `POST /tools/folders`). At most 20; protected ones are dropped.
@@ -207,14 +208,25 @@ impl Default for Settings {
 /// discrete GPU at most 16384: WP5 measured 50 s to the first word for an 8k-token
 /// prompt on the CPU (Gemma 4 E2B), so a 32k history would be far too slow there.
 /// Unknown RAM (0) gives 8192.
-pub fn auto_num_ctx(ram_bytes: u64, gpu_vram_mib: u64) -> u32 {
-    const GIB: u64 = 1024 * 1024 * 1024;
+///
+/// With the Kiwi tools on (`tools`) never less than 16384 unless the PC is small
+/// ([`is_small_pc`]): the tool definitions alone take about 3,500 tokens of the prompt.
+pub fn auto_num_ctx(ram_bytes: u64, gpu_vram_mib: u64, tools: bool) -> u32 {
     let by_ram = match ram_bytes {
-        r if r < 14 * GIB => 8192,
+        r if is_small_pc(r) => 8192,
         r if r < 28 * GIB => 16384,
         _ => 32768,
     };
-    if gpu_vram_mib == 0 { by_ram.min(16384) } else { by_ram }
+    let ctx = if gpu_vram_mib == 0 { by_ram.min(16384) } else { by_ram };
+    if tools && !is_small_pc(ram_bytes) { ctx.max(16384) } else { ctx }
+}
+
+const GIB: u64 = 1024 * 1024 * 1024;
+
+/// Under 14 GiB of RAM (or unknown, 0): «تلقائي» picks 8192 there, too small for the
+/// PC tools' definitions, so a fresh install starts with `kiwi_pc_tools` off.
+pub fn is_small_pc(ram_bytes: u64) -> bool {
+    ram_bytes < 14 * GIB
 }
 
 /// Total RAM of this PC in bytes (0 when unknown).
@@ -268,7 +280,16 @@ impl Settings {
     /// Defaults for a user who has not chosen a language yet: the UI language
     /// (and the built-in prompt) follow the Windows display language.
     pub fn first_run() -> Self {
-        Self::first_run_in(system_ui_language())
+        Self::first_run_for(system_ui_language(), machine_ram_bytes())
+    }
+
+    /// `first_run_in` for a PC with `ram_bytes` of RAM: on a small PC ([`is_small_pc`])
+    /// «التحكم بالملفات» starts off. Only defaults: a saved `kiwi_pc_tools` always wins.
+    fn first_run_for(language: &str, ram_bytes: u64) -> Self {
+        Self {
+            kiwi_pc_tools: !is_small_pc(ram_bytes),
+            ..Self::first_run_in(language)
+        }
     }
 
     fn first_run_in(language: &str) -> Self {
@@ -295,7 +316,7 @@ impl Settings {
     /// While `num_ctx_auto` is on, `num_ctx` = [`auto_num_ctx`] for this hardware.
     pub fn with_auto_ctx(mut self, ram_bytes: u64, gpu_vram_mib: u64) -> Self {
         if self.num_ctx_auto {
-            self.num_ctx = auto_num_ctx(ram_bytes, gpu_vram_mib);
+            self.num_ctx = auto_num_ctx(ram_bytes, gpu_vram_mib, self.kiwi_tools);
         }
         self
     }
@@ -767,19 +788,18 @@ mod language_tests {
 
     #[test]
     fn context_auto_by_ram() {
-        const GIB: u64 = 1024 * 1024 * 1024;
         const GPU: u64 = 8 * 1024; // MiB
-        assert_eq!(auto_num_ctx(0, GPU), 8192);
-        assert_eq!(auto_num_ctx(4 * GIB, GPU), 8192);
-        assert_eq!(auto_num_ctx(8 * GIB - 300_000_000, GPU), 8192);
-        assert_eq!(auto_num_ctx(15_900_000_000, GPU), 16384);
-        assert_eq!(auto_num_ctx(16 * GIB, GPU), 16384);
-        assert_eq!(auto_num_ctx(32 * GIB - 400_000_000, GPU), 32768);
-        assert_eq!(auto_num_ctx(64 * GIB, GPU), 32768);
+        assert_eq!(auto_num_ctx(0, GPU, false), 8192);
+        assert_eq!(auto_num_ctx(4 * GIB, GPU, false), 8192);
+        assert_eq!(auto_num_ctx(8 * GIB - 300_000_000, GPU, false), 8192);
+        assert_eq!(auto_num_ctx(15_900_000_000, GPU, false), 16384);
+        assert_eq!(auto_num_ctx(16 * GIB, GPU, false), 16384);
+        assert_eq!(auto_num_ctx(32 * GIB - 400_000_000, GPU, false), 32768);
+        assert_eq!(auto_num_ctx(64 * GIB, GPU, false), 32768);
         // CPU only: never more than 16384.
-        assert_eq!(auto_num_ctx(64 * GIB, 0), 16384);
-        assert_eq!(auto_num_ctx(16 * GIB, 0), 16384);
-        assert_eq!(auto_num_ctx(8 * GIB, 0), 8192);
+        assert_eq!(auto_num_ctx(64 * GIB, 0, false), 16384);
+        assert_eq!(auto_num_ctx(16 * GIB, 0, false), 16384);
+        assert_eq!(auto_num_ctx(8 * GIB, 0, false), 8192);
         let s = Settings::default();
         assert!(s.num_ctx_auto);
         assert_eq!(s.clone().with_auto_ctx(16 * GIB, GPU).num_ctx, 16384);
@@ -789,6 +809,50 @@ mod language_tests {
             ..s
         };
         assert_eq!(manual.with_auto_ctx(64 * GIB, GPU).num_ctx, 4096);
+    }
+
+    #[test]
+    fn context_auto_with_tools_is_at_least_16k() {
+        // Kiwi tools on: never below 16384 from 14 GiB up, on any GPU or none.
+        for ram in [14 * GIB, 15_900_000_000, 16 * GIB, 32 * GIB, 64 * GIB] {
+            for vram in [0, 4 * 1024, 8 * 1024] {
+                assert!(auto_num_ctx(ram, vram, true) >= 16384, "{ram} {vram}");
+            }
+        }
+        // A small (or unknown) PC keeps 8192 either way.
+        for ram in [0, 4 * GIB, 8 * GIB, 14 * GIB - 1] {
+            assert_eq!(auto_num_ctx(ram, 8 * 1024, true), 8192);
+        }
+        assert_eq!(auto_num_ctx(64 * GIB, 8 * 1024, true), 32768);
+        // `with_auto_ctx` follows the setting.
+        let s = Settings::default();
+        assert!(s.kiwi_tools);
+        assert_eq!(s.clone().with_auto_ctx(16 * GIB, 0).num_ctx, 16384);
+        let off = Settings { kiwi_tools: false, ..s };
+        assert_eq!(off.with_auto_ctx(16 * GIB, 0).num_ctx, 16384);
+    }
+
+    #[test]
+    fn small_pc_starts_without_pc_tools() {
+        // Fresh install under 14 GiB (or unknown RAM): «التحكم بالملفات» off, the rest as usual.
+        for ram in [0, 8 * GIB, 14 * GIB - 1] {
+            let s = Settings::first_run_for("ar", ram);
+            assert!(s.kiwi_tools && !s.kiwi_pc_tools, "{ram}");
+            assert!(s.num_ctx_auto && s.memory_enabled);
+        }
+        for ram in [14 * GIB, 16 * GIB, 64 * GIB] {
+            assert!(Settings::first_run_for("ar", ram).kiwi_pc_tools, "{ram}");
+        }
+        // A saved choice wins on a small PC: the defaults only fill missing fields.
+        let dir = std::env::temp_dir().join(format!("lac-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        let small = || Settings::load_with(&file, Settings::first_run_for("ar", 8 * GIB));
+        std::fs::write(&file, br#"{"language":"ar","kiwi_pc_tools":true}"#).unwrap();
+        assert!(small().kiwi_pc_tools);
+        std::fs::write(&file, br#"{"language":"ar"}"#).unwrap();
+        assert!(!small().kiwi_pc_tools);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

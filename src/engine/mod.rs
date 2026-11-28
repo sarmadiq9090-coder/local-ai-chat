@@ -232,6 +232,18 @@ pub fn is_tool_args_error(err: &str) -> bool {
     err.contains("Failed to parse tool call arguments")
 }
 
+/// An engine answer meaning the model's chat template cannot take `tools` (llama-server
+/// without `--jinja`, or a template it cannot render tools with). Matched loosely on
+/// "tool" plus a support/template word; a tool call with bad arguments is not one.
+pub fn is_tool_template_error(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    !is_tool_args_error(err)
+        && e.contains("tool")
+        && ["not support", "unsupported", "jinja", "template"]
+            .iter()
+            .any(|k| e.contains(k))
+}
+
 /// `s` cut to at most `max` bytes on a char boundary.
 pub(crate) fn truncate(s: &str, max: usize) -> &str {
     if s.len() <= max {

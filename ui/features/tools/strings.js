@@ -3,7 +3,7 @@
 
 export default {
   ar: {
-    kt_section: "أدوات كيوي (تجريبية)",
+    kt_section: "أدوات كيوي",
     kt_toggle: "اسمح للنموذج باستخدام أدوات كيوي",
     kt_about: "يستطيع النموذج البحث عن ملفاتك بالاسم عبر «بحث سريع» (InstaFind)، وقراءة ملف وجده أو اخترته أنت، وكتابة المبالغ بالحروف، وإنشاء ملف تذكير تستورده في «تذكّرني». يسألك Lemon قبل قراءة أي ملف وقبل إنشاء أي تذكير، ولا يرسل شيئاً، ولا يغيّر ملفاتك إلا مع «التحكم بالملفات» وبموافقتك على كل تغيير. تعمل مع المحرك المدمج فقط.",
     kt_engine_note: "أدوات كيوي تعمل مع المحرك المدمج فقط، لا مع Ollama.",
@@ -143,7 +143,7 @@ export default {
     kt_pc_done_pdf_tables_to_excel: "حُفظت الجداول (العدد: {count}) في ملف Excel:",
   },
   en: {
-    kt_section: "Kiwi tools (experimental)",
+    kt_section: "Kiwi tools",
     kt_toggle: "Let the model use the Kiwi tools",
     kt_about: "The model can search your files by name with InstaFind, read a file it found or that you picked, write amounts in words, and create a reminder file you import into Remember Me. Lemon asks you before reading any file and before creating any reminder, never sends anything, and changes your files only with “File control” on and your yes to each change. Works with the built-in engine only.",
     kt_engine_note: "Kiwi tools work with the built-in engine only, not with Ollama.",

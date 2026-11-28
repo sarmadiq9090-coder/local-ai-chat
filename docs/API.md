@@ -39,7 +39,8 @@ type Settings = {
                              // else 32768; without a discrete GPU at most 16384 (until the hardware
                              // probe has run, the GPU counts as none). A file from before this field is auto unless it stores a
                              // num_ctx other than the old default 8192; a PUT with num_ctx but no
-                             // num_ctx_auto sets it false (that exact value is kept)
+                             // num_ctx_auto sets it false (that exact value is kept). With kiwi_tools
+                             // on, never below 16384 from 14 GiB of RAM up (tool definitions ≈ 3,500 tokens)
   theme: "dark" | "light" | "system" | "lemon" | "navy" | "sage" | "contrast"; // default "dark";
                              // unknown → "dark". lemon/navy/contrast are dark-based, sage light-based
                              // (<html data-theme> = base, data-palette = name; ui/core/base.css)
@@ -64,7 +65,8 @@ type Settings = {
                              // value is kept, so older installs keep what they had)
   instafind_path: string;    // user-picked InstaFind bahth.exe ("" = none; another file name → "")
   kiwi_pc_tools: boolean;    // «التحكم بالملفات»: with kiwi_tools, also the PC, document and writing
-                             // tools (default true; looking needs no card, every change asks on one)
+                             // tools (default true; false on a fresh install under 14 GiB of RAM;
+                             // looking needs no card, every change asks on one)
   kiwi_allowed_folders: string[]; // folders read_file reads without a card (≤ 20; drive roots and
                              // protected folders are dropped on save)
   kiwi_screen_tools: boolean; // «التحكم بالشاشة (تجريبي)»: with kiwi_tools, also the screen tools (default false)
@@ -348,7 +350,9 @@ type EngineModel = {
   source: "starter" | "user" | "ollama";
   size: number | null;         // bytes
   capabilities?: string[];     // "completion", "thinking", "embedding", "tools"… (llama: from the catalog,
-                               // else guessed from the name; plus "vision" when `mmproj-<file>` is next to it)
+                               // else guessed from the name; plus "vision" when `mmproj-<file>` is next to it;
+                               // "tools" = catalog `tools: true` or a chat file not in the catalog — the
+                               // chat sends turns through /tools/chat only for these)
   catalog_id?: string; display_name?: string; licence?: string; licence_url?: string; // llama files that are catalog entries
 };
 type Catalog = {
@@ -496,7 +500,8 @@ character budget (`assistants::extract::pdf_pages`); a page that fails comes bac
 | POST | `/tools/undo` | `{id?}` (the user's click is the confirmation; `id` = a result's `journal_id`: undone only while it is still the last change) | `{ok: true, undone: {op, path, to, recycle_bin}}`; 400 `nothing_to_undo`, `not_last`, `exists`, `undo_error`…; 403 `pc_tools_off` |
 
 `/tools/chat` lines: `/engine/chat`'s (`loading`, `content`, `reasoning`, one final `done`, or
-`{error, code}`) plus:
+`{error, code}`; code `tools_unsupported` when the model's template cannot take tools — the chat
+then answers that turn once through `/engine/chat`) plus:
 
 ```ts
 { type: "tool_start", id, name, args }

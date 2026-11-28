@@ -1,15 +1,16 @@
-// tools.js — Kiwi tools (experimental; setting `kiwi_tools`, off by default). The model may search
+// tools.js — Kiwi tools (setting `kiwi_tools`, on by default). The model may search
 // files with InstaFind, read a found or picked file, write amounts in words and create a reminder
 // (.ics for Remember Me). The loop runs in the backend (src/tools, POST /api/app/tools/chat);
 // this feature shows the confirmation cards (read a file, create a reminder), the list of tools a
 // reply used (with "open folder" and the Remember Me import steps), the settings section
-// «أدوات كيوي (تجريبي)» with the InstaFind status, and a composer button to pick a file to read.
+// «أدوات كيوي» with the InstaFind status, and a composer button to pick a file to read.
 // With the sub-switch «التحكم بالملفات» (`kiwi_pc_tools`) also the PC tools (list, find, open, create,
 // copy, move, rename, delete to the Recycle Bin, launch an app, undo): their cards, results with an undo
 // button, and the allowed folders (read without a card) in the settings section.
 // With «التحكم بالشاشة» (`kiwi_screen_tools`) also the screen tools: their cards, steps and the
 // stop banner come from features/screen (this file emits "screen-active" while a screen task runs).
-// Exports for chat.js: toolsEnabled(), toolChat(payload, ai, signal), toolsEl(list).
+// Exports for chat.js: toolsEnabled(), toolsFor(model), markNoTools(model), isToolsUnsupported(e),
+// toolChat(payload, ai, signal), toolsEl(list). Which models take tool turns: gate.js.
 // Cross-feature deps: settings ("settings-open", "settings" events; state.settings);
 // screen (isScreenTool, screenCard, screenStepEl).
 
@@ -20,6 +21,9 @@ import { icon } from "../../core/icons.js";
 import { t, registerStrings, formatDate, formatNumber } from "../../core/i18n.js";
 import strings from "./strings.js";
 import { isScreenTool, screenCard, screenStepEl } from "../screen/screen.js";
+import { modelUsesTools, isToolsUnsupported } from "./gate.js";
+
+export { isToolsUnsupported };
 
 registerStrings("tools", strings);
 
@@ -33,6 +37,15 @@ export function toolsEnabled() {
   const s = state.settings || {};
   return !!s.kiwi_tools && s.engine !== "ollama";
 }
+
+// Models whose template refused tools this session (tools_unsupported): plain chat from then on.
+const noTools = new Set();
+
+/** Does a turn with `model` go through the tools route? Tools on and the model can take them. */
+export const toolsFor = model => toolsEnabled() && !noTools.has(model) && modelUsesTools(state.caps?.[model]);
+
+/** `model` refused tools: its next turns are plain chat (until the app restarts). */
+export const markNoTools = model => { if (model) noTools.add(model); };
 
 const TOOL_NAMES = /^(search_files|read_file|amount_in_words|create_reminder|list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last|ask_folder|compare_files|pdf_pages|pdf_tables_to_excel)$/;
 const PC_TOOLS = /^(list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last|ask_folder|compare_files|pdf_pages|pdf_tables_to_excel)$/;

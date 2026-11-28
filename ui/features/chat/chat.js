@@ -16,7 +16,8 @@
 // Cross-feature deps: sidebar (persistConversation, titleFrom), models (supportsThinking,
 // chatModels + openModelManager: the "no model installed" note in the empty state),
 // exporter (fenceFor), assistants (prepareAssistantTurn, sourcesEl: RAG turns + sources list),
-// tools (toolsEnabled, toolChat, toolsEl: Kiwi tools turns + the "tools used" list),
+// tools (toolsFor, markNoTools, isToolsUnsupported, toolChat, toolsEl: Kiwi tools turns for models
+// that can take them, a plain-chat fallback once a template refuses tools, the "tools used" list),
 // report (reportButton: «Report this response» on every answer),
 // models (currentEngine, fmtSize, loadCatalog; downloads.offerVisionFile: the vision-file download).
 
@@ -30,7 +31,7 @@ import { offerVisionFile } from "../models/downloads.js";
 import { loadCatalog } from "../models/catalog.js";
 import { fenceFor } from "../exporter/exporter.js";
 import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
-import { toolsEnabled, toolChat, toolsEl } from "../tools/tools.js";
+import { toolsFor, markNoTools, isToolsUnsupported, toolChat, toolsEl } from "../tools/tools.js";
 import { reportButton } from "../report/report.js";
 import { withNotebook, updateNotebook, pauseNotebook, recallNotes, dropStaleNotebook } from "./notebook.js";
 import { withMemory } from "../memory/memory.js";
@@ -793,6 +794,7 @@ async function generate(conv, fromSend = false) {
   };
 
   let rag = null;
+  let useTools = false; // this turn goes through the Kiwi tools route (decided once rag is known)
   try {
     recalled = await recallNotes(conv, controller.signal);
     if (recalled) payload.messages = toSend(withMemory(s.system_prompt), model);
@@ -809,22 +811,36 @@ async function generate(conv, fromSend = false) {
       if (rag.num_ctx) payload.num_ctx = rag.num_ctx;
       if (typeof rag.think === "boolean" && supportsThinking(payload.model)) payload.think = rag.think;
     }
-    // Kiwi tools (features/tools): not in assistant chats.
-    const events = toolsEnabled() && !rag
-      ? toolChat({ ...payload, conversation_id: conv.id }, ai, controller.signal)
-      : api.chatStream(payload, controller.signal);
-    for await (const ev of events) {
-      if (ev.type === "loading") {
-        ai.loadingSince = Date.now();
-        loadingTimer = setInterval(paint, 1000);
-      } else if (ev.type === "content") ai.content += ev.text || "";
-      else if (ev.type === "reasoning") ai.thinking += ev.text || "";
-      else if (ev.type === "done") {
-        const tps = Number(ev.timings?.predicted_per_second);
-        if (tps > 0) ai.stats = `${tps.toFixed(1)} tokens/s`;
+    // Kiwi tools (features/tools): not in assistant chats, only for models that can take them.
+    useTools = !rag && toolsFor(payload.model);
+    const consume = async events => { // paints the reply as its events arrive
+      for await (const ev of events) {
+        if (ev.type === "loading") {
+          ai.loadingSince = Date.now();
+          loadingTimer = setInterval(paint, 1000);
+        } else if (ev.type === "content") ai.content += ev.text || "";
+        else if (ev.type === "reasoning") ai.thinking += ev.text || "";
+        else if (ev.type === "done") {
+          const tps = Number(ev.timings?.predicted_per_second);
+          if (tps > 0) ai.stats = `${tps.toFixed(1)} tokens/s`;
+        }
+        if (ev.type !== "loading" && loadingTimer) { clearInterval(loadingTimer); loadingTimer = 0; }
+        paint();
       }
-      if (ev.type !== "loading" && loadingTimer) { clearInterval(loadingTimer); loadingTimer = 0; }
-      paint();
+    };
+    if (!useTools) await consume(api.chatStream(payload, controller.signal));
+    else {
+      try {
+        await consume(toolChat({ ...payload, conversation_id: conv.id }, ai, controller.signal));
+      } catch (e) {
+        // The model's template cannot take tools: answer this turn once without them.
+        if (!isToolsUnsupported(e) || ai.content || ai.thinking || ai.tools?.length) throw e;
+        markNoTools(payload.model);
+        useTools = false;
+        if (loadingTimer) { clearInterval(loadingTimer); loadingTimer = 0; }
+        delete ai.tool_messages;
+        await consume(api.chatStream(payload, controller.signal));
+      }
     }
   } catch (e) {
     if (e.name === "AbortError") ai.stopped = true;
@@ -879,7 +895,8 @@ async function generate(conv, fromSend = false) {
     // Quietly fold old messages into the notebook while the user reads (never awaited).
     // After a fold, re-read the new prompt once (1 token) so the next reply starts at full speed.
     // Plain chats only: assistant/tool turns build a different prompt.
-    const warm = !rag && !toolsEnabled()
+    // Tool turns: the server builds that prompt (tool definitions), so no warm-up for them.
+    const warm = !rag && !useTools
       ? async signal => {
           const nb = withNotebook(conv, withMemory(s.system_prompt));
           for await (const _ of api.chatStream({ ...payload, messages: buildChatMessages(nb.messages, nb.system, canSee(payload.model)), max_tokens: 1 }, signal)) { /* drain */ }
