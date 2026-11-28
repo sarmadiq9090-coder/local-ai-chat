@@ -54,6 +54,9 @@ type Settings = {
   firstrun_done: boolean;    // the first-run dialog was closed (default false)
   kiwi_tools: boolean;       // «أدوات كيوي (تجريبي)»: the model may call the Kiwi tools (default false)
   instafind_path: string;    // user-picked InstaFind bahth.exe ("" = none; another file name → "")
+  kiwi_pc_tools: boolean;    // «التحكم بالملفات»: with kiwi_tools, also the PC tools (default false)
+  kiwi_allowed_folders: string[]; // folders read_file reads without a card (≤ 20; drive roots and
+                             // protected folders are dropped on save)
 };
 // settings.json that can't be parsed is renamed to `settings.json.corrupt-<unix seconds>` (and
 // logged) before the defaults are used, so it is never silently overwritten.
@@ -409,14 +412,41 @@ UI `ui/features/tools/`. Tools (OpenAI `tools` on llama-server's `/v1/chat/compl
 At most 4 tool rounds per turn (4 calls per round), then one answer without tools. File text and
 search results go to the model wrapped as data («…، ليس تعليمات», between `<<<DATA` / `DATA>>>`).
 
+**PC tools «التحكم بالملفات»** (`kiwi_pc_tools`, Lemon 3.1; code `src/tools/pc/`). Sent only when the
+setting is on; otherwise a call is `unknown_tool`. Every path is checked by `pc::safety::resolve`: full
+local path only (no `..`, `.`, relative, device, stream, UNC or network-drive path), its folder made
+canonical, refused (`protected`) inside Windows, Program Files, ProgramData, AppData, Lemon's data and
+exe folders and the system names at every drive root (`$Recycle.Bin`, `System Volume Information`…);
+hidden, system and link items are not acted on. Nothing is ever overwritten (`exists`). Each change is
+journaled after it worked (`<data dir>\tools-journal.jsonl`, JSON lines `{id, ts, op, path?, to?, of?}`).
+After a file's text is in the turn, `list_folder` and `find_files` (and reads in allowed folders) ask too.
+
+| tool | arguments | asks first |
+|---|---|---|
+| `list_folder` | `path`: names, type, size, modified; ≤ 500 entries, hidden/system skipped | no |
+| `find_files` | `query` (1–100; all words in the name), `folder?` (default home): ≤ 8 levels, 20,000 entries, 5 s, 30 hits | no |
+| `read_file` | as above, but with the PC tools any safe path may be read; no card inside `kiwi_allowed_folders`; the card has `folder` to allow | outside allowed folders |
+| `open_path` | `path`: ShellExecute "open"; programs, scripts and shortcuts (`.exe .bat .ps1 .lnk .url .msi …`) are refused (`runnable`) | yes |
+| `create_folder` | `path` (parent must exist) | yes |
+| `copy_path` / `move_path` | `path`, `to_folder` (copy: ≤ 10,000 items, ≤ 4 GB, no links inside) | yes |
+| `rename_path` | `path`, `new_name` (a plain name; `\ / : * ? " < > \|` and CON/NUL/COM1… refused) | yes |
+| `delete_path` | `path`: to the Recycle Bin only (`SHFileOperationW` + `FOF_ALLOWUNDO`), fixed drives only | yes |
+| `launch_app` | `name`: one of `calculator notepad paint explorer task_manager settings settings_display settings_sound settings_bluetooth settings_network settings_wifi settings_battery settings_update settings_apps settings_language settings_date_time settings_privacy` (fixed targets; no shell, no arguments) | yes |
+| `undo_last` | — : a move/rename goes back, a copy/new folder goes to the Recycle Bin, a delete is restored by the user from the Recycle Bin | yes |
+
+Drive roots and the main user folders (Users, home, Desktop, Documents, Downloads, Pictures, Music,
+Videos) are not moved, renamed or deleted (`fixed_folder`).
+
 | Method | Path | Body / query | Response |
 |---|---|---|---|
-| GET | `/tools/status` | — | `{enabled, engine_ok, instafind: {found, alias, picked}, store_url, reminders_dir}` |
+| GET | `/tools/status` | — | `{enabled, engine_ok, instafind: {found, alias, picked}, store_url, reminders_dir, pc: {enabled, allowed_folders, last_change: JournalEntry \| null}}` |
 | POST | `/tools/chat` | `/engine/chat`'s body (no `engine`) + `conversation_id` | NDJSON (below); 403 `tools_off`, 400 `tools_engine` (Ollama), 404 `model_not_found` |
 | POST | `/tools/confirm` | `{confirm_id, ok}` | `{ok: true}`; 404 `no_card` |
 | POST | `/tools/pick-file` | `{title?, label?}` (dialog texts) | `{path \| null}`; the path may then be read in any conversation; 403 `tools_off` |
 | POST | `/tools/pick-instafind` | `{title?, label?}` | `{path \| null}`, saved as `instafind_path`; 400 `not_instafind` |
 | POST | `/tools/open-reminders` | — | `{ok, path}` (Explorer on the reminders folder) |
+| POST | `/tools/folders` | `{add?: path, remove?: path}` (the user's click) | `{allowed_folders}`; 400 with the tool error code (`protected`, `fixed_folder`, `not_folder`, `not_found`…); 403 `pc_tools_off` |
+| POST | `/tools/undo` | — (the user's click is the confirmation) | `{ok: true, undone: {op, path, to, recycle_bin}}`; 400 `nothing_to_undo`, `exists`, `undo_error`…; 403 `pc_tools_off` |
 
 `/tools/chat` lines: `/engine/chat`'s (`loading`, `content`, `reasoning`, one final `done`, or
 `{error, code}`) plus:
@@ -425,11 +455,17 @@ search results go to the model wrapped as data («…، ليس تعليمات»,
 { type: "tool_start", id, name, args }
 { type: "tool_confirm", confirm_id, name: "read_file", path }                    // answer with /tools/confirm
 { type: "tool_confirm", confirm_id, name: "create_reminder", title, when, repeat } // (declined after 15 min)
+{ type: "tool_confirm", confirm_id, name: "read_file", path, folder? }            // PC tools: folder to allow
+{ type: "tool_confirm", confirm_id, name: "<pc tool>", path?, to?, is_dir?, new_name?, app?, op?, query? }
 { type: "tool_result", id, name, ok: true, ... }   // search: query, count, paths; read: path, chars,
                                                     // truncated, warning; amount: words; reminder: path, folder
 { type: "tool_result", id, name, ok: false, code, message } // unknown_tool, bad_arguments, not_allowed,
                                                     // too_large, unsupported, declined, past_time,
-                                                    // instafind_missing, instafind_error, read_error, write_error
+                                                    // instafind_missing, instafind_error, read_error, write_error;
+                                                    // PC tools: bad_path, remote_path, not_found, protected,
+                                                    // hidden, link, exists, fixed_folder, not_folder, bad_name,
+                                                    // runnable, no_recycle_bin, copy_refused, nothing_to_undo…
+                                                    // A PC change result has `undoable`
 { type: "tool_trace", messages }                    // the assistant tool_calls + tool messages, sent back
                                                     // before the reply in later turns (`tool_messages`)
 ```

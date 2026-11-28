@@ -4,6 +4,9 @@
 // this feature shows the confirmation cards (read a file, create a reminder), the list of tools a
 // reply used (with "open folder" and the Remember Me import steps), the settings section
 // «أدوات كيوي (تجريبي)» with the InstaFind status, and a composer button to pick a file to read.
+// With the sub-switch «التحكم بالملفات» (`kiwi_pc_tools`) also the PC tools (list, find, open, create,
+// copy, move, rename, delete to the Recycle Bin, launch an app, undo): their cards, results with an undo
+// button, and the allowed folders (read without a card) in the settings section.
 // Exports for chat.js: toolsEnabled(), toolChat(payload, ai, signal), toolsEl(list).
 // Cross-feature deps: settings ("settings-open", "settings" events; state.settings).
 
@@ -27,12 +30,39 @@ export function toolsEnabled() {
   return !!s.kiwi_tools && s.engine !== "ollama";
 }
 
-const toolName = name => (/^(search_files|read_file|amount_in_words|create_reminder)$/.test(name) ? t(`kt_tool_${name}`) : String(name || ""));
+const TOOL_NAMES = /^(search_files|read_file|amount_in_words|create_reminder|list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last)$/;
+const PC_TOOLS = /^(list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last)$/;
+const toolName = name => (TOOL_NAMES.test(name) ? t(`kt_tool_${name}`) : String(name || ""));
+// launch_app names (same list as tools::pc::APPS).
+const APP_NAMES = /^(calculator|notepad|paint|explorer|task_manager|settings|settings_(display|sound|bluetooth|network|wifi|battery|update|apps|language|date_time|privacy))$/;
+const appName = n => (APP_NAMES.test(n) ? t(`kt_app_${n}`) : String(n || ""));
+const opName = op => (/^(create_folder|copy|move|rename|delete)$/.test(op) ? t(`kt_op_${op}`) : String(op || ""));
+
+/** The card body of a PC tool: what will happen, and the path(s) in full. */
+function pcCardBody(ev) {
+  const path = (label, p) => p ? [el("p", { class: "kt-note" }, label), el("code", { class: "kt-path", dir: "ltr" }, p)] : [];
+  const what = ev.name === "launch_app" ? t("kt_pc_card_launch_app", { app: appName(ev.app) })
+    : ev.name === "undo_last" ? t("kt_pc_card_undo_last", { op: opName(ev.op) })
+    : ev.name === "find_files" ? t("kt_pc_card_find_files", { query: ev.query || "" })
+    : t(`kt_pc_card_${ev.name}`);
+  return el("div", { class: "kt-card" },
+    el("p", { dir: "auto" }, what),
+    ...path(ev.to ? t("kt_pc_from") : "", ev.path),
+    ...path(t("kt_pc_to"), ev.to),
+    el("p", { class: "kt-note" }, t(ev.name === "delete_path" ? "kt_pc_note_delete" : ev.name === "open_path" || ev.name === "launch_app" || ev.name === "list_folder" || ev.name === "find_files" ? "kt_pc_note_open" : "kt_pc_note_change")));
+}
 
 const whenText = when => {
   const d = new Date(when); // "YYYY-MM-DDTHH:MM" is read as local time
   return Number.isFinite(d.getTime()) ? formatDate(d, { dateStyle: "full", timeStyle: "short" }) : String(when || "");
 };
+
+/** The saved allowed folders into state.settings (a later settings save sends the whole object). */
+function keepFolders(r) {
+  const list = Array.isArray(r?.allowed_folders) ? r.allowed_folders : [];
+  state.settings = { ...state.settings, kiwi_allowed_folders: list };
+  return list;
+}
 
 /** A confirmation card; resolves true when the user allows. Closed (declined) if `signal` aborts. */
 function confirmCard(ev, signal) {
@@ -40,12 +70,18 @@ function confirmCard(ev, signal) {
     let ok = false;
     const isRead = ev.name === "read_file";
     const isSearch = ev.name === "search_files";
+    const isPc = PC_TOOLS.test(ev.name);
     const yes = el("button", { class: "btn primary", type: "button", onclick: () => { ok = true; m.close(true); } },
-      t(isRead || isSearch ? "kt_allow" : "kt_create"));
+      t(isRead || isSearch || ev.name === "list_folder" || ev.name === "find_files" ? "kt_allow" : ev.name === "delete_path" ? "kt_pc_recycle" : isPc ? "kt_pc_do" : "kt_create"));
+    // read_file with the PC tools on: also allow the file's folder (no card for it next time).
+    const allowFolder = isRead && ev.folder ? el("button", { class: "btn", type: "button", onclick: async () => {
+      try { keepFolders(await api.allowToolFolder(ev.folder)); ok = true; } catch (e) { toast(e.message, "error"); }
+      m.close(true);
+    } }, t("kt_allow_folder")) : null;
     const no = el("button", { class: "btn", type: "button", onclick: () => m.close(true) }, t("kt_deny"));
     const row = (label, value, ltr) => el("div", { class: "kt-row" },
       el("span", { class: "kt-label" }, label), el("span", { class: "kt-value", dir: ltr ? "ltr" : "auto" }, value));
-    const body = isSearch
+    const body = isPc ? pcCardBody(ev) : isSearch
       ? el("div", { class: "kt-card" },
         el("p", {}, t("kt_card_search")),
         el("code", { class: "kt-path", dir: "auto" }, ev.query || ""),
@@ -54,17 +90,18 @@ function confirmCard(ev, signal) {
       ? el("div", { class: "kt-card" },
         el("p", {}, t("kt_card_read")),
         el("code", { class: "kt-path", dir: "ltr" }, ev.path || ""),
-        el("p", { class: "kt-note" }, t("kt_card_read_note")))
+        el("p", { class: "kt-note" }, t("kt_card_read_note")),
+        ev.folder ? el("p", { class: "kt-note" }, t("kt_allow_folder_note"), " ", el("code", { dir: "ltr" }, ev.folder)) : null)
       : el("div", { class: "kt-card" },
         el("p", {}, t("kt_card_reminder")),
         row(t("kt_field_title"), ev.title || ""),
         row(t("kt_field_when"), whenText(ev.when)),
         row(t("kt_field_repeat"), t(`kt_repeat_${/^(daily|weekly|monthly|yearly)$/.test(ev.repeat) ? ev.repeat : "none"}`)));
     const m = openModal({
-      title: t(isSearch ? "kt_card_search_title" : isRead ? "kt_card_read_title" : "kt_card_reminder_title"),
+      title: isPc ? toolName(ev.name) : t(isSearch ? "kt_card_search_title" : isRead ? "kt_card_read_title" : "kt_card_reminder_title"),
       className: "small kt-confirm",
       body,
-      actions: [no, yes],
+      actions: allowFolder ? [no, allowFolder, yes] : [no, yes],
       onClose: () => { signal?.removeEventListener("abort", onAbort); resolve(ok); },
     });
     const onAbort = () => m.close(true);
@@ -76,7 +113,7 @@ function confirmCard(ev, signal) {
 /** What a reply keeps of each tool result (shown by toolsEl, saved with the conversation). */
 const keep = ev => {
   const out = { name: ev.name, ok: !!ev.ok };
-  for (const k of ["code", "message", "query", "count", "path", "truncated", "words", "title", "when"]) {
+  for (const k of ["code", "message", "query", "count", "path", "truncated", "words", "title", "when", "to", "app", "op", "undoable", "recycle_bin"]) {
     if (ev[k] != null) out[k] = ev[k];
   }
   return out;
@@ -101,6 +138,18 @@ export async function* toolChat(payload, ai, signal) {
     } else if (ev.type !== "tool_start") {
       yield ev;
     }
+  }
+}
+
+/** «تراجع عن آخر تغيير» (POST /tools/undo; the click is the confirmation). */
+async function undoLast(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api.undoToolChange();
+    toast(t(r?.undone?.recycle_bin ? "kt_undo_recycle" : "kt_undo_done"));
+  } catch (e) {
+    toast(e.code === "nothing_to_undo" ? t("kt_undo_nothing") : e.message, "error");
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -131,7 +180,20 @@ function stepEl(s) {
         el("span", { dir: "auto" }, t("kt_reminder_done", { path: "" })), el("code", { dir: "ltr" }, s.path || ""),
         el("p", { class: "kt-how" }, t("kt_reminder_how")),
         el("button", { class: "btn small", type: "button", onclick: openFolder }, el("span", { html: icon("file", 14) }), t("kt_open_folder")));
+    case "launch_app":
+      return el("li", { dir: "auto" }, t("kt_pc_done_launch_app", { app: appName(s.app) }));
+    case "undo_last":
+      return el("li", { dir: "auto" }, t(s.recycle_bin ? "kt_undo_recycle" : "kt_pc_done_undo_last", { op: opName(s.op) }));
     default:
+      if (PC_TOOLS.test(s.name)) {
+        const undo = s.undoable ? el("button", { class: "btn small", type: "button", onclick: e => undoLast(e.currentTarget) }, t("kt_undo")) : null;
+        return el("li", {},
+          el("span", { dir: "auto" }, t(`kt_pc_done_${s.name}`, { count: formatNumber(s.count || 0), query: s.query || "" }), " "),
+          s.path ? el("code", { dir: "ltr" }, s.path) : null,
+          s.to ? [el("span", {}, " ", t("kt_pc_arrow"), " "), el("code", { dir: "ltr" }, s.to)] : null,
+          s.name === "delete_path" ? el("p", { class: "kt-how" }, t("kt_pc_note_delete")) : null,
+          undo);
+      }
       return el("li", { dir: "auto" }, name);
   }
 }
@@ -139,7 +201,7 @@ function stepEl(s) {
 /** The tools a reply used (collapsible; open when it created a reminder or something failed). */
 export function toolsEl(list) {
   if (!Array.isArray(list) || !list.length) return null;
-  const open = list.some(s => !s.ok || s.name === "create_reminder");
+  const open = list.some(s => !s.ok || s.name === "create_reminder" || (s.undoable && PC_TOOLS.test(s.name)));
   return el("details", { class: "kt-steps", open },
     el("summary", {}, el("span", { html: icon("wrench", 14) }), t("kt_steps", { count: formatNumber(list.length) })),
     el("ol", {}, list.map(stepEl)));
@@ -152,7 +214,22 @@ function renderSettingsSection({ form, draft, contribute } = {}) {
   const s = draft ?? state.settings ?? {};
   const box = el("input", { type: "checkbox", id: "kt-enabled" });
   box.checked = !!s.kiwi_tools;
-  contribute?.(() => ({ kiwi_tools: box.checked }));
+  const pcBox = el("input", { type: "checkbox", id: "kt-pc-enabled" });
+  pcBox.checked = !!s.kiwi_pc_tools;
+  contribute?.(() => ({ kiwi_tools: box.checked, kiwi_pc_tools: pcBox.checked }));
+  const pcList = el("div", { class: "kt-folders" });
+  const showFolders = (folders, last) => {
+    pcList.replaceChildren(
+      el("p", { class: "kt-note" }, t(folders?.length ? "kt_folders" : "kt_folders_none")),
+      folders?.length ? el("ul", {}, folders.map(f => el("li", {},
+        el("code", { dir: "ltr" }, f), " ",
+        el("button", { class: "btn small", type: "button", onclick: async () => {
+          try { showFolders(keepFolders(await api.removeToolFolder(f)), last); } catch (e) { toast(e.message, "error"); }
+        } }, t("kt_folder_remove"))))) : null,
+      last ? el("div", { class: "kt-actions" },
+        el("span", { class: "kt-note", dir: "auto" }, t("kt_last_change", { op: opName(last.op) }), " ", el("code", { dir: "ltr" }, last.to || last.path || "")),
+        el("button", { class: "btn small", type: "button", onclick: e => undoLast(e.currentTarget) }, t("kt_undo"))) : null);
+  };
   const status = el("div", { class: "kt-status", dir: "auto" });
   const showStatus = st => {
     const found = st?.instafind?.found;
@@ -174,11 +251,14 @@ function renderSettingsSection({ form, draft, contribute } = {}) {
       }
     } catch (e) { toast(e.message, "error"); }
   }
-  api.getToolsStatus().then(showStatus).catch(() => showStatus(null));
+  api.getToolsStatus().then(st => { showStatus(st); if (st?.pc?.enabled) showFolders(st.pc.allowed_folders, st.pc.last_change); }).catch(() => showStatus(null));
   form.append(el("div", { class: "field kt-section" },
     el("span", { class: "field-label" }, t("kt_section")),
     el("label", { class: "kt-toggle", for: "kt-enabled" }, box, el("span", {}, t("kt_toggle"))),
     el("p", { class: "kt-about" }, t("kt_about")),
+    el("label", { class: "kt-toggle kt-sub", for: "kt-pc-enabled" }, pcBox, el("span", {}, t("kt_pc_toggle"))),
+    el("p", { class: "kt-about kt-sub" }, t("kt_pc_about")),
+    pcList,
     s.engine === "ollama" ? el("p", { class: "kt-bad" }, t("kt_engine_note")) : null,
     status));
 }
