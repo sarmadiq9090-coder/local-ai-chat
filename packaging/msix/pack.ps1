@@ -37,8 +37,8 @@ Get-Content (Join-Path $Layouts 'identity.txt') | ForEach-Object {
 $version = $info['version']
 $priconfig = (Resolve-Path (Join-Path $PSScriptRoot 'priconfig.xml')).Path
 
-$parts = Join-Path $env:RUNNER_TEMP 'msix-parts'
-if (-not $env:RUNNER_TEMP) { $parts = Join-Path ([IO.Path]::GetTempPath()) 'msix-parts' }
+$tmpRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
+$parts = Join-Path $tmpRoot 'msix-parts'
 Remove-Item $parts -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $parts, $Out | Out-Null
 

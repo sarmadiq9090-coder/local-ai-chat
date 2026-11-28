@@ -102,6 +102,9 @@ src/
                       sse.rs, tests.rs; catalog.rs (pinned HF models, tiers, STORE_MODE),
                       download.rs (Range resume, free-space check, SHA-256 before rename)
   update.rs           auto-update from GitHub Releases (check, download + sha256 verify, exe swap)
+                      (compiled out under the `store` feature; routes/update_store.rs answers instead)
+  store.rs            Microsoft Store build: STORE_BUILD, is_packaged(), PRODUCT_ID, store.log; tests keep
+                      packaging/msix/AppxManifest.xml in step with the code
   assistants/         custom assistants + knowledge base (RAG): extract, chunk, embed + llm (via the Engine
                       trait, Backend = active engine), bm25 + index (hybrid retrieval, RRF), types;
                       normalize.rs = InstaFind's normaliser, vendored in vendor/fk-normalize (see SOURCE)
@@ -117,6 +120,8 @@ src/
       status.rs settings.rs conversations.rs export.rs system.rs assistants.rs update.rs
       engine.rs       /api/app/engine/{status,models,catalog,pull,delete,chat,unload} (llama or Ollama)
       online.rs       /api/app/online{,/show,/bounds,/hide,/clear,/events} (online mode panes)
+packaging/msix/     Store package: AppxManifest.xml, identity.json (TODO = TEST identity), make_layout.py
+                      (models read from catalog.rs), fetch_models.py, pack.ps1, test-install.ps1; .github/workflows/store.yml
 vendor/fk-<name>/      files copied from other FastKiwi apps, each with SOURCE (origin commit + sha256)
 engine/PIN.toml       pinned llama.cpp build (URLs, sizes, SHA-256, shipped files); fetched at build
                       time by tools/fetch_engine.py, never at run time
@@ -130,6 +135,7 @@ ui/
     index.js          the ONLY list of features (order = init order and Esc priority)
     chat/ sidebar/ models/ settings/ preview/ status/ exporter/ code/ assistants/ update/
     mode/ (on my device | online switch) firstrun/ (welcome dialog, export-chats note)
+    report/ (report-this-response mailto dialog, AI disclosure line, About section)
     online/ (online panel: site tabs, notices, clear data; places the native panes)
                       each: <name>.js (default export = feature object), <name>.css, strings.js
   vendor/             highlight.min.js + license (do not edit)
@@ -184,7 +190,8 @@ DevTools only in debug builds. Navigation stays inside each site's allowlist (`S
 `online/mod.rs`); other links and every pop-up open in the user's browser; `accounts.google.com`
 is refused with an explanation (Google blocks embedded sign-in; never spoof the user agent).
 Gemini always opens in the browser. Service names are text only: no logos or favicons in Lemon's
-UI. If Store certification objects, set `ONLINE_EMBED = false` (every site opens in the browser).
+UI. If Store certification objects, build without the `online-embed` feature (`--no-default-features --features store`:
+every site opens in the browser).
 To add a domain a sign-in flow needs, check it live first and add it to that site's `hosts` only.
 
 ## Arabic / RTL rules
