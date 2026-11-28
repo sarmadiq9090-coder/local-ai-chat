@@ -115,3 +115,16 @@ export async function getNotices() {
 // ---------- more from FastKiwi (features/morefrom) ----------
 /** The other FastKiwi apps (vendored apps.json compiled into the exe; no internet request). */
 export const getMoreFrom = () => request("GET", "/api/app/more-from");
+
+// ---------- Kiwi tools (features/tools) ----------
+/** {enabled, engine_ok, instafind: {found, alias, picked}, store_url, reminders_dir}. */
+export const getToolsStatus = () => request("GET", "/api/app/tools/status");
+/** Chat turn with tools: chatStream's events plus tool_start | tool_result | tool_confirm | tool_trace. */
+export const toolsChatStream = (payload, signal) => streamPost("/api/app/tools/chat", payload, signal);
+/** Answer a confirmation card (tool_confirm.confirm_id). */
+export const confirmTool = (confirmId, ok) => request("POST", "/api/app/tools/confirm", { confirm_id: confirmId, ok });
+/** Native Open dialog: a file Lemon may read. → {path | null}. */
+export const pickToolFile = (title, label) => request("POST", "/api/app/tools/pick-file", { title, label });
+/** Native Open dialog for InstaFind's bahth.exe (saved in settings). → {path | null}. */
+export const pickInstaFind = (title, label) => request("POST", "/api/app/tools/pick-instafind", { title, label });
+export const openReminders = () => request("POST", "/api/app/tools/open-reminders");

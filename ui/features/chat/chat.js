@@ -8,7 +8,8 @@
 // Events: emits "ollama-maybe-down" when a reply fails because the engine/Ollama can't be reached
 // (the status feature re-checks and updates the status line).
 // Cross-feature deps: sidebar (persistConversation, titleFrom), models (supportsThinking),
-// exporter (fenceFor), assistants (prepareAssistantTurn, sourcesEl: RAG turns + sources list).
+// exporter (fenceFor), assistants (prepareAssistantTurn, sourcesEl: RAG turns + sources list),
+// tools (toolsEnabled, toolChat, toolsEl: Kiwi tools turns + the "tools used" list).
 
 import { state, on, emit } from "../../core/state.js";
 import * as api from "../../core/api.js";
@@ -18,6 +19,7 @@ import { persistConversation, titleFrom } from "../sidebar/sidebar.js";
 import { supportsThinking } from "../models/models.js";
 import { fenceFor } from "../exporter/exporter.js";
 import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
+import { toolsEnabled, toolChat, toolsEl } from "../tools/tools.js";
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, localizeDigits } from "../../core/i18n.js";
 import strings from "./strings.js";
@@ -49,6 +51,7 @@ export function buildChatMessages(messages, systemPrompt) {
   const out = [];
   if (systemPrompt && systemPrompt.trim()) out.push({ role: "system", content: systemPrompt });
   for (const m of messages) {
+    if (m.role === "assistant" && Array.isArray(m.tool_messages)) out.push(...m.tool_messages); // tools: calls + results
     if (m.role === "assistant" && !m.content) continue; // failed/empty replies
     out.push({ role: m.role, content: m.role === "user" ? withAttachments(m.content, m.attachments) : m.content });
   }
@@ -213,6 +216,7 @@ function messageEl(m, index, conv, streaming = false) {
   return el("div", { class: "msg ai", dataset: { index } },
     body,
     streaming ? null : sourcesEl(m.sources), // assistants: collapsible "Sources" list
+    streaming ? null : toolsEl(m.tools), // tools: collapsible "Tools used" list
     streaming ? null : el("div", { class: "actions" },
       m.content ? iconButton("copy", t("copy"), e => copyWithFeedback(e.currentTarget, m.content)) : null,
       isLast ? iconButton("refresh", t("regenerate"), regenerate) : null,
@@ -484,7 +488,11 @@ async function generate(conv) {
       if (rag.num_ctx) payload.num_ctx = rag.num_ctx;
       if (typeof rag.think === "boolean" && supportsThinking(payload.model)) payload.think = rag.think;
     }
-    for await (const ev of api.chatStream(payload, controller.signal)) {
+    // Kiwi tools (features/tools): not in assistant chats.
+    const events = toolsEnabled() && !rag
+      ? toolChat({ ...payload, conversation_id: conv.id }, ai, controller.signal)
+      : api.chatStream(payload, controller.signal);
+    for await (const ev of events) {
       if (ev.type === "loading") {
         ai.loadingSince = Date.now();
         loadingTimer = setInterval(paint, 1000);
