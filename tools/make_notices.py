@@ -2,7 +2,12 @@
 """Writes THIRD-PARTY-NOTICES.txt: the licence of every crate compiled into
 local-ai-chat.exe (x86_64-pc-windows-msvc, normal dependencies only; build and
 dev dependencies are not shipped), with the licence files each crate ships,
-plus the bundled web assets in ui/vendor (highlight.js). It also rewrites the
+plus the bundled web assets in ui/vendor (highlight.js), and (WP10) what the Store package
+ships next to the exe: the pinned llama.cpp engine (engine/PIN.toml) with the MIT and other
+licence texts vendored in vendor/licenses (the engine zips carry only LICENSE-LLVM-OpenMP),
+the shipped models (read from src/engine/catalog.rs: the starter chat model and the
+embedding model) with their licences, the vendored fk-* code (own code) and the sources of
+the knowledge pack (knowledge/windows-ar/ATTRIBUTION.txt). It also rewrites the
 generated tables in THIRD_PARTY_NOTICES.md (between the "generated:" markers),
 so neither file is edited by hand.
 
@@ -26,11 +31,13 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "THIRD-PARTY-NOTICES.txt")
 SUMMARY = os.path.join(ROOT, "THIRD_PARTY_NOTICES.md")
 VENDOR = "ui/vendor"
+LICENCES = "vendor/licenses"
 TARGETS = ["x86_64-pc-windows-msvc"]
 LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|notice|copyright|unlicense)([-_.].*)?$", re.I)
 
@@ -50,6 +57,18 @@ WEB_ASSETS = [
     ("highlight.js", "https://highlightjs.org/", "ui/vendor/highlight.min.js",
      "ui/vendor/LICENSE-highlightjs.txt", r"Highlight\.js v(?P<version>\S+)"),
 ]
+
+
+OWN_CODE = "Proprietary (FastKiwi own code, vendored)"
+
+
+def is_own(pkg):
+    """A path dependency (no registry source): our own vendored code, see vendor/*/SOURCE."""
+    return pkg.get("source") is None
+
+
+def licence_of(pkg):
+    return OWN_CODE if is_own(pkg) else pkg.get("license")
 
 
 def metadata(target):
@@ -198,14 +217,127 @@ def direct_deps(meta):
             note = "build-time only, not shipped"
         elif dep.get("target"):
             note = "Windows only" if "windows" in dep["target"] else dep["target"]
-        rows[p["name"]] = (p["name"], p["version"], p.get("license") or "see licence file", note)
+        rows[p["name"]] = (p["name"], p["version"], licence_of(p) or "see licence file", note)
     return [rows[k] for k in sorted(rows)]
+
+
+# Licence texts in vendor/licenses for what llama-server and ggml are built from
+# (file, component, licence). Every file in the folder must be listed here.
+ENGINE_LICENCES = [
+    ("llama.cpp-LICENSE.txt", "llama.cpp and ggml (llama-server, llama.dll, ggml*.dll)", "MIT"),
+    ("nlohmann-json-LICENSE.txt", "nlohmann/json (JSON in llama-server)", "MIT"),
+    ("cpp-httplib-LICENSE.txt", "cpp-httplib (HTTP server in llama-server)", "MIT"),
+    ("stb_image-LICENSE.txt", "stb_image (image decoding in mtmd.dll; used under its MIT alternative)", "MIT OR Unlicense"),
+    ("miniaudio-LICENSE.txt", "miniaudio (audio decoding in mtmd.dll; used under its MIT-0 alternative)", "MIT-0 OR Unlicense"),
+    ("xxhash-LICENSE.txt", "xxHash (hashing in llama-common)", "BSD-2-Clause"),
+    ("sha256-LICENSE.txt", "sha256.c by Igor Pavlov (hashing in llama-common)", "Public domain"),
+    ("rotate-bits-LICENSE.md", "rotate-bits.h by William Casarin (hashing in llama-common)", "MIT"),
+]
+# Licence texts of the shipped models, by the licence name used in catalog.rs.
+MODEL_LICENCE_TEXTS = {
+    "Apache-2.0": "Qwen3.5-LICENSE-Apache-2.0.txt",
+    "MIT": "FlagEmbedding-LICENSE-MIT.txt",
+}
+KNOWLEDGE = "knowledge/windows-ar/ATTRIBUTION.txt"
+
+
+def engine_pin():
+    with open(os.path.join(ROOT, "engine", "PIN.toml"), "rb") as f:
+        return tomllib.load(f)
+
+
+def catalog_models():
+    """[{id, name, kind, repo, file, licence, starter}] parsed from src/engine/catalog.rs."""
+    text = read_text(os.path.join(ROOT, "src", "engine", "catalog.rs"))
+    consts = dict(re.findall(r'^const (\w+): &str = "([^"]*)";', text, re.M))
+    out = []
+    for block in re.split(r"\n    CatalogEntry \{", text)[1:]:
+        block = block.split("\n    },", 1)[0]
+
+        def get(pattern):
+            m = re.search(pattern, block)
+            if not m:
+                sys.exit(f"src/engine/catalog.rs: cannot read {pattern!r} from a catalog entry")
+            return m.group(1)
+
+        lic = get(r'licence: (\w+|"[^"]*")')
+        lic = lic.strip('"') if lic.startswith('"') else consts[lic]
+        out.append({"id": get(r'id: "([^"]+)"'), "name": get(r'name: "([^"]+)"'),
+                    "kind": get(r"kind: Kind::(\w+)"), "repo": get(r'repo: "([^"]+)"'),
+                    "file": get(r'file: "([^"]+\.gguf)"'), "licence": lic,
+                    "starter": get(r"starter: (true|false)") == "true"})
+    return out
+
+
+def engine_licence_files():
+    """The vendor/licenses texts by file name; fails on a file nobody listed."""
+    listed = {f for f, _, _ in ENGINE_LICENCES} | set(MODEL_LICENCE_TEXTS.values()) | {"SOURCE"}
+    present = set(os.listdir(os.path.join(ROOT, LICENCES)))
+    if present != listed:
+        sys.exit(f"{LICENCES}: files and ENGINE_LICENCES/MODEL_LICENCE_TEXTS in tools/make_notices.py differ: "
+                 f"{sorted(present ^ listed)}")
+    return {f: read_text(os.path.join(ROOT, LICENCES, f)) for f in sorted(present - {"SOURCE"})}
+
+
+def vendored_own_code():
+    """[(dir, first line of its SOURCE)] for vendor/fk-*: code copied from other FastKiwi apps."""
+    base = os.path.join(ROOT, "vendor")
+    rows = []
+    for d in sorted(os.listdir(base)):
+        src = os.path.join(base, d, "SOURCE")
+        if d.startswith("fk-") and os.path.isfile(src):
+            rows.append((d, read_text(src).split("\n", 1)[0]))
+    return rows
+
+
+def engine_section(ref):
+    """Lines describing the files the Store package ships next to the exe."""
+    pin = engine_pin()
+    models = catalog_models()
+    texts = engine_licence_files()
+    shipped = [m for m in models if m["starter"] or m["kind"] == "Embed"]
+    lines = [
+        "", "=" * 78, "Shipped next to the exe in the Store package (engine\\ and models\\starter\\)", "",
+        f"llama.cpp build {pin['build']} (commit {pin['commit']}), Vulkan, x64 and arm64:",
+        "llama-server.exe and its DLLs (llama.dll, llama-server-impl.dll, llama-common.dll, mtmd.dll,",
+        "ggml*.dll, libomp.dll). Source: https://github.com/ggml-org/llama.cpp. The release zips carry",
+        "only LICENSE-LLVM-OpenMP, so the licence texts below are copied from the same commit (see",
+        "vendor/licenses/SOURCE for each file's URL and SHA-256).", "",
+        f"Pinned licence summary (engine/PIN.toml): {pin['licence']}", "",
+    ]
+    for fname, what, lic in ENGINE_LICENCES:
+        lines.append(f"  {what} - {lic}: text [{ref(texts[fname])}] below")
+    lines += ["  libomp.dll (LLVM OpenMP runtime) - Apache-2.0 WITH LLVM-exception: the text is the file",
+              "    LICENSE-LLVM-OpenMP, shipped in engine\\ next to libomp.dll",
+              "  sheredom/subprocess.h and sha1.c (also in llama.cpp) - public domain (Unlicense / 100% Public Domain)",
+              "", "AI models shipped in models\\starter\\ (downloaded from Hugging Face at build time, pinned and",
+              "SHA-256 checked; the licence of each is its author's, not Lemon's):", ""]
+    for m in shipped:
+        n = ref(texts[MODEL_LICENCE_TEXTS[m["licence"]]])
+        lines.append(f"  {m['name']} ({m['file']}), https://huggingface.co/{m['repo']} - {m['licence']}: text [{n}] below")
+        if m["licence"] == "MIT":
+            lines.append("    BGE-M3 (BAAI) has no LICENSE file: its model card declares MIT, and the text is the MIT text")
+            lines.append("    of the authors' FlagEmbedding repository (vendor/licenses/SOURCE).")
+    others = [m["name"] for m in models if m not in shipped]
+    lines += ["", "Other catalog models (" + ", ".join(others) + ") are not part of the package: the user downloads",
+              "them from Hugging Face on request, and the Models screen shows each one's licence and link.",
+              "Qwen3.5 is by the Qwen team and Gemma 4 by Google; the catalog lists both as Apache-2.0.",
+              "", "Code copied from other FastKiwi apps (own code, same owner, proprietary; see each SOURCE file):", ""]
+    for d, first in vendored_own_code():
+        lines.append(f"  vendor/{d}: {first}")
+    lines += ["  The crates tafqit, fk-model and fk-numparse above are these vendored copies; the Arabic text",
+              "  normaliser (src/assistants/normalize.rs) is vendor/fk-normalize.", "",
+              "Knowledge pack sources (assistant \"Windows Helper\", knowledge/windows-ar/ATTRIBUTION.txt):", ""]
+    lines += ["  " + l if l else "" for l in read_text(os.path.join(ROOT, KNOWLEDGE)).split("\n")]
+    return lines
 
 
 def render(packages, assets):
     refused = []
     for (name, version), p in sorted(packages.items()):
-        expr = p.get("license")
+        expr = licence_of(p)
+        if is_own(p):
+            continue
         if not expr or not satisfiable(expr, ALLOWED | EXCEPTIONS.get(name, set())):
             refused.append(f"  {name} {version}: {expr or 'no SPDX licence (license-file only)'}")
     if refused:
@@ -241,8 +373,9 @@ def render(packages, assets):
         "Corporation, https://creativecommons.org/licenses/by/4.0/); see",
         "knowledge/windows-ar/ATTRIBUTION.txt. Not affiliated with or endorsed by Microsoft.",
         "",
-        "Not bundled: Ollama and the AI models are separate software the user installs,",
-        "each under its own licence (Ollama: MIT; every model has its own licence).",
+        "Not bundled: Ollama is separate software the user may install (MIT). The Store package",
+        "ships the llama.cpp engine and two AI models; they and their licences are listed below",
+        "(\"Shipped next to the exe\"). Models the user downloads later each have their own licence.",
         "Microsoft Edge WebView2 Runtime is likewise a Windows component, not redistributed.",
         "",
         "Bundled web assets:",
@@ -252,7 +385,7 @@ def render(packages, assets):
         lines.append(f"  {name} {version} - {lic}")
     lines += ["", f"Rust crates ({len(packages)}):", ""]
     for (name, version), p in sorted(packages.items()):
-        lines.append(f"  {name} {version} - {p.get('license') or 'see licence file'}")
+        lines.append(f"  {name} {version} - {licence_of(p) or "see licence file"}")
 
     # Each distinct licence text once (most crates share the Apache and MIT
     # texts word for word), referred to by number from each component.
@@ -269,7 +402,7 @@ def render(packages, assets):
         lines += ["", "=" * 78, f"{name} {version}", f"Licence: {lic}"]
         lines.append(f"{os.path.basename(path)}: text [{ref(read_text(os.path.join(ROOT, path)))}] below")
     for (name, version), p in sorted(packages.items()):
-        lines += ["", "=" * 78, f"{name} {version}", f"Licence: {p.get('license') or 'see below'}"]
+        lines += ["", "=" * 78, f"{name} {version}", f"Licence: {licence_of(p) or "see below"}"]
         if p.get("repository"):
             lines.append(f"Source: {p['repository']}")
         files = license_texts(p)
@@ -277,6 +410,7 @@ def render(packages, assets):
             lines.append("(The crate ships no licence file; the licence named above applies.)")
         for fname, text in files:
             lines.append(f"{fname}: text [{ref(text)}] below")
+    lines += engine_section(ref)
     for i, text in enumerate(texts, 1):
         lines += ["", "#" * 78, f"[{i}]", "", text]
     return "\n".join(lines) + "\n"
@@ -300,7 +434,7 @@ def md_blocks(packages, direct, assets):
         crates.append(f"| {name}{f' ({note})' if note else ''} | {version} | {lic} |")
     counts = {}
     for p in packages.values():
-        key = normalise(p.get("license") or "see licence file")
+        key = normalise(licence_of(p) or "see licence file")
         counts[key] = counts.get(key, 0) + 1
     groups = [f"The Windows build ships {len(packages)} crates. Their licenses, as declared in",
               "each crate's `Cargo.toml` (spellings of the same OR-list merged):", "",

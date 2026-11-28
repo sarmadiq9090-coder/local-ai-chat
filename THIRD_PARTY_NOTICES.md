@@ -57,6 +57,7 @@ Statically linked into `local-ai-chat.exe`.
 | serde | 1.0.229 | MIT OR Apache-2.0 |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 |
 | sha2 | 0.11.1 | MIT OR Apache-2.0 |
+| tafqit | 0.1.0 | Proprietary (FastKiwi own code, vendored) |
 | tao | 0.37.2 | Apache-2.0 |
 | tokio | 1.54.1 | MIT |
 | unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 |
@@ -70,7 +71,7 @@ Statically linked into `local-ai-chat.exe`.
 
 <!-- generated:licence-groups -->
 <!-- Written by tools/make_notices.py; do not edit by hand. -->
-The Windows build ships 216 crates. Their licenses, as declared in
+The Windows build ships 219 crates. Their licenses, as declared in
 each crate's `Cargo.toml` (spellings of the same OR-list merged):
 
 | License expression | Crates |
@@ -80,6 +81,7 @@ each crate's `Cargo.toml` (spellings of the same OR-list merged):
 | Unicode-3.0 | 18 |
 | Apache-2.0 OR MIT OR Zlib | 4 |
 | MIT OR Unlicense | 4 |
+| Proprietary (FastKiwi own code, vendored) | 3 |
 | (MIT OR Apache-2.0) AND Unicode-3.0 | 2 |
 | Apache-2.0 | 2 |
 | Apache-2.0 OR ISC OR MIT | 2 |
@@ -130,18 +132,24 @@ The app renders its UI with the WebView2 Runtime that ships with Windows 10/11
 (or is installed separately by the user). It is a Microsoft component under
 Microsoft's own license terms and is **not** redistributed by this project.
 
-## 5. Not bundled: Ollama and AI models
+## 5. The Store package: llama.cpp engine and two AI models
 
-Lemon is a client for [Ollama](https://ollama.com). **Neither Ollama
-nor any model is included in this repository or in the release executable.**
+The Microsoft Store package (`--features store`, `packaging/msix/`) ships, next to the exe:
 
-- Ollama is installed separately by the user and is licensed under its own
-  terms (MIT at the time of writing).
-- Every model you download ("pull") through the app is fetched by Ollama from
-  its registry. **Each model has its own license** (for example Apache-2.0,
-  the Llama, Gemma or Qwen community licenses, …) which you accept when you
-  pull and use it. Check the model's page on
-  [ollama.com/library](https://ollama.com/library) before using a model,
-  especially for commercial use.
-- Model names suggested in the app's model catalog are recommendations only;
-  this project does not grant any rights to those models.
+- **llama.cpp `llama-server`** (build b12823, `engine/PIN.toml`), MIT, with ggml (MIT) and what it is built from:
+  nlohmann/json, cpp-httplib, stb_image, miniaudio, xxHash and others, and libomp
+  (Apache-2.0 WITH LLVM-exception). The engine zips carry only `LICENSE-LLVM-OpenMP`, so the other licence
+  texts are vendored in [`vendor/licenses/`](vendor/licenses/SOURCE) from the pinned commit.
+- **Qwen3.5 2B** (the starter chat model, Apache-2.0) and **BGE-M3** (embeddings, MIT). The files shipped
+  are the ones `src/engine/catalog.rs` marks `starter` and `Embed`; `THIRD-PARTY-NOTICES.txt` reads them
+  from there, so it cannot drift from what `packaging/msix/make_layout.py` packs.
+- Own code vendored from other FastKiwi apps (`vendor/fk-*`, each with a `SOURCE` file) and the knowledge
+  pack's sources (`knowledge/windows-ar/ATTRIBUTION.txt`).
+
+All of it, with every licence text, is in `THIRD-PARTY-NOTICES.txt` (section "Shipped next to the exe").
+Models the user downloads later each have their own licence, shown in the Models screen.
+
+## 6. Not bundled: Ollama
+
+Ollama is separate software the user may install and use instead of the bundled engine (MIT at the time of
+writing). Models pulled through Ollama have their own licences, which the user accepts when pulling them.
