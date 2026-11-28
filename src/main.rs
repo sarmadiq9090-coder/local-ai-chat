@@ -7,6 +7,7 @@
 //! - `config`  : user settings + data paths
 //! - `system`  : hardware summary (GPU/VRAM, RAM, CPU) for model suggestions
 //! - `window`  : native window hosting the UI in WebView2
+//! - `online`  : online mode panes (AI chat websites in WebView2, allowlisted)
 //!
 //! The server runs on a tokio runtime in a background thread; the window event
 //! loop owns the main thread (required by Windows).
@@ -20,6 +21,7 @@ mod crash_log;
 mod engine;
 mod error;
 mod more_from;
+mod online;
 mod server;
 mod single_instance;
 mod storage;
