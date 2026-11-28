@@ -57,6 +57,8 @@ type Settings = {
   kiwi_pc_tools: boolean;    // «التحكم بالملفات»: with kiwi_tools, also the PC tools (default false)
   kiwi_allowed_folders: string[]; // folders read_file reads without a card (≤ 20; drive roots and
                              // protected folders are dropped on save)
+  voice_model: string;       // speech-to-text model: "auto" (by hardware, default) or a speech
+                             // catalog id (unknown → "auto"; GET /voice/status)
 };
 // settings.json that can't be parsed is renamed to `settings.json.corrupt-<unix seconds>` (and
 // logged) before the defaults are used, so it is never silently overwritten.
@@ -501,16 +503,22 @@ character budget (`assistants::extract::pdf_pages`); a page that fails comes bac
 ## Voice chat — `/api/app/voice/...`
 
 Speech-to-text with the bundled whisper.cpp `whisper-server` (`src/voice`, pinned in
-`engine/WHISPER_PIN.toml`, shipped in `<exe dir>\engine\whisper\`, CPU only, started on first use
-and stopped after 5 idle minutes). The model is the catalog's `kind: "speech"` entry
-(`whisper-large-v3-turbo`, a `.bin`), downloaded and deleted through `/engine/pull` and
-`/engine/delete` like the others; `/engine/catalog` reports it installed when the file is complete.
-Read-aloud needs no backend (the UI uses `speechSynthesis`).
+`engine/WHISPER_PIN.toml`, shipped in `<exe dir>\engine\whisper\`, started on first use and stopped
+after 5 idle minutes). It runs on the GPU (Vulkan, `-dev N`) only with our Vulkan build
+(`ggml-vulkan.dll` present) and a discrete card that has the model's memory free at start
+(llama.cpp's device list read fresh, so a loaded chat model counts); otherwise on the CPU. The
+chat model is never stopped for speech.
+The models are the catalog's `kind: "speech"` entries (`whisper-large-v3-turbo`, `whisper-medium`,
+`whisper-small`, `.bin` files), downloaded and deleted through `/engine/pull` and `/engine/delete`
+like the others; `/engine/catalog` reports each installed when its file is complete. Which one runs:
+the `voice_model` setting (`"auto"` or an id); `"auto"` = turbo with a usable GPU, medium on a CPU
+with 8 physical cores or more, else small. When that model is not downloaded, the best downloaded
+one runs. Read-aloud needs no backend (the UI uses `speechSynthesis`).
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/voice/status` | — | `{engine: bool, model: bool, model_id, model_size, running: bool, build}` — `engine`: whisper-server is in the build layout |
-| POST | `/voice/transcribe` | `?lang=ar\|en` (UI language, optional); body: a 16-bit PCM WAV (1–2 channels, 8–48 kHz, 0.2–120 s; the UI sends 16 kHz mono) | `{text, language}` (whisper's language name, e.g. `"arabic"`). Auto-detects the language; if it detects neither Arabic nor English and `lang` is given, decodes again in `lang`. Errors: 400 `voice_bad_audio`, 503 `voice_engine_missing` / `voice_model_missing` / `voice_runtime_missing` (Visual C++ runtime not installed), 502 `voice_failed`, 413 over the size limit |
+| GET | `/voice/status` | — | `{engine: bool, model: bool, model_id, model_size, recommended, setting, gpu: bool, on_gpu: bool, models: [{id, name, size, arabic, installed}], running: bool, build}` — `engine`: whisper-server is in the build layout; `model`: a speech model is downloaded; `model_id`: the one in use, or (none downloaded) the one to download; `recommended`: what `"auto"` picks here; `gpu`: the GPU can be used; `on_gpu`: the running server uses it |
+| POST | `/voice/transcribe` | `?lang=ar\|en` (UI language, optional), `&language=ar\|en\|arabic\|english` (optional: decode in this language, no auto-detect), `&prompt=<text>` (optional: the text before this audio, last 400 characters kept); body: a 16-bit PCM WAV (1–2 channels, 8–48 kHz, 0.2–120 s; the UI sends 16 kHz mono) | `{text, language}` (whisper's language name, e.g. `"arabic"`). Without `language` it auto-detects; if it detects neither Arabic nor English and `lang` is given, decodes again in `lang`. Streaming: the UI sends each piece of an utterance (cut at short pauses) as it is spoken, with the text so far as `prompt` and the first piece's language as `language`, and joins the results. Errors: 400 `voice_bad_audio`, 503 `voice_engine_missing` / `voice_model_missing` / `voice_runtime_missing` (Visual C++ runtime not installed: the official CPU zip only), 502 `voice_failed`, 413 over the size limit |
 
 ## Static UI (everything else)
 

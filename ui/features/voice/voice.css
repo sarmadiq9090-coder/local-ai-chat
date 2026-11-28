@@ -1,8 +1,13 @@
 /* voice.css — mic button, «محادثة صوتية» toggle, status text, speaker buttons (features/voice). */
-.voice-mic.voice-rec { color: var(--on-accent); background: var(--danger); animation: voice-pulse 1.2s ease-in-out infinite; }
-.voice-mic.voice-busy { opacity: .6; cursor: progress; }
+.voice-mic.voice-rec, .voice-field-mic.voice-rec { color: var(--on-accent); background: var(--danger); animation: voice-pulse 1.2s ease-in-out infinite; }
+.voice-mic.voice-busy, .voice-field-mic.voice-busy { opacity: .6; cursor: progress; }
 @keyframes voice-pulse { 50% { opacity: .65; } }
-@media (prefers-reduced-motion: reduce) { .voice-mic.voice-rec { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .voice-mic.voice-rec, .voice-field-mic.voice-rec { animation: none; } }
+
+/* the mic inside the sidebar search box */
+.voice-field-mic { flex: none; width: 26px; height: 26px; border-radius: 13px; margin-inline-end: -4px; }
+.voice-field-mic .ic { width: 15px; height: 15px; }
+.voice-set-note { font-size: 12.5px; margin-block: 6px 0; }
 
 .voice-mode {
   display: inline-flex; align-items: center; gap: 4px; height: 30px; padding-inline: 10px;

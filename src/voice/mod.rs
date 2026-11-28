@@ -625,14 +625,52 @@ async fn infer(
     }
     Ok(Transcript {
         // One line per segment: join them for the composer.
-        text: v["text"]
-            .as_str()
-            .unwrap_or("")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
+        text: collapse_repeats(
+            &v["text"]
+                .as_str()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
         language: v["language"].as_str().unwrap_or("").to_string(),
     })
+}
+
+/// Drop a sentence that repeats the one before it. whisper (turbo above all) sometimes
+/// loops at the end of the audio: "... at 9. Please remind me ... at 9. Please ...".
+fn collapse_repeats(text: &str) -> String {
+    let key = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let mut out: Vec<&str> = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        // A sentence ends at . ! ? ؟ followed by a space or the end ("3.14" is not an end).
+        let mut it = rest.char_indices().peekable();
+        let mut end = rest.len();
+        while let Some((i, c)) = it.next() {
+            let next_space = it.peek().is_none_or(|&(_, n)| n.is_whitespace());
+            if matches!(c, '.' | '!' | '?' | '؟') && next_space {
+                end = i + c.len_utf8();
+                break;
+            }
+        }
+        let (s, r) = rest.split_at(end);
+        rest = r;
+        let s = s.trim();
+        if s.is_empty() {
+            continue;
+        }
+        let k = key(s);
+        if k.is_empty() || out.last().is_none_or(|p| key(p) != k) {
+            out.push(s);
+        }
+    }
+    out.join(" ")
 }
 
 /// Encoder frames for an utterance (whisper pads every input to 30 s = 1500 frames, 50 per
@@ -924,6 +962,22 @@ mod tests {
         assert!(gpu_capable(&[rtx]));
         assert!(!gpu_capable(&[dev("Vulkan0", "NVIDIA GeForce GT 710", 1024, 1000)]));
         assert!(!gpu_capable(&[]));
+    }
+
+    #[test]
+    fn repeats_collapse() {
+        let s = "Please call at 9. Please call at 9. please call at 9";
+        assert_eq!(collapse_repeats(s), "Please call at 9.");
+        assert_eq!(
+            collapse_repeats("A trip. Keep it brief. Also a list. Keep it brief."),
+            "A trip. Keep it brief. Also a list. Keep it brief.",
+            "only back-to-back repeats"
+        );
+        assert_eq!(collapse_repeats("مرحبا. مرحبا. كيف حالك؟"), "مرحبا. كيف حالك؟");
+        assert_eq!(collapse_repeats("no stop here"), "no stop here");
+        assert_eq!(collapse_repeats("Pi is 3.14. Pi is 3.14. ok"), "Pi is 3.14. ok");
+        assert_eq!(collapse_repeats("v1.2 and v1.2"), "v1.2 and v1.2");
+        assert_eq!(collapse_repeats(""), "");
     }
 
     #[test]
