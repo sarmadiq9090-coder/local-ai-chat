@@ -110,9 +110,14 @@ jobs:
           $lines += "- Bundle: ``$($bundle.Name)``, $([math]::Round($bundle.Length / 1MB, 1)) MB, SHA-256 ``$hash``"
           $lines += "- Version: $env:STORE_version, CPUs: $env:STORE_archs, models: $env:STORE_models"
           $lines += "- Identity: ``$env:STORE_name`` / ``$env:STORE_publisher``", "", "| Package | MB |", "|---|---|"
-          Get-ChildItem (Join-Path $env:RUNNER_TEMP 'msix-parts') -Filter *.msix | ForEach-Object {
-            $lines += "| $($_.Name) | $([math]::Round($_.Length / 1MB, 1)) |"
-          }
+          # pack.ps1 deletes its temp parts folder; the bundle is a zip, so read the per-CPU packages from it.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead($bundle.FullName)
+          try {
+            $zip.Entries | Where-Object { $_.Name -like '*.msix' } | ForEach-Object {
+              $lines += "| $($_.Name) | $([math]::Round($_.Length / 1MB, 1)) |"
+            }
+          } finally { $zip.Dispose() }
           $lines += "", "Check the current Store package size limit in Partner Center before uploading; if it is exceeded, make the embedding model a first-run download (council plan, WP9)."
           if ($env:STORE_test -eq 'true') {
             $lines += "", "> [!WARNING]", "> TEST identity: packaging/msix/identity.json still has a TODO. The Store will refuse this package; it is for testing only."
