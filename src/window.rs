@@ -13,7 +13,8 @@ use crate::single_instance::WINDOW_TITLE;
 
 /// Sent to the window thread from the server thread.
 enum AppEvent {
-    /// Quit (the updater).
+    /// Quit (the updater; not in the Store build).
+    #[cfg(not(feature = "store"))]
     Quit,
     /// Online mode panes (`crate::online`).
     Online(crate::online::Cmd),
@@ -21,10 +22,13 @@ enum AppEvent {
 
 pub fn run(url: &str, paths: &Paths) -> anyhow::Result<()> {
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
-    let proxy = std::sync::Mutex::new(event_loop.create_proxy());
-    crate::update::set_exit_handler(move || {
-        let _ = proxy.lock().map(|p| p.send_event(AppEvent::Quit));
-    });
+    #[cfg(not(feature = "store"))]
+    {
+        let proxy = std::sync::Mutex::new(event_loop.create_proxy());
+        crate::update::set_exit_handler(move || {
+            let _ = proxy.lock().map(|p| p.send_event(AppEvent::Quit));
+        });
+    }
     let proxy = std::sync::Mutex::new(event_loop.create_proxy());
     crate::online::set_handler(move |cmd| {
         let _ = proxy.lock().map(|p| p.send_event(AppEvent::Online(cmd)));
@@ -72,8 +76,11 @@ pub fn run(url: &str, paths: &Paths) -> anyhow::Result<()> {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
+            } => {
+                *control_flow = ControlFlow::Exit;
             }
-            | Event::UserEvent(AppEvent::Quit) => {
+            #[cfg(not(feature = "store"))]
+            Event::UserEvent(AppEvent::Quit) => {
                 *control_flow = ControlFlow::Exit;
             }
             Event::UserEvent(AppEvent::Online(cmd)) => online.handle(cmd, &window),

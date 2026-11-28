@@ -15,9 +15,8 @@
 use serde::Serialize;
 
 /// Store build: models come from this catalog only (no free-form names or
-/// URLs, also not for Ollama pulls). WP9 replaces this with
-/// `cfg!(feature = "store")`; flip it by hand to test Store behaviour.
-pub const STORE_MODE: bool = false;
+/// URLs, also not for Ollama pulls). On in the `store` feature build (WP9).
+pub const STORE_MODE: bool = cfg!(feature = "store");
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct CatalogFile {

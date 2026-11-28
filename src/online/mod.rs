@@ -14,8 +14,8 @@
 //!   and the UI explains it ([`EventKind::Google`]). Gemini always opens in the
 //!   user's browser.
 //! - Kill switch [`ONLINE_EMBED`]: when false, every site is an "open in your
-//!   browser" button (the Store fallback if certification objects; WP9 turns it into
-//!   a build feature).
+//!   browser" button (the Store fallback if certification objects). It is the
+//!   `online-embed` cargo feature (default on): `--no-default-features` turns it off.
 
 use std::sync::{LazyLock, Mutex, OnceLock};
 
@@ -26,7 +26,7 @@ use tokio::sync::watch;
 pub mod host;
 
 /// Embed the sites in Lemon's window. `false`: every site opens in the user's browser.
-pub const ONLINE_EMBED: bool = true;
+pub const ONLINE_EMBED: bool = cfg!(feature = "online-embed");
 
 /// Passed to every site (Cloudflare's bot check runs in a frame and, rarely, as a page).
 const COMMON_HOSTS: &[&str] = &["challenges.cloudflare.com"];

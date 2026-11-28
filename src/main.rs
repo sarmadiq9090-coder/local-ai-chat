@@ -25,13 +25,21 @@ mod online;
 mod server;
 mod single_instance;
 mod storage;
+#[cfg_attr(not(feature = "store"), allow(dead_code))]
+mod store;
 mod system;
 mod tools;
+#[cfg(not(feature = "store"))]
 mod update;
 mod window;
 
+// The Store build has no self-updater (src/update.rs), the only user of this crate.
+#[cfg(feature = "store")]
+use minisign_verify as _;
+
 use std::sync::mpsc;
 
+#[cfg(not(feature = "store"))]
 /// Shown when the updated exe can't start because the old one is still running.
 const AFTER_UPDATE_STUCK: &str = concat!(
     "تم تثبيت التحديث، لكن النسخة السابقة ما زالت تعمل فتعذّر تشغيل النسخة الجديدة.\n",
@@ -49,15 +57,22 @@ fn main() -> anyhow::Result<()> {
     // `ui/` on disk, so UI edits show up on browser refresh without rebuilding.
     let args: Vec<String> = std::env::args().collect();
     // Started by the updater: clean up the old exe, tell the UI (see update.rs).
+    #[cfg(not(feature = "store"))]
     let after_update = args.iter().any(|a| a == update::AFTER_UPDATE_ARG);
+    #[cfg(feature = "store")]
+    let after_update = false; // the Store build has no self-updater
+    #[cfg(not(feature = "store"))]
     if after_update {
         update::after_update();
     }
     if args.get(1).is_some_and(|a| a == "--serve") {
         let port = args.get(2).and_then(|p| p.parse().ok()).unwrap_or(8790);
-        update::set_relaunch_args(vec!["--serve".into(), port.to_string()]);
-        if after_update {
-            update::wait_for_port(port);
+        #[cfg(not(feature = "store"))]
+        {
+            update::set_relaunch_args(vec!["--serve".into(), port.to_string()]);
+            if after_update {
+                update::wait_for_port(port);
+            }
         }
         return serve_only(port);
     }
@@ -69,6 +84,7 @@ fn main() -> anyhow::Result<()> {
         single_instance::acquire()
     };
     let Some(_instance) = instance else {
+        #[cfg(not(feature = "store"))]
         if after_update {
             // The old version never let go: say so instead of vanishing.
             single_instance::show_error(AFTER_UPDATE_STUCK);
@@ -76,6 +92,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(()); // already running: the existing window was focused
     };
     let paths = config::Paths::resolve()?;
+    store::log_startup(&paths.data_dir);
     let (port_tx, port_rx) = mpsc::channel();
 
     let server_paths = paths.clone();
@@ -94,6 +111,7 @@ fn main() -> anyhow::Result<()> {
 
 fn serve_only(port: u16) -> anyhow::Result<()> {
     let paths = config::Paths::resolve()?;
+    store::log_startup(&paths.data_dir);
     let (port_tx, port_rx) = mpsc::channel();
     std::thread::spawn(move || {
         if let Ok(port) = port_rx.recv() {

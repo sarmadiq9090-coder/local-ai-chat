@@ -226,6 +226,11 @@ type UpdateCheck = {
 };
 ```
 
+**Store build** (`--features store`, `src/server/routes/update_store.rs`): `src/update.rs` is not compiled and
+`/update/install` does not exist. `GET /update/check` returns `{ current, available: false, store: true, store_uri: string | null }`
+(`store_uri` = `ms-windows-store://pdp/?productid=<id>` once `store::PRODUCT_ID` is set); the UI then shows
+«التحديثات من Microsoft Store» with that link and makes no update check.
+
 ## Crash notice — `/api/app/crash...`
 
 Implemented in `src/server/routes/crash.rs` + `src/crash_log.rs`. A panic hook (installed first thing in

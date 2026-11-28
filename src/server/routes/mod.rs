@@ -20,6 +20,10 @@ mod settings;
 mod status;
 mod system;
 mod tools;
+#[cfg(not(feature = "store"))]
+mod update;
+#[cfg(feature = "store")]
+#[path = "update_store.rs"]
 mod update;
 
 pub fn router() -> Router<AppState> {

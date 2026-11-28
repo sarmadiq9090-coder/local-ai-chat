@@ -188,6 +188,7 @@ pub fn acquire_wait(_timeout: std::time::Duration) -> Option<Guard> {
 /// Native error dialog (blocking). Used when the app can't start at all,
 /// e.g. after an update while the previous instance never exited.
 #[cfg(windows)]
+#[cfg_attr(feature = "store", allow(dead_code))] // only the updater uses it
 pub fn show_error(text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         MB_ICONERROR, MB_OK, MB_RTLREADING, MB_SETFOREGROUND, MessageBoxW,
