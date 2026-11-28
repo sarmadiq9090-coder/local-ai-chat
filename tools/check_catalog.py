@@ -64,6 +64,9 @@ def main():
     for cid, repo, rev, files in entries:
         try:
             tree = fetch_tree(repo, rev)
+            # A file in a sub-folder (e.g. an image VAE): list that folder too.
+            for folder in {n.rsplit("/", 1)[0] for n, _, _ in files if "/" in n}:
+                tree.update(fetch_tree(repo, f"{rev}/{folder}"))
         except Exception as e:
             print(f"FAIL {cid}: {e}")
             bad += 1

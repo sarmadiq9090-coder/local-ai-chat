@@ -97,7 +97,7 @@ def catalog_entries():
             "repo": get(r'repo: "([^"]+)"'),
             "revision": get(r'revision: "([0-9a-f]{40})"'),
             "kind": get(r"kind: Kind::(\w+)"),
-            "file": get(r'file: "([^"]+\.(?:gguf|bin))"'),  # .bin: the whisper speech model
+            "file": get(r'file: "([^"]+\.(?:gguf|bin|safetensors))"'),  # .bin: whisper; .safetensors: an image VAE
             "size": int(get(r"size: ([\d_]+)").replace("_", "")),
             "sha256": get(r'sha256: "([0-9a-f]{64})"'),
             "starter": get(r"starter: (true|false)") == "true",

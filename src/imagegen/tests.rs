@@ -2,6 +2,19 @@ use super::*;
 
 const MIB: u64 = 1024 * 1024;
 
+fn test_paths() -> crate::config::Paths {
+    let d = PathBuf::from(r"C:	");
+    crate::config::Paths {
+        data_dir: d.clone(),
+        conversations_dir: d.clone(),
+        assistants_dir: d.clone(),
+        settings_file: d.clone(),
+        webview_dir: d.clone(),
+        export_dir: d.clone(),
+        models_dir: d.join("models"),
+    }
+}
+
 #[test]
 fn hardware_gate() {
     let on = |m| Gate { mode: m, reason: None };
@@ -99,13 +112,23 @@ fn prompt_cleaning() {
 
 #[test]
 fn request_building() {
-    assert_eq!(size_of(None), (512, 512));
-    assert_eq!(size_of(Some("portrait")), (512, 768));
-    assert_eq!(size_of(Some("landscape")), (768, 512));
-    assert_eq!(size_of(Some("4096x4096")), (512, 512));
-    assert_eq!(steps_of(None), 2);
-    assert_eq!(steps_of(Some(0)), 1);
-    assert_eq!(steps_of(Some(50)), 4);
+    let z = model_for(Mode::Gpu);
+    let sd = model_for(Mode::Cpu);
+    assert_eq!(z.entry().id, "z-image-turbo");
+    assert_eq!(sd.entry().id, "sd-turbo");
+    assert_eq!(model_for(Mode::Off).entry().id, "z-image-turbo");
+    assert_eq!(size_of(z, None), (1024, 1024));
+    assert_eq!(size_of(z, Some("portrait")), (768, 1024));
+    assert_eq!(size_of(z, Some("landscape")), (1024, 768));
+    assert_eq!(size_of(z, Some("4096x4096")), (1024, 1024));
+    assert_eq!(size_of(sd, None), (512, 512));
+    assert_eq!(size_of(sd, Some("portrait")), (512, 768));
+    assert_eq!(steps_of(z, None), 8);
+    assert_eq!(steps_of(z, Some(2)), 6); // too few steps distort a distilled model
+    assert_eq!(steps_of(z, Some(50)), 12);
+    assert_eq!(steps_of(sd, None), 2);
+    assert_eq!(steps_of(sd, Some(0)), 1);
+    assert_eq!(steps_of(sd, Some(50)), 4);
     let p = Params {
         prompt: "a red fox".into(),
         width: 512,
@@ -113,8 +136,10 @@ fn request_building() {
         steps: 2,
         seed: 7,
     };
+    let files = [("-m", PathBuf::from(r"C:\m\sd.gguf"))];
     let a: Vec<String> = build_args(
-        Path::new(r"C:\m\sd.gguf"),
+        &files,
+        "1.0",
         &p,
         Some("Vulkan1"),
         5,
@@ -133,8 +158,23 @@ fn request_building() {
     assert_eq!(val("-t"), Some("5"));
     assert_eq!(val("--backend"), Some("Vulkan1"));
     assert_eq!(val("-o"), Some(r"C:\o\lemon-1-ab.jpg"));
-    let cpu = build_args(Path::new("m"), &p, None, 4, Path::new("o.jpg"));
+    let cpu = build_args(&files, "1.0", &p, None, 4, Path::new("o.jpg"));
     assert!(cpu.windows(2).any(|w| w[0] == "--backend" && w[1] == "cpu"));
+    // Z-Image: three files, each with its own flag.
+    let zf = [
+        ("--diffusion-model", PathBuf::from("d.gguf")),
+        ("--llm", PathBuf::from("t.gguf")),
+        ("--vae", PathBuf::from("ae.safetensors")),
+    ];
+    let a: Vec<String> = build_args(&zf, "1.0", &p, Some("Vulkan1"), 5, Path::new("o.jpg"))
+        .into_iter()
+        .map(|s| s.into_string().unwrap())
+        .collect();
+    let val = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].as_str());
+    assert_eq!(val("--diffusion-model"), Some("d.gguf"));
+    assert_eq!(val("--llm"), Some("t.gguf"));
+    assert_eq!(val("--vae"), Some("ae.safetensors"));
+    assert_eq!(val("-m"), None);
 }
 
 #[test]
@@ -149,21 +189,47 @@ fn image_names() {
 }
 
 #[test]
-fn catalog_entry_is_pinned() {
-    let e = entry();
-    assert_eq!(e.kind, catalog::Kind::Image);
-    assert_eq!(e.model.file, "sd_turbo-f16-q8_0.gguf");
-    assert_eq!(e.revision.len(), 40);
-    assert_eq!(e.model.sha256.len(), 64);
+fn catalog_entries_are_pinned() {
+    // Every model file is an image entry, pinned, and lands flat in models\images.
+    let mut ids = std::collections::HashSet::new();
+    let mut names = std::collections::HashSet::new();
+    for e in IMAGE_CATALOG {
+        assert!(ids.insert(e.id), "duplicate {}", e.id);
+        assert_eq!(e.kind, catalog::Kind::Image);
+        assert_eq!(e.revision.len(), 40);
+        assert_eq!(e.model.sha256.len(), 64);
+        assert!(e.model.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(e.licence_url.starts_with("https://"));
+        let name = local_path(&test_paths(), e);
+        let name = name.file_name().unwrap().to_str().unwrap().to_string();
+        assert!(!name.contains(['/', '\\']) && !name.contains(".."), "{name}");
+        assert!(names.insert(name.to_ascii_lowercase()));
+    }
+    for m in MODELS {
+        for (flag, id) in m.parts {
+            assert!(IMAGE_CATALOG.iter().any(|e| e.id == *id), "{id}");
+            assert!(flag.starts_with('-'));
+        }
+        assert!(m.min_steps <= m.steps && m.steps <= m.max_steps);
+        assert!((m.min_steps..=m.max_steps).contains(&m.cpu_steps));
+        assert_eq!(m.size(), m.files().map(|(_, e)| e.model.size).sum::<u64>());
+    }
+    let e = image_entry("sd-turbo");
     assert_eq!(
         e.url(e.model.file),
         "https://huggingface.co/Green-Sky/SD-Turbo-GGUF/resolve/19a31586d02d64a73b4419bc193b3ecfaf38e1f0/sd_turbo-f16-q8_0.gguf"
     );
-    assert!(e.licence_url.starts_with("https://"));
+    let v = image_entry("z-image-vae");
+    assert_eq!(
+        v.url(v.model.file),
+        "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors"
+    );
+    assert!(local_path(&test_paths(), v).ends_with("ae.safetensors"));
     // Never in the chat catalog (its downloads and lists).
     assert!(catalog::CATALOG.iter().all(|c| c.kind != catalog::Kind::Image));
-    assert!(catalog::by_file(e.model.file).is_none());
-    assert!(catalog::by_id(e.id).is_none());
+    for e in IMAGE_CATALOG {
+        assert!(catalog::by_id(e.id).is_none());
+    }
 }
 
 /// `engine/SD_PIN.toml` names this build, x64 only, and ships sd-cli (not sd-server).
@@ -197,6 +263,6 @@ fn tool_schema_is_valid() {
     let s = tool::schema();
     assert!(crate::tools::validate(&s, &serde_json::json!({ "prompt": "a cat" })).is_ok());
     assert!(crate::tools::validate(&s, &serde_json::json!({ "prompt": "a cat", "size": "huge" })).is_err());
-    assert!(crate::tools::validate(&s, &serde_json::json!({ "prompt": "a cat", "steps": 9 })).is_err());
+    assert!(crate::tools::validate(&s, &serde_json::json!({ "prompt": "a cat", "steps": 13 })).is_err());
     assert!(crate::tools::validate(&s, &serde_json::json!({})).is_err());
 }

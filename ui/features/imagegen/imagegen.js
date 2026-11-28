@@ -92,7 +92,7 @@ function downloadModel() {
       title: t("ig_dl_title"),
       className: "small",
       body: el("div", {},
-        el("p", { dir: "auto" }, t("ig_dl_text", { name: e.name, size: sizeText(e.model.size) })),
+        el("p", { dir: "auto" }, t("ig_dl_text", { name: e.name, size: sizeText(status.size || e.model.size) })),
         el("p", { dir: "auto", class: "ig-note" }, e.desc?.[getLanguage() === "en" ? "en" : "ar"] || ""),
         el("p", {}, el("a", { class: "licence-link", href: e.licence_url, target: "_blank", rel: "noopener noreferrer" },
           `${t("ig_dl_licence")}: `, el("bdi", {}, e.licence))),

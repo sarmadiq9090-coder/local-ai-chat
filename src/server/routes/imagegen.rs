@@ -59,45 +59,52 @@ impl Drop for PullGuard {
     }
 }
 
-/// NDJSON progress like `/engine/pull`; closing the response stops the download.
+/// NDJSON progress like `/engine/pull` (over all files of the model for this PC, one after
+/// the other); closing the response stops the download.
 async fn pull(State(s): State<AppState>) -> ApiResult<Response> {
     if PULLING.swap(true, Ordering::SeqCst) {
         return Err(ApiError::new(StatusCode::CONFLICT, "already downloading").with_code("busy"));
     }
     let guard = PullGuard;
-    let e = imagegen::entry();
-    let dest = imagegen::models_dir(&s.paths).join(e.model.file);
+    let (gate, _) = imagegen::hardware(&s).await;
+    let model = imagegen::model_for(gate.mode);
     let (tx, rx) = mpsc::channel::<Value>(64);
     let http = s.ollama.http().clone();
+    let paths = s.paths.clone();
     tokio::spawn(async move {
         let _guard = guard;
-        if std::fs::metadata(&dest).is_ok_and(|m| m.len() == e.model.size) {
-            let _ = tx.send(json!({ "status": "success" })).await;
-            return;
+        let total = model.size();
+        let mut before = 0; // bytes of the files already done
+        for (_, e) in model.files() {
+            let size = e.model.size;
+            if imagegen::complete(&paths, e).is_some() {
+                before += size;
+                continue;
+            }
+            let dest = imagegen::local_path(&paths, e);
+            let mut last = Instant::now() - Duration::from_secs(1);
+            let progress = |done: u64| {
+                if done == size {
+                    let _ = tx.try_send(json!({ "status": "verifying" }));
+                } else if last.elapsed() >= Duration::from_millis(250) {
+                    last = Instant::now();
+                    let _ = tx.try_send(json!({ "status": "downloading", "completed": before + done, "total": total }));
+                }
+            };
+            let url = e.url(e.model.file);
+            match download::fetch(&http, &url, &dest, size, e.model.sha256, progress, tx.closed()).await {
+                Ok(()) => before += size,
+                Err(DlError::Canceled) => return,
+                Err(err) => {
+                    eprintln!("imagegen download: {err}");
+                    let _ = tx
+                        .send(json!({ "error": err.to_string(), "code": err.code() }))
+                        .await;
+                    return;
+                }
+            }
         }
-        let total = e.model.size;
-        let mut last = Instant::now() - Duration::from_secs(1);
-        let progress = |done: u64| {
-            if done == total {
-                let _ = tx.try_send(json!({ "status": "verifying" }));
-            } else if last.elapsed() >= Duration::from_millis(250) {
-                last = Instant::now();
-                let _ = tx.try_send(json!({ "status": "downloading", "completed": done, "total": total }));
-            }
-        };
-        let url = e.url(e.model.file);
-        match download::fetch(&http, &url, &dest, total, e.model.sha256, progress, tx.closed()).await {
-            Ok(()) => {
-                let _ = tx.send(json!({ "status": "success" })).await;
-            }
-            Err(DlError::Canceled) => {}
-            Err(err) => {
-                eprintln!("imagegen download: {err}");
-                let _ = tx
-                    .send(json!({ "error": err.to_string(), "code": err.code() }))
-                    .await;
-            }
-        }
+        let _ = tx.send(json!({ "status": "success" })).await;
     });
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         let v = rx.recv().await?;
@@ -122,12 +129,17 @@ async fn remove(State(s): State<AppState>) -> ApiResult<Json<Value>> {
             message: "an image is being made".into(),
         }));
     }
-    let dest = imagegen::models_dir(&s.paths).join(imagegen::entry().model.file);
-    for p in [download::part_path(&dest), dest] {
-        match std::fs::remove_file(&p) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+    // Every image model's files (and `.part`s).
+    for m in imagegen::MODELS {
+        for (_, e) in m.files() {
+            let dest = imagegen::local_path(&s.paths, e);
+            for p in [download::part_path(&dest), dest] {
+                match std::fs::remove_file(&p) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
         }
     }
     Ok(Json(json!({ "ok": true })))
@@ -141,7 +153,7 @@ struct GenBody {
     prompt: String,
     /// "square" | "portrait" | "landscape" (default square).
     size: Option<String>,
-    /// 1-4 (default 2).
+    /// Clamped to the model's range (default: the model's own).
     steps: Option<u32>,
     /// Chat model that translates an Arabic description (the selected chat model).
     model: Option<String>,

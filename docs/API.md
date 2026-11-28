@@ -608,25 +608,32 @@ The built-in templates are `ui/features/writing/templates.json` (`[{id, title: {
 
 stable-diffusion.cpp's `sd-cli.exe` (pinned in `engine/SD_PIN.toml`, `<exe dir>\engine\sd\`), one run
 per image, on the discrete GPU (`--backend Vulkan<n>`) or, without a suitable card, on the CPU. The model
-is `IMAGE_CATALOG` in `src/engine/catalog.rs` (pinned revision + SHA-256), stored in
-`<models>\images\` so it never shows in the chat model lists. Images are JPEG files in
+depends on that (`MODELS` in `src/imagegen/mod.rs`): on the GPU **Z-Image-Turbo** (three files: diffusion
+model, Qwen3-4B text encoder, FLUX VAE; 1024×1024, 8 steps), on the CPU **SD-Turbo** (one file; 512×512).
+Its files are `IMAGE_CATALOG` entries in `src/engine/catalog.rs` (pinned revision + SHA-256), stored flat in
+`<models>\images\` so they never show in the chat model lists. Images are JPEG files in
 `Documents\Lemon\Images` (`LOCALAI_DATA_DIR` set: `<that>\Lemon\Images`).
 
 While an image is being made the chat model is unloaded (llama-server, and Ollama when it is the
 engine) and `POST /engine/chat`, `POST /tools/chat` answer **409** `imagegen_busy`; `/engine/warmup`
 does nothing. The next chat message loads the model again.
 
-- `GET /imagegen/status` → `{engine, model, entry, partial, gate: {mode, reason}, gpu, busy, build, images_dir}`.
-  `entry` is the catalog entry (name, licence, licence_url, model {file,size,sha256}, desc {ar,en}).
+- `GET /imagegen/status` → `{engine, model, entry, size, partial, gate: {mode, reason}, gpu, busy, build, images_dir}`.
+  For the model this PC uses: `model` = all its files are there; `entry` = its main catalog entry (name,
+  licence, licence_url, model {file,size,sha256}, desc {ar,en}); `size` = bytes of all its files; `partial` =
+  bytes already there (complete files and `.part`s).
   `gate.mode`: `"gpu"` (discrete GPU with ≥ 3.5 GiB), `"cpu"` (≥ 8 logical cores; about 30-90 s per
   image) or `"off"` with `reason` `"arch"` (not x64) | `"ram"` (< 7 GiB) | `"weak"` (neither).
-- `POST /imagegen/pull` → NDJSON like `/engine/pull`: `{"status":"downloading","completed","total"}`,
+- `POST /imagegen/pull` → downloads the missing files of that model, one after the other; NDJSON like
+  `/engine/pull` with `completed`/`total` over all of them: `{"status":"downloading","completed","total"}`,
   `{"status":"verifying"}`, `{"status":"success"}`, or `{"error","code"}`. Closing it stops the
   download (the `.part` is kept for resume). 409 `busy` when a download runs.
-- `DELETE /imagegen/model` → `{ok:true}` (deletes the model and its `.part`; 409 while drawing).
-- `POST /imagegen/generate {prompt, size?, steps?, model?}` → `{file, path, prompt, width, height, mode, seconds}`.
-  `size`: `"square"` (512×512, default) | `"portrait"` (512×768) | `"landscape"` (768×512); `steps` 1-4
-  (default 2). An Arabic `prompt` is translated to English by the chat `model` first (same safety
+- `DELETE /imagegen/model` → `{ok:true}` (deletes every image model file and `.part`; 409 while drawing).
+- `POST /imagegen/generate {prompt, size?, steps?, model?}` → `{file, path, prompt, width, height, mode, model, seconds}`
+  (`model` in the answer: the image model's name).
+  `size`: `"square"` (default) | `"portrait"` | `"landscape"`: Z-Image 1024×1024 | 768×1024 | 1024×768,
+  SD-Turbo 512×512 | 512×768 | 768×512. `steps`: default and range per model (Z-Image 8, 6-12; SD-Turbo 2,
+  1-4, 1 on the CPU). An Arabic `prompt` is translated to English by the chat `model` first (same safety
   rule for the model); `prompt` in the answer is the English text used. Closing the request stops it.
   Errors (`{error, code}`): 400 `empty_prompt` | `unsafe_minors` | `unsafe_real_person` | `unsafe_model`;
   409 `imagegen_busy`; 502 `translate_failed` | `imagegen_failed`; 503 `imagegen_engine_missing` |
