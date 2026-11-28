@@ -181,3 +181,9 @@ export const getMemoryPrompt = () => request("GET", "/api/app/memory/prompt");
 // «البحث في الإنترنت» (features/memory)
 export const getWebSources = () => request("GET", "/api/app/web/sources");
 export const continueResearch = (researchId, source) => request("POST", "/api/app/web/research/continue", source ? { research_id: researchId, source } : { research_id: researchId });
+
+// Background tasks «المهام» (features/tasks; src/tasks).
+export const listTasks = () => request("GET", "/api/app/tasks");
+export const startTask = (goal, model) => request("POST", "/api/app/tasks", { goal, model });
+export const getTask = id => request("GET", `/api/app/tasks/${enc(id)}`);
+export const taskAction = (id, action) => request("POST", `/api/app/tasks/${enc(id)}/${enc(action)}`);

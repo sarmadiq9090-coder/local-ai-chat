@@ -22,6 +22,7 @@
 //! With it come the document tools of [`docs`] (questions over a folder,
 //! compare two files, PDF text by page, PDF tables to a new .xlsx).
 
+pub mod code;
 pub mod docs;
 pub mod instafind;
 pub mod memory;
@@ -85,6 +86,12 @@ pub enum Tool {
     Research,
     /// `crate::imagegen::tool` (offered only when image generation is ready).
     GenerateImage,
+    CodeSearch,
+    ApplyPatch,
+    RunPowershell,
+    RunCode,
+    StartTask,
+    TaskStatus,
 }
 
 impl Tool {
@@ -156,6 +163,12 @@ impl Tool {
             Tool::FetchUrl => "fetch_url",
             Tool::Research => "research",
             Tool::GenerateImage => crate::imagegen::tool::NAME,
+            Tool::CodeSearch => "code_search",
+            Tool::ApplyPatch => "apply_patch",
+            Tool::RunPowershell => "run_powershell",
+            Tool::RunCode => "run_code",
+            Tool::StartTask => "start_task",
+            Tool::TaskStatus => "task_status",
         }
     }
 
@@ -169,6 +182,8 @@ impl Tool {
             .chain(memory::TOOLS)
             .chain(web::TOOLS)
             .chain([Tool::GenerateImage])
+            .chain(code::TOOLS)
+            .chain(crate::tasks::tool::TOOLS)
             .find(|t| t.name() == name)
     }
 
@@ -200,6 +215,8 @@ impl Tool {
             t if memory::is_memory(t) => memory::description(t),
             t if web::is_web(t) => web::description(t),
             Tool::GenerateImage => crate::imagegen::tool::DESCRIPTION,
+            t if code::is_code(t) => code::description(t),
+            t if crate::tasks::tool::is_task(t) => crate::tasks::tool::description(t),
             t => pc::description(t),
         }
     }
@@ -257,6 +274,8 @@ impl Tool {
             t if memory::is_memory(t) => memory::schema(t),
             t if web::is_web(t) => web::schema(t),
             Tool::GenerateImage => crate::imagegen::tool::schema(),
+            t if code::is_code(t) => code::schema(t),
+            t if crate::tasks::tool::is_task(t) => crate::tasks::tool::schema(t),
             t => pc::schema(t),
         }
     }
@@ -745,10 +764,12 @@ pub async fn run_turn(
     for round in 0..=max_rounds {
         req.tools = (round < max_rounds).then(|| {
             let defs = docs::with_docs(turn_definitions(ctx.pc.is_some()), ctx.pc.is_some());
-            crate::imagegen::tool::with_tool(memory::with_extra(
+            let defs = crate::imagegen::tool::with_tool(memory::with_extra(
                 screen::with_screen(defs, on_screen),
                 ext.as_ref(),
-            ))
+            ));
+            let defs = code::with_code(defs, code_on(ctx));
+            crate::tasks::tool::with_tasks(defs, crate::tasks::tool::offered(ctx))
         });
         let mut stream = engine.chat_stream(req.clone()).await?;
         let mut text = String::new();
@@ -818,6 +839,11 @@ pub async fn run_turn(
     send(tx, serde_json::to_value(&done)?).await
 }
 
+/// The coding tools are on in this turn: the PC tools and a [`code::session`].
+fn code_on(ctx: &Ctx) -> bool {
+    ctx.pc.is_some() && code::session(&ctx.conversation_id).is_some()
+}
+
 fn error_content(e: &ToolError) -> String {
     json!({ "error": e.message, "code": e.code }).to_string()
 }
@@ -839,6 +865,8 @@ async fn execute_with(
         if ((t.is_pc() || docs::is_docs(t) || t.is_write()) && ctx.pc.is_none())
             || (screen::is_screen(t) && !screen::active(&ctx.conversation_id))
             || (t == Tool::GenerateImage && !crate::imagegen::tool::ready())
+            || (code::is_code(t) && !code_on(ctx))
+            || (crate::tasks::tool::is_task(t) && !crate::tasks::tool::offered(ctx))
         {
             Err(ToolError::new(
                 "unknown_tool",
@@ -870,6 +898,8 @@ async fn execute_with(
             Some(p) => write::run(t, ctx, p, llm, &args).await,
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),
         },
+        t if code::is_code(t) => code::run(t, ctx, &args).await,
+        t if crate::tasks::tool::is_task(t) => crate::tasks::tool::run(t, ctx, llm, &args).await,
         t if screen::is_screen(t) => screen::run(t, ctx, &args).await,
         t if memory::is_memory(t) => memory::run(t, ctx, &args).await,
         t if web::is_web(t) => web::run(t, ctx, &args).await,
@@ -881,6 +911,7 @@ async fn execute_with(
     };
     match outcome {
         Ok(done) => {
+            code::note_result(&ctx.conversation_id, &done.content);
             let mut ui = done.ui;
             ui["type"] = json!("tool_result");
             ui["id"] = json!(call.id);

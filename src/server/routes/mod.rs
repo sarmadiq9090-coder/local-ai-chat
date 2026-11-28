@@ -24,6 +24,7 @@ mod screen;
 mod settings;
 mod status;
 mod system;
+mod tasks;
 mod tools;
 mod voice;
 mod writing;
@@ -57,4 +58,5 @@ pub fn router() -> Router<AppState> {
         .merge(memory::router())
         .merge(web::router())
         .merge(imagegen::router())
+        .merge(tasks::router())
 }

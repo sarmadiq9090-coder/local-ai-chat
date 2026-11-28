@@ -81,7 +81,7 @@ function keepFolders(r) {
 }
 
 /** A confirmation card; resolves true when the user allows. Closed (declined) if `signal` aborts. */
-function confirmCard(ev, signal) {
+export function confirmCard(ev, signal) {
   return new Promise(resolve => {
     let ok = false;
     const isRead = ev.name === "read_file";
@@ -132,7 +132,8 @@ function confirmCard(ev, signal) {
 /** What a reply keeps of each tool result (shown by toolsEl, saved with the conversation). */
 const keep = ev => {
   const out = { name: ev.name, ok: !!ev.ok };
-  for (const k of ["code", "message", "query", "count", "path", "truncated", "words", "title", "when", "to", "app", "op", "undoable", "recycle_bin", "journal_id", "width", "height", "chars", "keys"]) {
+  for (const k of ["code", "message", "query", "count", "path", "truncated", "words", "title", "when", "to", "app", "op", "undoable", "recycle_bin", "journal_id", "width", "height", "chars", "keys",
+    "command", "cwd", "language", "exit_code", "timed_out", "truncated", "output", "approval", "added", "removed", "new_file", "files", "task_id", "goal", "status"]) {
     if (ev[k] != null) out[k] = ev[k];
   }
   return { ...out, ...extraTools.get(ev.name)?.keep?.(ev) };

@@ -527,6 +527,8 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         .is_ok_and(|st| st.running && st.model.as_deref() == Some(req.model.as_str()));
     let (tx, rx) = mpsc::channel::<Value>(64);
     tokio::spawn(async move {
+        // Background tasks wait between steps while this reply runs.
+        let _busy = crate::tasks::chat_busy();
         if !loaded && tx.send(json!({ "type": "loading" })).await.is_err() {
             return;
         }

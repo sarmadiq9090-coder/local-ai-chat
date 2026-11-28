@@ -133,6 +133,8 @@ pub fn undo(file: &Path, rules: &Rules, e: &Entry) -> Result<Undone, ToolError> 
             safety::recycle(&t.path).map_err(|x| io("cannot move it to the Recycle Bin", x))?;
         }
         "delete" => {}
+        // apply_patch (tools::code::patch): the backup goes back over the file.
+        "patch" => crate::tools::code::patch::undo_patch(file, rules, e)?,
         other => {
             return Err(ToolError::new(
                 "journal_error",

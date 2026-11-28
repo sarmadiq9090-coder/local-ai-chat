@@ -36,6 +36,8 @@ import writing from "./writing/writing.js";
 import screen from "./screen/screen.js";
 import memory from "./memory/memory.js";
 import imagegen from "./imagegen/imagegen.js";
+import codeRun from "./code-run/code-run.js";
+import tasks from "./tasks/tasks.js";
 
 export default [
   models,        // Esc 1: model dropdown
@@ -62,4 +64,6 @@ export default [
   screen,        // «التحكم بالشاشة»: settings switch (after tools), stop banner
   memory,        // «ذاكرة ليمون» + «البحث في الإنترنت» (after tools: uses registerToolUI)
   imagegen,      // «🎨 ارسم» (optional image generation; after tools: registers its tool view)
+  codeRun,       // «البرمجة»: cards and results of the coding tools, settings switches
+  tasks,         // «المهام»: background tasks (sidebar button, list, log)
 ];
