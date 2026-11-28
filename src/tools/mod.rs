@@ -668,7 +668,8 @@ fn ui_error(call: &Call, tool: Option<Tool>, e: &ToolError) -> Value {
         "name": tool.map_or(call.name.as_str(), |t| t.name()),
         "ok": false,
         "code": e.code,
-        "error": e.message,
+        // Not `error`: an `error` field ends an NDJSON stream in the UI (core/api.js).
+        "message": e.message,
     })
 }
 

@@ -711,7 +711,12 @@ async fn missing_instafind_gives_the_store_hint() {
     let evs = run(engine, &ctx, "x").await;
     let r = of_type(&evs, "tool_result")[0].clone();
     assert_eq!(r["code"], "instafind_missing");
-    assert!(r["error"].as_str().unwrap().contains(instafind::STORE_URL));
+    assert!(
+        r["message"]
+            .as_str()
+            .unwrap()
+            .contains(instafind::STORE_URL)
+    );
     assert!(
         crate::more_from::is_store_uri(instafind::STORE_URL),
         "the window must open it"
