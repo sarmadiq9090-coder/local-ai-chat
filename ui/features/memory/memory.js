@@ -224,7 +224,7 @@ function researchLine(s) {
   if (s.can_continue && s.research_id) {
     const actions = el("div", { class: "kt-actions" });
     actions.append(
-      el("button", { class: "btn small primary", type: "button", onclick: () => { actions.remove(); continueResearch(s.research_id, null, box); } }, t("web_continue")),
+      el("button", { class: "btn small primary", type: "button", onclick: () => { if (state.streaming) { toast(t("web_wait_reply")); return; } actions.remove(); continueResearch(s.research_id, null, box); } }, t("web_continue")),
       el("button", { class: "btn small", type: "button", onclick: () => actions.replaceChildren(el("span", { class: "kt-note" }, t("web_stopped"))) }, t("web_stop")));
     box.append(actions);
   }
