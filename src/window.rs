@@ -3,7 +3,7 @@
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::{ControlFlow, EventLoopBuilder},
     window::WindowBuilder,
 };
 use wry::{WebContext, WebViewBuilder};
@@ -11,12 +11,23 @@ use wry::{WebContext, WebViewBuilder};
 use crate::config::Paths;
 use crate::single_instance::WINDOW_TITLE;
 
+/// Sent to the window thread from the server thread.
+enum AppEvent {
+    /// Quit (the updater).
+    Quit,
+    /// Online mode panes (`crate::online`).
+    Online(crate::online::Cmd),
+}
+
 pub fn run(url: &str, paths: &Paths) -> anyhow::Result<()> {
-    // User event `()` = quit (sent by the updater from the server thread).
-    let event_loop = EventLoop::new();
+    let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = std::sync::Mutex::new(event_loop.create_proxy());
     crate::update::set_exit_handler(move || {
-        let _ = proxy.lock().map(|p| p.send_event(()));
+        let _ = proxy.lock().map(|p| p.send_event(AppEvent::Quit));
+    });
+    let proxy = std::sync::Mutex::new(event_loop.create_proxy());
+    crate::online::set_handler(move |cmd| {
+        let _ = proxy.lock().map(|p| p.send_event(AppEvent::Online(cmd)));
     });
     let builder = WindowBuilder::new();
     // Big (taskbar / Alt+Tab) icon too: tao only sets the small one by default.
@@ -52,6 +63,8 @@ pub fn run(url: &str, paths: &Paths) -> anyhow::Result<()> {
             wry::NewWindowResponse::Deny
         })
         .build(&window)?;
+    let mut online =
+        crate::online::host::Host::new(paths.webview_dir.with_file_name("webview-online"));
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -60,9 +73,10 @@ pub fn run(url: &str, paths: &Paths) -> anyhow::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             }
-            | Event::UserEvent(()) => {
+            | Event::UserEvent(AppEvent::Quit) => {
                 *control_flow = ControlFlow::Exit;
             }
+            Event::UserEvent(AppEvent::Online(cmd)) => online.handle(cmd, &window),
             _ => {}
         }
     });
@@ -107,7 +121,7 @@ fn is_app_url(app_url: &str, target: &str) -> bool {
 /// ("More from FastKiwi", `crate::more_from::is_store_uri`).
 const SUPPORT_MAILTO: &str = "mailto:support@fastkiwi.app";
 
-fn open_external(url: &str) {
+pub(crate) fn open_external(url: &str) {
     if let Some(url) = external_target(url) {
         let _ = std::process::Command::new("explorer").arg(url).spawn();
     }

@@ -1,0 +1,166 @@
+use super::*;
+
+fn s(id: &str) -> &'static Site {
+    site(id).expect("site")
+}
+
+#[test]
+fn allowlisted_hosts_stay_in_the_pane() {
+    let gpt = s("chatgpt");
+    for url in [
+        "https://chatgpt.com/",
+        "https://chatgpt.com/c/123?x=1#y",
+        "https://auth.openai.com/log-in",
+        "https://login.live.com/oauth20_authorize.srf?x=1",
+        "https://appleid.apple.com/auth/authorize",
+        "https://challenges.cloudflare.com/cdn-cgi/x",
+        "https://CHATGPT.com/",
+        "blob:https://chatgpt.com/5b1c-uuid",
+        "about:blank",
+    ] {
+        assert_eq!(decide(gpt, url), Nav::Allow, "{url}");
+    }
+    assert_eq!(decide(s("claude"), "https://claude.ai/new"), Nav::Allow);
+    assert_eq!(
+        decide(s("deepseek"), "https://chat.deepseek.com/sign_in"),
+        Nav::Allow
+    );
+    assert_eq!(
+        decide(s("copilot"), "https://copilot.com/landingv2"),
+        Nav::Allow
+    );
+    assert_eq!(
+        decide(
+            s("copilot"),
+            "https://login.microsoftonline.com/common/oauth2"
+        ),
+        Nav::Allow
+    );
+}
+
+#[test]
+fn tricky_hosts_never_match() {
+    let gpt = s("chatgpt");
+    for url in [
+        "https://chatgpt.com.evil.io/",
+        "https://evilchatgpt.com/",
+        "https://chatgpt.co/",
+        "https://xn--chatgt-0ve.com/", // a punycode lookalike
+        "https://сhatgpt.com/",        // Cyrillic "с": becomes xn--...
+        "https://chatgpt.com./",       // trailing dot
+        "https://oaistatic.com.evil.io/",
+        "https://claude.ai/", // another site's host
+    ] {
+        // External, or Block when the parser rejects it: never Allow.
+        assert_ne!(decide(gpt, url), Nav::Allow, "{url}");
+    }
+    assert_eq!(decide(gpt, "https://chatgpt.com.evil.io/"), Nav::External);
+    // `*.x` means subdomains only.
+    assert_eq!(decide(gpt, "https://oaistatic.com/"), Nav::External);
+    assert_ne!(decide(gpt, "https://.oaistatic.com/"), Nav::Allow);
+}
+
+#[test]
+fn credentials_ports_and_odd_schemes_are_refused() {
+    let gpt = s("chatgpt");
+    assert_eq!(decide(gpt, "https://user@chatgpt.com/"), Nav::Block);
+    assert_eq!(decide(gpt, "https://chatgpt.com@evil.io/"), Nav::Block);
+    assert_eq!(decide(gpt, "https://u:p@chatgpt.com/"), Nav::Block);
+    assert_eq!(decide(gpt, "https://chatgpt.com:8443/"), Nav::External);
+    assert_eq!(decide(gpt, "http://chatgpt.com/"), Nav::External);
+    assert_eq!(
+        decide(gpt, "https://127.0.0.1:5123/api/app/status"),
+        Nav::External
+    );
+    for url in [
+        "file:///C:/Windows/System32/calc.exe",
+        "javascript:alert(1)",
+        "data:text/html,<b>x</b>",
+        "ms-settings:",
+        "blob:https://evil.io/uuid",
+        "blob:http://chatgpt.com/uuid",
+        "blob:blob:https://chatgpt.com/uuid",
+        "not a url",
+    ] {
+        assert_eq!(decide(gpt, url), Nav::Block, "{url}");
+    }
+}
+
+#[test]
+fn google_sign_in_is_caught_everywhere() {
+    for site in SITES {
+        assert_eq!(
+            decide(site, "https://accounts.google.com/o/oauth2/v2/auth?x=1"),
+            Nav::Google,
+            "{}",
+            site.id
+        );
+        // Other Google pages simply open in the browser.
+        assert_eq!(decide(site, "https://www.google.com/"), Nav::External);
+    }
+}
+
+#[test]
+fn gemini_and_the_kill_switch_open_in_the_browser() {
+    let gemini = s("gemini");
+    assert!(!embedded(gemini));
+    assert_eq!(decide(gemini, "https://gemini.google.com/"), Nav::External);
+    for site in SITES.iter().filter(|s| s.id != "gemini") {
+        assert_eq!(embedded(site), ONLINE_EMBED, "{}", site.id);
+        assert_eq!(decide(site, site.home), Nav::Allow, "{}", site.id);
+    }
+}
+
+#[test]
+fn rect_to_physical_pixels() {
+    let r = Rect {
+        x: 260.0,
+        y: 48.5,
+        w: 900.0,
+        h: 700.0,
+        scale: 1.25,
+    };
+    assert_eq!(r.physical(), Some((325, 61, 1125, 875)));
+    let bad = |x: f64, scale: f64| Rect {
+        x,
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+        scale,
+    };
+    assert_eq!(bad(f64::NAN, 1.0).physical(), None);
+    assert_eq!(bad(-5.0, 1.0).physical(), None);
+    assert_eq!(bad(1e9, 1.0).physical(), None);
+    assert_eq!(bad(0.0, 0.0).physical(), None);
+}
+
+/// The panes are plain browsers: the builder in `host.rs` must never add a page
+/// script, a message channel, a custom scheme or a changed user agent.
+#[test]
+fn panes_get_no_scripts_no_ipc_and_no_user_agent() {
+    let src = include_str!("host.rs");
+    for forbidden in [
+        "with_initialization_script",
+        "with_ipc_handler",
+        "with_custom_protocol",
+        "with_asynchronous_custom_protocol",
+        "with_user_agent",
+        "with_devtools(true)",
+        "evaluate_script",
+        "with_drag_drop_handler",
+        "with_html",
+    ] {
+        assert!(!src.contains(forbidden), "host.rs uses {forbidden}");
+    }
+    assert!(src.contains("with_devtools(cfg!(debug_assertions))"));
+}
+
+#[test]
+fn events_count_up() {
+    let rx = subscribe();
+    let before = rx.borrow().seq;
+    notify(EventKind::Google, Some("chatgpt"));
+    let e = subscribe().borrow().clone();
+    assert!(e.seq > before);
+    assert_eq!(e.kind, EventKind::Google);
+}

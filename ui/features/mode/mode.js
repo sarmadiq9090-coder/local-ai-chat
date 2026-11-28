@@ -1,11 +1,11 @@
 // mode.js — the top-level mode switch «على جهازي | على الإنترنت» at the top of the
 // sidebar, remembered in settings (`mode`: "local" | "online"). "Online" shows the
-// online panel in place of the chat (body.mode-online); in this build the panel is a
-// placeholder for the online tabs (WP6) with the not-affiliated notice. Opening a
+// online panel (#onlinePanel, filled by features/online) in place of the chat
+// (body.mode-online) and emits "mode" ("local" | "online") on every change. Opening a
 // conversation or starting a new chat switches back to "On my device".
 // Cross-feature deps: settings (saveSettings, settingsLoaded).
 
-import { state } from "../../core/state.js";
+import { state, emit } from "../../core/state.js";
 import { $, el } from "../../core/dom.js";
 import { t, registerStrings } from "../../core/i18n.js";
 import { saveSettings, settingsLoaded } from "../settings/settings.js";
@@ -21,12 +21,14 @@ export const currentMode = () => (document.body.classList.contains("mode-online"
 
 function apply(mode) {
   const online = mode === "online";
+  const changed = online !== document.body.classList.contains("mode-online");
   document.body.classList.toggle("mode-online", online);
   for (const b of buttons) {
     const on = b.dataset.mode === mode;
     b.setAttribute("aria-checked", String(on));
     b.tabIndex = on ? 0 : -1;
   }
+  if (changed) emit("mode", mode);
 }
 
 /** Switch to `mode` and remember it. */
@@ -52,12 +54,8 @@ function init() {
   });
   $("#side .side-head").after(group);
 
-  const panel = el("section", { id: "onlinePanel", "aria-labelledby": "onlineTitle" },
-    el("h2", { id: "onlineTitle", "data-i18n": "mode_onlineTitle" }, t("mode_onlineTitle")),
-    el("p", { class: "online-soon", "data-i18n": "mode_onlineSoon" }, t("mode_onlineSoon")),
-    el("p", { "data-i18n": "mode_onlineNotice" }, t("mode_onlineNotice")),
-    el("button", { type: "button", class: "btn", "data-i18n": "mode_backLocal", onclick: () => setMode("local") }, t("mode_backLocal")));
-  $("#main").append(panel);
+  // Filled by features/online (tab bar, notices, the site panes).
+  $("#main").append(el("section", { id: "onlinePanel", "aria-label": t("mode_onlineTitle"), "data-i18n-aria-label": "mode_onlineTitle" }));
   apply("local");
 
   // The user opens a conversation or starts a new chat: back to the local chat.

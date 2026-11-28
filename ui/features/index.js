@@ -28,6 +28,7 @@ import support from "./support/support.js";
 import morefrom from "./morefrom/morefrom.js";
 import mode from "./mode/mode.js";
 import firstrun from "./firstrun/firstrun.js";
+import online from "./online/online.js";
 
 export default [
   models,        // Esc 1: model dropdown
@@ -46,4 +47,5 @@ export default [
   morefrom,
   mode,
   firstrun,
+  online,
 ];

@@ -357,6 +357,21 @@ if the log says FA is unsupported it retries with FA off + f16 and remembers tha
 `num_ctx` than the running server reuses it; a larger one restarts it. A `mmproj-<model file>` next to a
 model is passed as `--mmproj`.
 
+## Online mode — `/api/app/online...`
+
+The «على الإنترنت» panes (`src/online`, UI `ui/features/online`). The sites are plain WebView2
+children of Lemon's window in their own profile (`<local>\webview-online\p<id>\`); this API only
+places them. Nothing here reads or sends page content.
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | `/online` | — | `{seq, sites: [{id, name, home, embedded}]}`. `embedded` is false for Gemini, when `ONLINE_EMBED` is off, and in `--serve` mode (no window): the UI then links `home` to the user's browser. `seq` = the last event number (older events are not news). |
+| POST | `/online/show` | `{site, rect: {x, y, w, h, scale}}` (CSS px of the UI page + `devicePixelRatio`) | `{ok: true}`. Creates the site's pane on first use, places and shows it, hides the others. 404 unknown site; 400 `not_embedded` or a bad rectangle; 409 `no_window` in `--serve` mode. |
+| POST | `/online/bounds` | `{x, y, w, h, scale}` | `{ok: true}`. Moves the panes (layout changed). 400 / 409 as above. |
+| POST | `/online/hide` | — | `{ok: true}`. Hides every pane (local mode, or a Lemon dialog is open). 409 `no_window`. |
+| POST | `/online/clear` | — | `{ok: true}`. "Sign out and clear data": closes every pane and switches to a new, empty profile at once; the old profile folder is deleted when WebView2 lets go of it, or at the next start. Then an event `cleared`. 409 `no_window`. |
+| GET | `/online/events?after=<seq>` | — | Long poll, up to 25 s: `{seq, kind, site}` with `seq > after`, or the current one on timeout. `kind`: `none`, `google` (a pane tried to open Google sign-in, which was refused; the pane reloads its home page), `cleared`. |
+
 ## Static UI (everything else)
 
 Embedded `ui/` files. Every response has `X-Content-Type-Options: nosniff`. `/` (`index.html`) also

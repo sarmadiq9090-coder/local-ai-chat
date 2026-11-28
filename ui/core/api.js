@@ -115,3 +115,14 @@ export async function getNotices() {
 // ---------- more from FastKiwi (features/morefrom) ----------
 /** The other FastKiwi apps (vendored apps.json compiled into the exe; no internet request). */
 export const getMoreFrom = () => request("GET", "/api/app/more-from");
+
+// ---------- online mode (features/online) ----------
+/** The sites ({sites: [{id, name, home, embedded}]}); embedded is false without a window. */
+export const getOnline = () => request("GET", "/api/app/online");
+/** rect = {x, y, w, h, scale} in CSS pixels of this page. */
+export const showOnline = (site, rect) => request("POST", "/api/app/online/show", { site, rect });
+export const moveOnline = rect => request("POST", "/api/app/online/bounds", rect);
+export const hideOnline = () => request("POST", "/api/app/online/hide");
+export const clearOnline = () => request("POST", "/api/app/online/clear");
+/** Long poll (up to 25 s): the first event with seq > after ({seq, kind, site}). */
+export const onlineEvents = (after, signal) => request("GET", `/api/app/online/events?after=${after}`, undefined, signal);
