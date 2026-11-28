@@ -1,0 +1,11 @@
+fk-numparse: vendored from InstaConvert (same owner, FastKiwi). Crate name kept: `numparse`.
+
+origin repo   : InstaConvert (E:\fast kiwi pro neq\instaconvert, sarmadiq9090-coder/instaconvert)
+origin file   : crates/numparse/src/normalize.rs
+origin commit : 20fa2718bd51bbd78e3042a82d2ca54bb552e8b8 (HEAD when copied, 2026-11-28)
+last change   : 0f5aeef7ed691ce4919c34091f99b48582b0f105
+sha256        : 40b6c370ba25f79fbeff810fdc53593a425eff7e85221b6424b6029af04a84a9  src/normalize.rs
+                (LF, byte-identical copy)
+licence       : proprietary, same owner; no third-party code.
+local changes : only normalize.rs is copied (all tafqit uses). src/lib.rs and Cargo.toml are new.
+update        : re-copy the file, recompute the sha256 above, update the commit lines.

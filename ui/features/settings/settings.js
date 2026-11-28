@@ -47,6 +47,8 @@ export const DEFAULT_SETTINGS = {
   engine: "llama",         // local backend: "llama" (built-in) or "ollama"
   mode: "local",           // "local" (on this device) or "online" (features/mode)
   firstrun_done: false,    // the first-run screen was closed (features/firstrun)
+  kiwi_tools: false,       // «أدوات كيوي (تجريبي)» (features/tools)
+  instafind_path: "",      // user-picked bahth.exe (features/tools)
 };
 
 const CTX_OPTIONS = [2048, 4096, 8192, 16384, 32768];

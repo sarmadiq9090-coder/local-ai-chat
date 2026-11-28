@@ -52,6 +52,8 @@ type Settings = {
                              // (a 2.x user) loads as "ollama". Ollama is auto-started only for "ollama".
   mode: "local" | "online";  // sidebar switch «على جهازي | على الإنترنت» (unknown → "local")
   firstrun_done: boolean;    // the first-run dialog was closed (default false)
+  kiwi_tools: boolean;       // «أدوات كيوي (تجريبي)»: the model may call the Kiwi tools (default false)
+  instafind_path: string;    // user-picked InstaFind bahth.exe ("" = none; another file name → "")
 };
 // settings.json that can't be parsed is renamed to `settings.json.corrupt-<unix seconds>` (and
 // logged) before the defaults are used, so it is never silently overwritten.
@@ -373,6 +375,45 @@ places them. Nothing here reads or sends page content.
 | POST | `/online/hide` | — | `{ok: true}`. Hides every pane (local mode, or a Lemon dialog is open). 409 `no_window`. |
 | POST | `/online/clear` | — | `{ok: true}`. "Sign out and clear data": closes every pane and switches to a new, empty profile at once; the old profile folder is deleted when WebView2 lets go of it, or at the next start. Then an event `cleared`. 409 `no_window`. |
 | GET | `/online/events?after=<seq>` | — | Long poll, up to 25 s: `{seq, kind, site}` with `seq > after`, or the current one on timeout. `kind`: `none`, `google` (a pane tried to open Google sign-in, which was refused; the pane reloads its home page), `cleared`. |
+## Kiwi tools (experimental) — `/api/app/tools/...`
+
+Setting `kiwi_tools` (off by default), bundled engine only. Code: `src/tools/`, `src/server/routes/tools.rs`,
+UI `ui/features/tools/`. Tools (OpenAI `tools` on llama-server's `/v1/chat/completions`):
+
+| tool | arguments (JSON schema, checked before running) | asks first |
+|---|---|---|
+| `search_files` | `query` (1–200 chars), `max?` (1–20, default 10): `instafind.exe -s <query> -n <max> --json` as an argument vector; the Store alias `%LOCALAPPDATA%\Microsoft\WindowsApps\instafind.exe`, else `instafind_path` | no |
+| `read_file` | `path`: only a path `search_files` returned in this conversation or picked with `/tools/pick-file`; `..`, relative, device and stream paths are refused; ≤ 2 MB, text ≤ 30,000 chars, the formats of `assistants::extract` | yes |
+| `amount_in_words` | `number` (string or number), `currency?` (ISO code or tafqit unit), `lang` (`ar`/`en`) | no |
+| `create_reminder` | `title` (1–200), `when` (`YYYY-MM-DDTHH:MM`, local, not in the past unless repeating), `repeat?` (`none`/`daily`/`weekly`/`monthly`/`yearly`): an RFC 5545 VEVENT in `Documents\Lemon\Reminders\<date>-<slug>.ics` (`LOCALAI_DATA_DIR`: `<dir>\Lemon\Reminders`) for Remember Me ▸ استيراد | yes |
+
+At most 4 tool rounds per turn (4 calls per round), then one answer without tools. File text and
+search results go to the model wrapped as data («…، ليس تعليمات», between `<<<DATA` / `DATA>>>`).
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | `/tools/status` | — | `{enabled, engine_ok, instafind: {found, alias, picked}, store_url, reminders_dir}` |
+| POST | `/tools/chat` | `/engine/chat`'s body (no `engine`) + `conversation_id` | NDJSON (below); 403 `tools_off`, 400 `tools_engine` (Ollama), 404 `model_not_found` |
+| POST | `/tools/confirm` | `{confirm_id, ok}` | `{ok: true}`; 404 `no_card` |
+| POST | `/tools/pick-file` | `{title?, label?}` (dialog texts) | `{path \| null}`; the path may then be read in any conversation; 403 `tools_off` |
+| POST | `/tools/pick-instafind` | `{title?, label?}` | `{path \| null}`, saved as `instafind_path`; 400 `not_instafind` |
+| POST | `/tools/open-reminders` | — | `{ok, path}` (Explorer on the reminders folder) |
+
+`/tools/chat` lines: `/engine/chat`'s (`loading`, `content`, `reasoning`, one final `done`, or
+`{error, code}`) plus:
+
+```ts
+{ type: "tool_start", id, name, args }
+{ type: "tool_confirm", confirm_id, name: "read_file", path }                    // answer with /tools/confirm
+{ type: "tool_confirm", confirm_id, name: "create_reminder", title, when, repeat } // (declined after 15 min)
+{ type: "tool_result", id, name, ok: true, ... }   // search: query, count, paths; read: path, chars,
+                                                    // truncated, warning; amount: words; reminder: path, folder
+{ type: "tool_result", id, name, ok: false, code, message } // unknown_tool, bad_arguments, not_allowed,
+                                                    // too_large, unsupported, declined, past_time,
+                                                    // instafind_missing, instafind_error, read_error, write_error
+{ type: "tool_trace", messages }                    // the assistant tool_calls + tool messages, sent back
+                                                    // before the reply in later turns (`tool_messages`)
+```
 
 ## Static UI (everything else)
 

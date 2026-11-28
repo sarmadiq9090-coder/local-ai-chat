@@ -19,6 +19,7 @@ mod online;
 mod settings;
 mod status;
 mod system;
+mod tools;
 mod update;
 
 pub fn router() -> Router<AppState> {
@@ -35,4 +36,5 @@ pub fn router() -> Router<AppState> {
         .merge(more_from::router())
         .merge(engine::router())
         .merge(online::router())
+        .merge(tools::router())
 }

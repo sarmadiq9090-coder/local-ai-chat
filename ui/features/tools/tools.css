@@ -1,0 +1,25 @@
+/* tools.css — Kiwi tools: confirmation cards, the "tools used" list under a reply, settings section. */
+.kt-card p { margin: 0 0 10px; }
+.kt-path { display: block; padding: 8px 10px; border-radius: 8px; background: var(--code); color: var(--text); font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; text-align: start; margin-bottom: 10px; }
+.kt-note { color: var(--muted); font-size: 13px; }
+.kt-row { display: flex; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.kt-label { color: var(--muted); min-inline-size: 70px; }
+.kt-value { unicode-bidi: plaintext; text-align: start; overflow-wrap: anywhere; }
+
+.kt-steps { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.kt-steps summary { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.kt-steps ol { margin: 6px 0 0; padding-inline-start: 20px; display: grid; gap: 6px; }
+.kt-steps li { unicode-bidi: plaintext; text-align: start; }
+.kt-steps code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.kt-how { margin: 4px 0; color: var(--text); }
+.kt-bad { color: var(--danger); }
+.kt-ok { color: var(--ok); }
+.kt-link { color: var(--accent); }
+
+.kt-section { border-top: 1px solid var(--line); padding-top: 14px; }
+.kt-toggle { display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; margin-bottom: 8px; }
+.kt-toggle input { inline-size: 18px; block-size: 18px; accent-color: var(--accent); margin: 0; }
+.kt-about { margin: 0 0 8px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.kt-status { font-size: 13px; }
+.kt-status code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.kt-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
