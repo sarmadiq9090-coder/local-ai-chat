@@ -225,5 +225,43 @@ pub(crate) fn parse_embeddings(v: &Value, expected: usize) -> anyhow::Result<Vec
         out.len()
     );
     out.sort_by_key(|(i, _)| *i);
+    // Exactly one vector per input: a duplicate index means another one is missing.
+    if let Some(pos) = out.iter().enumerate().position(|(i, (idx, _))| i != *idx) {
+        anyhow::bail!("embeddings: duplicate or missing index (expected {pos})");
+    }
     Ok(out.into_iter().map(|(_, v)| v).collect())
+}
+
+#[cfg(test)]
+mod embeddings_tests {
+    use serde_json::json;
+
+    use super::parse_embeddings;
+
+    #[test]
+    fn vectors_come_back_in_input_order() {
+        let v = json!({"data": [
+            {"index": 1, "embedding": [2.0]},
+            {"index": 0, "embedding": [1.0]},
+        ]});
+        assert_eq!(parse_embeddings(&v, 2).unwrap(), [vec![1.0], vec![2.0]]);
+        // No index at all: the position is used.
+        let v = json!({"data": [{"embedding": [1.0]}, {"embedding": [2.0]}]});
+        assert_eq!(parse_embeddings(&v, 2).unwrap(), [vec![1.0], vec![2.0]]);
+    }
+
+    #[test]
+    fn duplicate_or_missing_indexes_are_rejected() {
+        for data in [
+            json!([{"index": 0, "embedding": [1.0]}, {"index": 0, "embedding": [2.0]}]),
+            json!([{"index": 0, "embedding": [1.0]}, {"index": 2, "embedding": [2.0]}]),
+            json!([{"index": 1, "embedding": [1.0]}, {"index": 1, "embedding": [2.0]}]),
+            json!([{"embedding": [1.0]}, {"index": 0, "embedding": [2.0]}]),
+        ] {
+            let e = parse_embeddings(&json!({ "data": data }), 2);
+            assert!(e.is_err(), "accepted {data}");
+        }
+        let short = json!({"data": [{"index": 0, "embedding": [1.0]}]});
+        assert!(parse_embeddings(&short, 2).is_err());
+    }
 }
