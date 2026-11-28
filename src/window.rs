@@ -291,6 +291,16 @@ mod tests {
         assert_eq!(open("not a url"), None);
     }
 
+    /// `report.js` must turn every line break of the body into CRLF before encoding and measuring
+    /// (RFC 6068), which `is_report_mailto` accepts as `%0D%0A`.
+    #[test]
+    fn report_js_encodes_body_line_breaks_as_crlf() {
+        let js = include_str!("../ui/features/report/report.js");
+        assert!(js.contains(r#".replace(/\r\n|\r|\n/g, "\r\n")"#));
+        assert!(js.contains("encodeURIComponent(body)"));
+        assert!(!js.contains("encodeURIComponent(text)"));
+    }
+
     #[test]
     fn report_mail_is_exactly_the_report_shape() {
         use super::is_report_mailto as ok;
