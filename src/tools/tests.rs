@@ -146,7 +146,7 @@ fn check_refuses_unknown_tools_and_bad_json() {
     );
     assert_eq!(
         check(&call("search_files", "{nope")).unwrap_err().code,
-        "bad_arguments"
+        "bad_json"
     );
     assert_eq!(
         check(&call("search_files", "")).unwrap_err().code,
@@ -1491,4 +1491,46 @@ async fn a_search_after_a_file_was_read_needs_its_own_card() {
         .err()
         .unwrap();
     assert_eq!(e.code, "declined");
+}
+
+/// A call whose arguments are not JSON (cut short): the model is told why
+/// (`bad_json`, with the from_reply hint) and the history carries `{}`, so
+/// llama-server does not refuse the next request.
+#[tokio::test]
+async fn cut_tool_arguments_go_back_as_empty_json() {
+    let dir = temp_dir();
+    let cut = vec![
+        ChatEvent::ToolCalls {
+            calls: json!([{"index": 0, "id": "c1", "type": "function",
+                "function": {"name": "amount_in_words", "arguments": "{\"number\":\"5"}}]),
+        },
+        done(),
+    ];
+    let engine = Script::new(vec![cut, say("تم.")]);
+    let (ctx, _) = ctx(Vec::new(), true, dir);
+    let evs = run(engine.clone(), &ctx, "اكتب 5 بالحروف").await;
+    let results = of_type(&evs, "tool_result");
+    assert_eq!(results[0]["code"], "bad_json");
+    let seen = engine.seen.lock().unwrap();
+    let msgs = &seen[1].messages;
+    let a = msgs.iter().find(|m| m["role"] == "assistant").unwrap();
+    assert_eq!(a["tool_calls"][0]["function"]["arguments"], "{}");
+    let t = msgs.iter().find(|m| m["role"] == "tool").unwrap();
+    assert!(t["content"].as_str().unwrap().contains("from_reply"));
+    let trace = of_type(&evs, "tool_trace");
+    assert_eq!(trace[0]["messages"][0]["tool_calls"][0]["function"]["arguments"], "{}");
+}
+
+#[test]
+fn broken_history_tool_args_are_repaired() {
+    let mut msgs = vec![
+        json!({"role": "assistant", "content": "", "tool_calls": [
+            {"id": "a", "function": {"name": "x", "arguments": "{\"t\":\"cut"}},
+            {"id": "b", "function": {"name": "y", "arguments": "{\"ok\":1}"}}]}),
+        json!({"role": "user", "content": "hi"}),
+    ];
+    assert!(crate::engine::repair_tool_args(&mut msgs));
+    assert_eq!(msgs[0]["tool_calls"][0]["function"]["arguments"], "{}");
+    assert_eq!(msgs[0]["tool_calls"][1]["function"]["arguments"], "{\"ok\":1}");
+    assert!(!crate::engine::repair_tool_args(&mut msgs));
 }

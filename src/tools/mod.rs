@@ -768,6 +768,8 @@ pub async fn run_turn(
     let max_rounds = if on_screen { screen::MAX_ROUNDS } else { MAX_ROUNDS };
     let ext = memory::current().await;
     web::note_turn(&ctx.conversation_id, &req.messages);
+    // Saved chats may hold a cut tool call from an older version (see below).
+    crate::engine::repair_tool_args(&mut req.messages);
     for round in 0..=max_rounds {
         req.tools = (round < max_rounds).then(|| {
             let defs = docs::with_docs(turn_definitions(ctx.pc.is_some()), ctx.pc.is_some());
@@ -797,13 +799,17 @@ pub async fn run_turn(
         if calls.is_empty() || round == max_rounds {
             break;
         }
+        // `create_docx` with `from_reply`: the reply it saves (before this round is added).
+        let reply = write::reply_source(&text, &req.messages);
+        // Arguments that are not JSON go back as `{}`: llama-server rejects the whole
+        // request when a history tool call's arguments do not parse.
         let assistant = json!({
             "role": "assistant",
             "content": text,
             "tool_calls": calls.iter().map(|c| json!({
                 "id": c.id,
                 "type": "function",
-                "function": { "name": c.name, "arguments": c.arguments },
+                "function": { "name": c.name, "arguments": crate::engine::safe_tool_args(&c.arguments) },
             })).collect::<Vec<_>>(),
         });
         req.messages.push(assistant.clone());
@@ -814,7 +820,8 @@ pub async fn run_turn(
                     engine: engine.clone(),
                     model: req.model.clone(),
                 };
-                execute_with(call, ctx, tx, Some(&llm)).await?
+                let call = write::with_reply(call, reply.as_deref());
+                execute_with(&call, ctx, tx, Some(&llm)).await?
             } else {
                 error_content(&ToolError::new(
                     "too_many_calls",
@@ -934,6 +941,10 @@ async fn execute_with(
     }
 }
 
+/// Told to the model when a call's arguments are not JSON (usually a long text
+/// cut short or with an unescaped quote).
+pub const BAD_JSON_HINT: &str = "Keep tool arguments short. To save a long document, write      it as your normal reply first, then call create_docx with a short `title` and      `from_reply`: true instead of `markdown`.";
+
 /// The tool and its arguments, if the call names a known tool and its
 /// arguments fit the schema.
 pub fn check(call: &Call) -> Result<(Tool, Value), ToolError> {
@@ -948,7 +959,7 @@ pub fn check(call: &Call) -> Result<(Tool, Value), ToolError> {
         json!({})
     } else {
         serde_json::from_str(raw)
-            .map_err(|e| ToolError::new("bad_arguments", format!("arguments are not JSON: {e}")))?
+            .map_err(|e| ToolError::new("bad_json", format!("arguments are not JSON: {e}. {BAD_JSON_HINT}")))?
     };
     validate(&tool.schema(), &args).map_err(|m| ToolError::new("bad_arguments", m))?;
     Ok((tool, args))

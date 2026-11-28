@@ -40,7 +40,10 @@ pub const TOOLS: [Tool; 4] = [
 pub const NOTE: &str = "With create_docx, create_xlsx and create_pptx you can save what the user \
      asked for as a Word, Excel or PowerPoint file, and translate_file translates a .txt, .md or \
      .docx file into Arabic or English as a new file. Use them only when the user asks for a \
-     file; the user approves each file on a card. To open the new file, call open_path.";
+     file; the user approves each file on a card. For a Word document, first write the whole \
+     document as your normal reply (Markdown), then call create_docx with a short `title` and \
+     `from_reply`: true; never put a long text in the tool arguments. To open the new file, \
+     call open_path.";
 
 /// The turn's model, for `translate_file`.
 pub struct Llm {
@@ -63,8 +66,11 @@ pub const MAX_SOURCE_BYTES: u64 = 20 * 1024 * 1024;
 pub fn description(t: Tool) -> &'static str {
     match t {
         Tool::CreateDocx => {
-            "Save a Word document (.docx) (إنشاء ملف وورد). `markdown` is the body in Markdown: \
-             # headings, paragraphs, - lists, 1. lists, **bold**, *italic*, tables with |. \
+            "Save a Word document (.docx) (إنشاء ملف وورد). Preferred: write the document as \
+             your normal reply first, then call this with `from_reply`: true (your reply is \
+             saved: the text you wrote just before this call, else your previous message). \
+             `markdown` (only for a short body) is the body in Markdown: # headings, \
+             paragraphs, - lists, 1. lists, **bold**, *italic*, tables with |. \
              Without `path` it is saved in Documents\\Lemon\\Writing. Never replaces a file. \
              The user is asked first."
         }
@@ -103,10 +109,12 @@ pub fn schema(t: Tool) -> Value {
             "properties": {
                 "title": title,
                 "markdown": { "type": "string", "minLength": 1, "maxLength": MAX_MARKDOWN,
-                              "description": "The document body in Markdown" },
+                              "description": "The document body in Markdown (short texts only)" },
+                "from_reply": { "type": "boolean",
+                                "description": "true: save your reply as the document instead of `markdown`" },
                 "path": path_prop()
             },
-            "required": ["title", "markdown"],
+            "required": ["title"],
             "additionalProperties": false
         }),
         // Arrays are checked here (`validate` has no `items`): see `sheets` and `slides`.
@@ -485,6 +493,54 @@ pub fn slides(v: &Value) -> Result<Vec<Slide>, ToolError> {
         .collect()
 }
 
+// ---------- from_reply ----------
+
+/// Shorter text written before a `create_docx` call is taken as a preface
+/// ("I'll save it now…"), not the document.
+pub const MIN_REPLY_CHARS: usize = 200;
+
+/// The reply `create_docx` saves with `from_reply`: this round's text when it
+/// looks like a document (or there is nothing older), else the last earlier
+/// assistant message with text. `None` if neither has text.
+pub fn reply_source(round_text: &str, history: &[Value]) -> Option<String> {
+    let now = round_text.trim();
+    let earlier = history
+        .iter()
+        .rev()
+        .filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+        .filter_map(|m| m.get("content").and_then(Value::as_str))
+        .map(str::trim)
+        .find(|c| !c.is_empty());
+    match earlier {
+        Some(e) if now.chars().count() < MIN_REPLY_CHARS => Some(e.to_string()),
+        _ if !now.is_empty() => Some(now.to_string()),
+        _ => None,
+    }
+}
+
+/// `call` with the reply put in as `markdown` when it is `create_docx` with
+/// `from_reply: true` (and no `markdown` of its own). Other calls are unchanged.
+pub fn with_reply(call: &super::Call, reply: Option<&str>) -> super::Call {
+    let mut out = call.clone();
+    if call.name != Tool::CreateDocx.name() {
+        return out;
+    }
+    let Ok(Value::Object(mut args)) = serde_json::from_str::<Value>(call.arguments.trim()) else {
+        return out;
+    };
+    let has_md = args
+        .get("markdown")
+        .and_then(Value::as_str)
+        .is_some_and(|m| !m.trim().is_empty());
+    if args.get("from_reply") == Some(&json!(true)) && !has_md {
+        if let Some(r) = reply {
+            args.insert("markdown".into(), json!(r));
+            out.arguments = Value::Object(args).to_string();
+        }
+    }
+    out
+}
+
 // ---------- the tools ----------
 
 pub async fn run(
@@ -513,6 +569,14 @@ async fn create(tool: Tool, ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, To
     let (ext, title, bytes, card) = match tool {
         Tool::CreateDocx => {
             let md = args["markdown"].as_str().unwrap_or_default().to_string();
+            if md.trim().is_empty() {
+                return Err(bad(if args["from_reply"] == json!(true) {
+                    "from_reply: there is no reply to save yet; write the document as your \
+                     reply first, then call create_docx again"
+                } else {
+                    "give `from_reply`: true (after writing the document as your reply) or `markdown`"
+                }));
+            }
             let bytes = ooxml::docx(&given_title, &md);
             let preview: String = md.chars().take(400).collect();
             (

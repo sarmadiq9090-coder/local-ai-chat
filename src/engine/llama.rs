@@ -976,6 +976,7 @@ impl Engine for LlamaEngine {
             body["chat_template_kwargs"] = json!({ "enable_thinking": req.think.unwrap_or(false) });
             // A long chat outgrows the context: drop the oldest turns and try again.
             let mut tries = 0;
+            let mut repaired = false;
             loop {
                 let resp = self
                     .http
@@ -989,6 +990,20 @@ impl Engine for LlamaEngine {
                     return Ok(super::sse::chat_events(resp, (busy, lease)));
                 }
                 let err = super::error_text(resp).await;
+                // A tool call in the history whose arguments are not JSON (cut short, or
+                // saved by an older version): replace them with `{}` and try once more.
+                if super::is_tool_args_error(&err) {
+                    let fixed = !repaired
+                        && body["messages"]
+                            .as_array_mut()
+                            .is_some_and(|m| super::repair_tool_args(m));
+                    if fixed {
+                        repaired = true;
+                        continue;
+                    }
+                    // The UI maps the `tool_args_invalid` marker to its own message.
+                    anyhow::bail!("tool_args_invalid: {err}");
+                }
                 let fit = overflow_tokens(&err).and_then(|(need, have)| {
                     let msgs = body["messages"].as_array()?;
                     trim_history(msgs, need, have)
@@ -1514,6 +1529,92 @@ mod unit {
         assert_eq!((x.len(), y.len()), (6, 6));
         assert_eq!(n.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// llama-server answers 500 "Failed to parse tool call arguments as JSON" when a
+    /// history tool call's arguments are not JSON: the request is retried once with
+    /// those arguments as `{}`; a second refusal is the `tool_args_invalid` marker.
+    #[tokio::test]
+    async fn bad_tool_args_in_the_history_are_repaired_and_retried_once() {
+        use axum::{Json, Router, body::Body, http::StatusCode, routing::post};
+        use futures_util::StreamExt as _;
+        async fn spawn(always_fail: bool, seen: Arc<StdMutex<Vec<Value>>>) -> u16 {
+            let app = Router::new().route(
+                "/v1/chat/completions",
+                post(move |Json(b): Json<Value>| {
+                    let seen = seen.clone();
+                    async move {
+                        seen.lock().unwrap().push(b.clone());
+                        let bad = b["messages"].as_array().unwrap().iter().any(|m| {
+                            m["tool_calls"].as_array().is_some_and(|c| {
+                                c.iter().any(|c| {
+                                    serde_json::from_str::<Value>(
+                                        c["function"]["arguments"].as_str().unwrap_or(""),
+                                    )
+                                    .is_err()
+                                })
+                            })
+                        });
+                        if bad || always_fail {
+                            return axum::response::Response::builder()
+                                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                                .body(Body::from(
+                                    r#"{"error":{"message":"Failed to parse tool call arguments as JSON: missing closing quote"}}"#,
+                                ))
+                                .unwrap();
+                        }
+                        axum::response::Response::new(Body::from(
+                            "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",
+                        ))
+                    }
+                }),
+            );
+            let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let port = l.local_addr().unwrap().port();
+            tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+            port
+        }
+        for always_fail in [false, true] {
+            let dir = std::env::temp_dir().join(format!("lemon-ta-{}", uuid::Uuid::new_v4()));
+            let models = dir.join("models");
+            std::fs::create_dir_all(&models).unwrap();
+            std::fs::write(models.join("a.gguf"), b"").unwrap();
+            let cfg = LlamaConfig {
+                engine_dir: dir.join("engine"),
+                model_dirs: vec![(ModelSource::User, models)],
+                state_file: dir.join("engine.json"),
+                log_file: dir.join("engine.log"),
+            };
+            let e = LlamaEngine::new(
+                cfg,
+                Arc::new(RwLock::new(Settings::default())),
+                reqwest::Client::new(),
+            );
+            let seen: Arc<StdMutex<Vec<Value>>> = Arc::default();
+            let port = spawn(always_fail, seen.clone()).await;
+            e.set_scripted(Arc::new(move |_: &Path| port));
+            let mut r = req("a.gguf");
+            r.messages.push(json!({"role": "assistant", "content": "", "tool_calls": [
+                {"id": "c1", "type": "function",
+                 "function": {"name": "create_docx", "arguments": "{\"title\":\"t\",\"markdown\":\"cut"}}]}));
+            r.messages.push(json!({"role": "tool", "tool_call_id": "c1", "content": "{}"}));
+            r.messages.push(json!({"role": "user", "content": "again"}));
+            let res = e.chat_stream(r).await;
+            let bodies = seen.lock().unwrap().clone();
+            assert_eq!(bodies.len(), 2, "one retry");
+            assert_eq!(
+                bodies[1]["messages"][1]["tool_calls"][0]["function"]["arguments"],
+                "{}"
+            );
+            if always_fail {
+                let err = format!("{:#}", res.err().expect("still refused"));
+                assert!(err.starts_with("tool_args_invalid:"), "{err}");
+            } else {
+                let evs: Vec<_> = res.unwrap().collect().await;
+                assert!(evs.iter().all(|e| e.is_ok()), "{evs:?}");
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]
