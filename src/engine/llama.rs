@@ -144,6 +144,19 @@ pub(crate) struct ArgSpec<'a> {
     pub mmproj: Option<&'a Path>,
     /// No discrete GPU: run on the CPU (see [`server_args`]).
     pub cpu_only: bool,
+    /// Enough RAM to read the whole model into memory (`--load-mode none`, no mmap).
+    pub load_all: bool,
+}
+
+/// Chat batch size on a GPU (`-b`/`-ub`): measured on Gemma 4 26B-A4B, RTX 2070 8 GB,
+/// 4k-token prompt: 161 → 195-215 prompt tok/s (2026-11-28; generation unchanged).
+const GPU_BATCH: &str = "2048";
+/// Read the model fully into RAM when total RAM ≥ model size + this much (GiB).
+const LOAD_ALL_SPARE_GIB: f64 = 8.0;
+
+/// Whether to load a model of `model_bytes` fully into RAM on a PC with `ram_gib`. Pure.
+pub(crate) fn should_load_all(model_bytes: u64, ram_gib: f64) -> bool {
+    ram_gib > 0.0 && ram_gib >= model_bytes as f64 / (1u64 << 30) as f64 + LOAD_ALL_SPARE_GIB
 }
 
 /// Prompt cache limit of the chat server in MiB (`--cache-ram`).
@@ -184,6 +197,14 @@ pub(crate) fn server_args(s: &ArgSpec) -> Vec<OsString> {
             // The server keeps old prompts' caches in RAM, up to 8 GiB by default; for
             // Qwen3.5 that took the 4B to 12 GB of RAM in WP5. 1 GiB keeps the speed.
             push(&["--cache-ram", CACHE_RAM_MIB]);
+            // Measured (see GPU_BATCH): bigger batches and no mmap read prompts 20-30 % faster
+            // and use ~3 GB less RAM; `--fit` still places the layers.
+            if !s.cpu_only {
+                push(&["-b", GPU_BATCH, "-ub", GPU_BATCH]);
+            }
+            if s.load_all {
+                push(&["--load-mode", "none"]);
+            }
             if let Some(n) = s.n_cpu_moe {
                 push(&["--n-cpu-moe", &n.to_string()]);
             }
@@ -651,6 +672,11 @@ impl LlamaEngine {
             n_cpu_moe: None,
             mmproj: mmproj.as_deref(),
             cpu_only,
+            load_all: role == Role::Chat
+                && should_load_all(
+                    std::fs::metadata(model).map(|m| m.len()).unwrap_or(u64::MAX / 2),
+                    crate::system::total_ram_gb(),
+                ),
         });
         let mut cmd = Command::new(exe);
         cmd.args(&args)
@@ -1054,6 +1080,20 @@ mod unit {
     use crate::engine::ChatEvent;
 
     #[test]
+    fn load_all_needs_model_plus_spare_ram() {
+        let gib = 1u64 << 30;
+        assert!(should_load_all(17 * gib, 64.0));
+        assert!(!should_load_all(17 * gib, 24.0));
+        assert!(!should_load_all(2 * gib, 0.0)); // RAM unknown
+        let mut a = server_args(&ArgSpec {
+            model: Path::new("m.gguf"), port: 1, api_key: "k", ctx: 8192, flash_attn: true,
+            role: Role::Chat, n_cpu_moe: None, mmproj: None, cpu_only: false, load_all: true,
+        });
+        let s: Vec<String> = a.drain(..).map(|o| o.to_string_lossy().into_owned()).collect();
+        assert!(s.windows(2).any(|w| w == ["-ub", "2048"]) && s.windows(2).any(|w| w == ["--load-mode", "none"]));
+    }
+
+    #[test]
     fn overflow_error_is_parsed() {
         let e = "400 Bad Request: request (8208 tokens) exceeds the available context size (8192 tokens), try increasing it";
         assert_eq!(overflow_tokens(e), Some((8208, 8192)));
@@ -1099,6 +1139,7 @@ mod unit {
             n_cpu_moe: None,
             mmproj: None,
             cpu_only: false,
+            load_all: false,
         }))
     }
 
@@ -1139,6 +1180,7 @@ mod unit {
             n_cpu_moe: None,
             mmproj: None,
             cpu_only: true,
+            load_all: false,
         }));
         assert_eq!(val(&a, "-ngl"), Some("0"));
         assert_eq!(val(&a, "--device"), Some("none"));
@@ -1173,6 +1215,7 @@ mod unit {
             n_cpu_moe: Some(20),
             mmproj: Some(Path::new(r"C:\m\mmproj-m.gguf")),
             cpu_only: false,
+            load_all: false,
         }));
         assert_eq!(val(&a, "--n-cpu-moe"), Some("20"));
         assert_eq!(val(&a, "--mmproj"), Some(r"C:\m\mmproj-m.gguf"));
