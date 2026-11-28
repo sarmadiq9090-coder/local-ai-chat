@@ -1,0 +1,65 @@
+{
+ "label": "gpu-e2b-q4-faoff",
+ "model": "gemma-4-E2B-it-Q4_K_M.gguf",
+ "ctx": 8192,
+ "cpu": false,
+ "n_cpu_moe": null,
+ "engine_args": [
+  "--no-webui",
+  "-c",
+  "8192",
+  "-ngl",
+  "auto",
+  "--parallel",
+  "1",
+  "--jinja",
+  "--flash-attn",
+  "on",
+  "--cache-type-k",
+  "q8_0",
+  "--cache-type-v",
+  "q8_0",
+  "--cache-ram",
+  "1024",
+  "--flash-attn",
+  "off",
+  "--cache-type-k",
+  "f16",
+  "--cache-type-v",
+  "f16"
+ ],
+ "load_s": 3.6,
+ "seed": 42,
+ "temperature": 0.7,
+ "think": false,
+ "system": null,
+ "sampler": {},
+ "set_version": "2026-11-28.1",
+ "vram": {
+  "peak_mib": 1836,
+  "baseline_mib": 58,
+  "used_mib": 1778
+ },
+ "ram_peak_ws_mib": 2211,
+ "ram_peak_commit_mib": 2883,
+ "speed": {
+  "2048": {
+   "prompt_tokens": 2347,
+   "prompt_tps": 546.5,
+   "gen_tps": 101.6,
+   "ttft_ms": 4304,
+   "wall_s": 5.55,
+   "error": null
+  },
+  "7168": {
+   "prompt_tokens": 7621,
+   "prompt_tps": 9341.1,
+   "gen_tps": 86.6,
+   "ttft_ms": 827,
+   "wall_s": 2.3,
+   "error": null
+  }
+ },
+ "items": {},
+ "date": "2026-11-28-e2b"
+}
