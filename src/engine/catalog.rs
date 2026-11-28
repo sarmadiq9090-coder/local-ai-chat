@@ -34,6 +34,8 @@ pub enum Kind {
     Embed,
     /// Speech-to-text model for voice chat (whisper.cpp `.bin`, run by `crate::voice`).
     Speech,
+    /// Text-to-speech voice for read-aloud (VITS `.onnx`, run by `crate::voice::tts`).
+    Tts,
     /// Image model (stable-diffusion.cpp, run by `crate::imagegen`); only in
     /// [`IMAGE_CATALOG`], downloaded to `models\images\` so chat lists never see it.
     Image,
@@ -81,9 +83,11 @@ pub struct CatalogEntry {
 
 impl CatalogEntry {
     /// `https://huggingface.co/<repo>/resolve/<revision>/<file>`.
+    /// Text-to-speech voices live in the repo's [`TTS_DIR`] folder.
     pub fn url(&self, file: &str) -> String {
+        let dir = if self.kind == Kind::Tts { TTS_DIR } else { "" };
         format!(
-            "https://huggingface.co/{}/resolve/{}/{}",
+            "https://huggingface.co/{}/resolve/{}/{dir}{}",
             self.repo, self.revision, file
         )
     }
@@ -99,6 +103,9 @@ impl CatalogEntry {
     }
 }
 
+/// Folder of the [`Kind::Tts`] files in their HF repo (Transformers.js layout).
+pub const TTS_DIR: &str = "onnx/";
+
 /// `mmproj-<model file>`: the projector for `model_file` (skipped by model listings).
 pub fn mmproj_name(model_file: &str) -> String {
     format!("mmproj-{model_file}")
@@ -109,6 +116,7 @@ const QWEN_LICENCE: &str = "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LIC
 const GEMMA_LICENCE: &str = "https://ai.google.dev/gemma/docs/gemma_4_license";
 const MIT_BGE: &str = "https://huggingface.co/BAAI/bge-m3/blob/main/LICENSE";
 const MIT_WHISPER: &str = "https://github.com/openai/whisper/blob/main/LICENSE";
+const CC_BY_NC: &str = "https://creativecommons.org/licenses/by-nc/4.0/";
 
 /// Pinned entries, checked against the HF API on 2026-11-28.
 pub const CATALOG: &[CatalogEntry] = &[
@@ -415,6 +423,35 @@ pub const CATALOG: &[CatalogEntry] = &[
             en: "Speech to text for slower PCs: very fast, but Arabic accuracy is clearly lower. Not for chat.",
         },
     },
+    // Read-aloud voice (`crate::voice::tts`): Meta's MMS Arabic VITS voice (reads plain,
+    // undiacritized Arabic letters; 16 kHz), the ONNX export from Xenova (Transformers.js).
+    // CC-BY-NC-4.0: allowed because Lemon is free (owner decision D-087).
+    CatalogEntry {
+        id: "mms-tts-ara",
+        name: "Arabic voice (MMS)",
+        kind: Kind::Tts,
+        repo: "Xenova/mms-tts-ara",
+        revision: "e9dd80f91dcc6fb96b590806bb15421ec6d381c4",
+        model: CatalogFile {
+            file: "model.onnx",
+            size: 114_259_574,
+            sha256: "2013fb0953a5689568b2abc1c2596ec1711c938d5ddbeabc73e2a41fc8efa08e",
+        },
+        mmproj: None,
+        params: "36M",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "ok",
+        licence: "CC-BY-NC-4.0",
+        licence_url: CC_BY_NC,
+        desc: Text {
+            ar: "صوت عربي لقراءة الردود بصوت عالٍ (يعمل على المعالج، بلا إنترنت). لا يصلح للمحادثة.",
+            en: "An Arabic voice that reads replies aloud (runs on the CPU, offline). Not for chat.",
+        },
+    },
 ];
 
 /// Image models (`crate::imagegen`), kept out of [`CATALOG`] so the chat model
@@ -559,10 +596,10 @@ mod tests {
                 assert_eq!(f.sha256.len(), 64, "{}", f.file);
                 assert!(f.sha256.chars().all(|c| c.is_ascii_hexdigit()));
                 assert!(f.size > 0);
-                let ext = if e.kind == Kind::Speech {
-                    ".bin"
-                } else {
-                    ".gguf"
+                let ext = match e.kind {
+                    Kind::Speech => ".bin",
+                    Kind::Tts => ".onnx",
+                    _ => ".gguf",
                 };
                 assert!(f.file.ends_with(ext) && !f.file.contains(['/', '\\']));
             }
@@ -591,6 +628,13 @@ mod tests {
         assert_eq!(
             by_file("ggml-large-v3-turbo-q5_0.bin").unwrap().kind,
             Kind::Speech
+        );
+        // The read-aloud voice, from its repo's onnx/ folder.
+        let tts = by_id("mms-tts-ara").unwrap();
+        assert_eq!(tts.kind, Kind::Tts);
+        assert_eq!(
+            tts.url(tts.model.file),
+            "https://huggingface.co/Xenova/mms-tts-ara/resolve/e9dd80f91dcc6fb96b590806bb15421ec6d381c4/onnx/model.onnx"
         );
     }
 

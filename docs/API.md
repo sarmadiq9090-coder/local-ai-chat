@@ -72,6 +72,8 @@ type Settings = {
   kiwi_screen_tools: boolean; // «التحكم بالشاشة (تجريبي)»: with kiwi_tools, also the screen tools (default false)
   voice_model: string;       // speech-to-text model: "auto" (by hardware, default) or a speech
                              // catalog id (unknown → "auto"; GET /voice/status)
+  voice_auto_send: boolean;  // voice chat sends the recognised text by itself after a 2 s chance
+                             // to cancel (default false: it waits in the composer for review)
   kiwi_code_tools: boolean;  // «البرمجة»: with kiwi_pc_tools, also the coding tools (default false)
   kiwi_code_no_ask: boolean; // «تنفيذ بدون سؤال»: run_powershell/run_code without a card while nothing untrusted is in the chat (default false)
 };
@@ -364,7 +366,7 @@ type Catalog = {
   starter: string | null;      // file name of a model shipped in <exe dir>\models\starter\, if any
 };
 type CatalogEntry = {
-  id: string; name: string; kind: "chat" | "embed";
+  id: string; name: string; kind: "chat" | "embed" | "speech" | "tts";
   repo: string; revision: string /* HF commit */;
   model: { file: string; size: number; sha256: string };
   mmproj: { file: string; size: number; sha256: string } | null; // saved as `mmproj-<model file>`
@@ -587,12 +589,20 @@ The models are the catalog's `kind: "speech"` entries (`whisper-large-v3-turbo`,
 like the others; `/engine/catalog` reports each installed when its file is complete. Which one runs:
 the `voice_model` setting (`"auto"` or an id); `"auto"` = turbo with a usable GPU, medium on a CPU
 with 8 physical cores or more, else small. When that model is not downloaded, the best downloaded
-one runs. Read-aloud needs no backend (the UI uses `speechSynthesis`).
+one runs.
+
+Read-aloud: Arabic paragraphs use Lemon's own voice when it is installed (`src/voice/tts.rs`): the
+catalog's `kind: "tts"` entry `mms-tts-ara` (Meta MMS Arabic VITS, `model.onnx` from the repo's
+`onnx/` folder, CC-BY-NC-4.0), run in-process on the CPU with ONNX Runtime (`onnxruntime.dll` pinned
+in `engine/TTS_PIN.toml`, shipped in `<exe dir>\engine\tts\`; loaded on first use, the voice
+unloaded after 5 idle minutes). Otherwise, and for English, the UI uses `speechSynthesis` with the
+Windows voices.
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/voice/status` | — | `{engine: bool, model: bool, model_id, model_size, recommended, setting, gpu: bool, on_gpu: bool, models: [{id, name, size, arabic, installed}], running: bool, build}` — `engine`: whisper-server is in the build layout; `model`: a speech model is downloaded; `model_id`: the one in use, or (none downloaded) the one to download; `recommended`: what `"auto"` picks here; `gpu`: the GPU can be used; `on_gpu`: the running server uses it |
+| GET | `/voice/status` | — | `{engine: bool, model: bool, model_id, model_size, recommended, setting, gpu: bool, on_gpu: bool, models: [{id, name, size, arabic, installed}], running: bool, build, tts: {engine: bool, model: bool, model_id, model_size, build}}` — `tts`: the read-aloud voice (`engine`: onnxruntime.dll is in the build layout; `model`: the voice is downloaded; `build`: the ONNX Runtime version); `engine`: whisper-server is in the build layout; `model`: a speech model is downloaded; `model_id`: the one in use, or (none downloaded) the one to download; `recommended`: what `"auto"` picks here; `gpu`: the GPU can be used; `on_gpu`: the running server uses it |
 | POST | `/voice/transcribe` | `?lang=ar\|en` (UI language, optional), `&language=ar\|en\|arabic\|english` (optional: decode in this language, no auto-detect), `&prompt=<text>` (optional: the text before this audio, last 400 characters kept); body: a 16-bit PCM WAV (1–2 channels, 8–48 kHz, 0.2–120 s; the UI sends 16 kHz mono) | `{text, language}` (whisper's language name, e.g. `"arabic"`). Without `language` it auto-detects; if it detects neither Arabic nor English and `lang` is given, decodes again in `lang`. Streaming: the UI sends each piece of an utterance (cut at short pauses) as it is spoken, with the text so far as `prompt` and the first piece's language as `language`, and joins the results. Errors: 400 `voice_bad_audio`, 503 `voice_engine_missing` / `voice_model_missing` / `voice_runtime_missing` (Visual C++ runtime not installed: the official CPU zip only), 502 `voice_failed`, 413 over the size limit |
+| POST | `/voice/speak` | `{text, lang?: "ar"}` (at most 4000 characters are read) | `audio/wav` (16 kHz mono 16-bit PCM). Reads the Arabic letters; digits become Arabic words; diacritics, Latin letters and symbols are skipped; the text is cut into sentences with 250 ms between them. Errors: 400 `tts_lang` (not Arabic), 400 `tts_empty` (nothing Arabic to read), 503 `tts_engine_missing` / `tts_model_missing`, 502 `tts_failed` |
 
 ## Writing «الكتابة» — Kiwi tools + `/api/app/writing/...`
 

@@ -1,0 +1,38 @@
+# Pinned ONNX Runtime for Lemon's read-aloud voice (src/voice/tts.rs, CPU only).
+#
+# CI and the packaging scripts fetch these archives at BUILD time with
+# `python -I tools/fetch_tts.py --arch x64 --out <layout>\engine\tts`, which checks
+# size + SHA-256 and extracts only the files in `ship` (from the archive's `dir`
+# folder). Lemon never downloads the engine at run time; the voice itself is a
+# catalog model (`mms-tts-ara`, Kind::Tts) downloaded from «الموديلات».
+#
+# onnxruntime.dll is Microsoft's official build (1.28.2, MIT) as shipped in
+# sherpa-onnx's Windows release v2.0.3 (Apache-2.0,
+# https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3). Only that one DLL is
+# used: sherpa-onnx's own TTS can't run the voice (since v2.0.0 it has no espeak-ng
+# phonemizer, and its VITS runner expects a different model signature), so Lemon
+# runs the MMS model with ONNX Runtime directly. The "MT" build links the C runtime
+# statically: no Visual C++ redistributable needed. Sizes and digests match
+# GitHub's asset digests (checked 2026-11-29).
+#
+# To upgrade: change `version`, the URLs, sizes, digests and `dir`, keep
+# `PINNED_ORT` in src/voice/tts.rs in step (the ort crate needs ONNX Runtime 1.17 or
+# newer), and re-run the read-aloud smoke test.
+
+version = "2.0.3"
+onnxruntime = "1.28.2"
+licence = "MIT (ONNX Runtime), distributed in sherpa-onnx's Apache-2.0 release"
+
+[arch.x64]
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-win-x64-shared-MT-Release.tar.bz2"
+size = 32180449
+sha256 = "1d2414ac8921f718ba3188782f80475f525a3d82eeb59cef75ceb9360fbf8182"
+dir = "sherpa-onnx-v2.0.3-win-x64-shared-MT-Release/bin/"
+ship = ["onnxruntime.dll"]
+
+[arch.arm64]
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-win-arm64-shared-MT-Release.tar.bz2"
+size = 29664719
+sha256 = "9a5cf7347efb3850eaeb678706bce867a5442d27be02170b60013c9d1afe7240"
+dir = "sherpa-onnx-v2.0.3-win-arm64-shared-MT-Release/bin/"
+ship = ["onnxruntime.dll"]

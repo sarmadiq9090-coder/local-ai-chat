@@ -59,6 +59,7 @@ export const DEFAULT_SETTINGS = {
   web_search: false,       // «البحث في الإنترنت» (features/memory)
   web_sources_off: [],     // web sources the user unticked (features/memory)
   voice_model: "auto",     // speech-to-text model: "auto" or a speech catalog id (features/voice)
+  voice_auto_send: false,  // voice chat sends the recognised text by itself (features/voice)
   kiwi_code_tools: false,   // «البرمجة» (features/code-run)
   kiwi_code_no_ask: false,  // «تنفيذ بدون سؤال» (features/code-run)
 };

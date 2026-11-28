@@ -1,7 +1,9 @@
 // voice.js — voice chat, fully local:
-//  • read aloud: a speaker button on every assistant reply (Web Speech `speechSynthesis`
-//    with the Windows voices installed on this PC; local voices only, never online ones);
-//    each paragraph gets an Arabic or English voice by its script;
+//  • read aloud: a speaker button on every assistant reply; each paragraph gets an Arabic
+//    or English voice by its script. Arabic: Lemon's own local voice (POST
+//    /api/app/voice/speak, MMS Arabic with ONNX Runtime, a few sentences at a time, the
+//    next ones fetched while these play), else a Windows Arabic voice; English: a Windows
+//    voice (Web Speech `speechSynthesis`, local voices only, never online ones);
 //  • speech-to-text: the mic button records (getUserMedia + AudioWorklet at 16 kHz) and
 //    stops on silence (RMS). While the user talks, the utterance is cut at short pauses
 //    (segments.js) and each piece is sent at once as a 16 kHz mono WAV to
@@ -11,10 +13,13 @@
 //  • dictation into any text field: the composer's mic, a mic in the sidebar search box,
 //    or Ctrl+Shift+Space / F9 for whichever text box has focus (Esc cancels); the text
 //    goes in at the caret and an `input` event lets the field react (search filters live);
-//  • «محادثة صوتية»: listen → send → read the reply aloud → listen again, until Esc,
-//    the button, silence or an error/stopped reply;
-//  • Settings: a «تحويل الكلام إلى نص» section picks the speech model (auto by hardware).
-// Cross-feature deps: chat/chat.js send() (the turn), models/downloads.js offerCatalog(), models/models.js openModelManager()
+//  • «محادثة صوتية»: listen → the text goes into the composer for review and the user
+//    sends it (or, with «إرسال تلقائي», it is sent after a 2 s chance to cancel) → read
+//    the reply aloud → listen again, until Esc, the button, silence or an error/stopped reply;
+//  • Settings: a «تحويل الكلام إلى نص» section picks the speech model (auto by hardware)
+//    and the voice chat's auto-send switch.
+// Cross-feature deps: chat/chat.js send() (the turn) and its "streaming" event (a reply
+// started/finished), models/downloads.js offerCatalog(), models/models.js openModelManager()
 // and fmtSize(), settings "settings-open" (contribute). Buttons are added to chat's DOM
 // (#box .box-row, .msg.ai .actions) and the sidebar search box (#search) from here.
 
@@ -44,6 +49,8 @@ const MAX_MS = 60000;
 const MIN_SPEECH_MS = 350;
 const HOLD_MS = 400;       // a longer press is hold-to-talk
 const AR_HINT_KEY = "voice.arHintShown";
+const AUTO_SEND_MS = 2000; // «إرسال تلقائي»: the chance to cancel
+const CHUNK_CHARS = 220;   // local voice: sentences grouped up to this many characters
 
 let micBtn, modeBtn, statusEl;
 const fieldMics = [];   // { btn, field }: mics next to other text fields (sidebar search)
@@ -51,7 +58,7 @@ let voiceStatus = null; // GET /api/app/voice/status
 let voiceMode = false;
 let rec = null;         // the running recording
 let recField = null;    // the field the running dictation writes into
-let speaking = null;    // { btn, cancelled }
+let speaking = null;    // { btn, cancelled, abort, stopAudio, stopWindows, finish }
 let transcribing = false;
 let cancels = 0;       // bumped by stopVoiceMode: a recording still starting up must not begin
 let holding = false;    // the mic button is being held down (hold-to-talk)
@@ -100,53 +107,141 @@ function showArabicHint() {
     el("p", { class: "muted" }, t("voice_arNote"))));
 }
 
+/** Lemon's own Arabic voice is ready (engine in the build, voice downloaded). */
+const localArabic = () => !!(voiceStatus?.tts?.engine && voiceStatus.tts.model);
+
+/** The local voice would work after a one-time download from «الموديلات». */
+const canDownloadVoice = () => !!(voiceStatus?.tts?.engine && !voiceStatus.tts.model);
+
+function offerVoiceDownload() {
+  notice(t("voice_ttsTitle"), el("p", { dir: "auto" }, t("voice_ttsText", { size: fmtSize(voiceStatus.tts.model_size) })),
+    { label: t("voice_openModels"), run: openModelManager });
+}
+
+/** The first sentence alone (so the voice starts soon), then sentences grouped up to CHUNK_CHARS. */
+function chunks(text) {
+  const out = [];
+  for (const s of text.split(/(?<=[.!?؟؛:،\n])\s+/u).map(x => x.trim()).filter(Boolean)) {
+    if (out.length > 1 && out.at(-1).length + s.length < CHUNK_CHARS) out[out.length - 1] += ` ${s}`;
+    else out.push(s);
+  }
+  return out;
+}
+
+/** One chunk from the local voice as WAV bytes; null when it has nothing to read. */
+async function fetchSpeech(text, signal) {
+  const res = await fetch("/api/app/voice/speak", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, lang: "ar" }), signal,
+  });
+  if (res.ok) return res.arrayBuffer();
+  const j = await res.json().catch(() => ({}));
+  if (j.code === "tts_empty") return null;
+  throw Object.assign(new Error(j.error || `HTTP ${res.status}`), { code: j.code });
+}
+
+let player = null; // AudioContext for the local voice (Web Audio: no media URL, so the CSP allows it)
+
+/** Play WAV bytes; resolves when they end or the job is stopped. */
+async function playWav(job, bytes) {
+  if (job.cancelled) return;
+  player ??= new AudioContext();
+  if (player.state === "suspended") await player.resume().catch(() => {});
+  const buffer = await player.decodeAudioData(bytes);
+  await new Promise(resolve => {
+    if (job.cancelled) { resolve(); return; }
+    const src = player.createBufferSource();
+    src.buffer = buffer;
+    src.connect(player.destination);
+    const done = () => { job.stopAudio = null; resolve(); };
+    src.onended = done;
+    job.stopAudio = () => { try { src.stop(); } catch { /* not started */ } done(); };
+    src.start();
+  });
+}
+
+/** A paragraph with the local voice, chunk by chunk (the next one fetched while one
+ *  plays). False when the voice failed (the caller may try a Windows voice). */
+async function speakLocal(job, text) {
+  const parts = chunks(text);
+  let next = parts.length ? fetchSpeech(parts[0], job.abort.signal) : null;
+  for (let i = 0; i < parts.length && !job.cancelled; i++) {
+    let wav;
+    try { wav = await next; } catch (e) {
+      if (!job.cancelled) console.error(e);
+      return job.cancelled;
+    }
+    next = i + 1 < parts.length ? fetchSpeech(parts[i + 1], job.abort.signal) : null;
+    next?.catch(() => {}); // awaited (and reported) on the next turn
+    if (wav) await playWav(job, wav).catch(e => console.error(e));
+  }
+  return true;
+}
+
+/** A paragraph with a Windows voice; resolves when it ends or is stopped. */
+function speakWindows(job, text, voice) {
+  return new Promise(resolve => {
+    if (job.cancelled) { resolve(); return; }
+    const u = new SpeechSynthesisUtterance(text);
+    u.voice = voice;
+    u.lang = voice.lang;
+    u.onend = resolve;
+    u.onerror = resolve;
+    job.utterances.push(u); // keep a reference: Chromium may drop the events of a collected utterance
+    job.stopWindows = resolve;
+    speechSynthesis.speak(u);
+  });
+}
+
 /** Speak a reply's paragraphs; resolves when done or stopped. */
-function speak(content, btn) {
+async function speak(content, btn) {
   stopSpeaking();
-  const ar = voiceFor("ar");
+  if (!localArabic()) await refreshStatus(); // the voice may have been downloaded since
+  const arVoice = localArabic() ? "local" : voiceFor("ar");
   const en = voiceFor("en");
   // The voice of the paragraph's main script; a mixed paragraph falls back to the other one.
   const parts = paragraphs(content).map(text => {
     const a = count(text, ARABIC), l = count(text, LATIN);
-    return { text, arabic: a >= l, voice: a >= l ? ar || (l ? en : null) : en || (a ? ar : null) };
+    return { text, arabic: a >= l, voice: a >= l ? arVoice || (l ? en : null) : en || (a ? arVoice : null) };
   });
-  if (parts.some(p => p.arabic) && !ar && speechSynthesis.getVoices().length) showArabicHint(); // empty = not loaded yet
+  if (parts.some(p => p.arabic) && !arVoice) {
+    if (canDownloadVoice()) offerVoiceDownload();
+    else if (speechSynthesis.getVoices().length) showArabicHint(); // empty = not loaded yet
+  }
   const queue = parts.filter(p => p.voice);
   if (!queue.length) { toast(t("voice_nothingToRead")); return Promise.resolve(); }
-  const job = { btn, cancelled: false, utterances: [] };
+  const job = { btn, cancelled: false, utterances: [], abort: new AbortController() };
   speaking = job;
   setSpeakButton(btn, true);
   setStatus(voiceMode ? "voice_speaking" : null);
-  return new Promise(resolve => {
-    let i = 0;
-    const next = () => {
-      if (job.cancelled || i >= queue.length) { finish(); return; }
-      const p = queue[i++];
-      const u = new SpeechSynthesisUtterance(p.text);
-      u.voice = p.voice;
-      u.lang = u.voice.lang;
-      u.onend = next;
-      u.onerror = next;
-      job.utterances.push(u); // keep a reference: Chromium may drop the events of a collected utterance
-      speechSynthesis.speak(u);
-    };
-    const finish = () => {
-      if (speaking === job) speaking = null;
-      setSpeakButton(btn, false);
-      if (!voiceMode) setStatus(null);
-      resolve();
-    };
-    job.finish = finish;
-    next();
-  });
+  job.finish = () => {
+    if (job.done) return;
+    job.done = true;
+    if (speaking === job) speaking = null;
+    setSpeakButton(btn, false);
+    if (!voiceMode) setStatus(null);
+  };
+  return (async () => {
+    for (const p of queue) {
+      if (job.cancelled) break;
+      if (p.voice !== "local") { await speakWindows(job, p.text, p.voice); continue; }
+      if (await speakLocal(job, p.text)) continue;
+      const ar = voiceFor("ar"); // the local voice failed: a Windows voice, if there is one
+      if (ar) await speakWindows(job, p.text, ar);
+      else if (!job.warned) { job.warned = true; toast(t("voice_ttsFailed"), "error", 6000); }
+    }
+    job.finish();
+  })();
 }
 
 function stopSpeaking() {
   if (!speaking) return false;
   const job = speaking;
   job.cancelled = true;
+  job.abort.abort();
+  job.stopAudio?.();
   speechSynthesis.cancel();
-  job.finish?.();
+  job.stopWindows?.();
+  job.finish();
   return true;
 }
 
@@ -369,8 +464,61 @@ async function dictate(field = $("#input")) {
   field.dispatchEvent(new Event("input", { bubbles: true })); // chat: grow the box; search: filter
 }
 
+let voiceOffered = false; // voice chat offered the Arabic voice download this session
+let waiting = null; // voice mode: { resolve } while the text waits for review or the cancel chance
+
+/** Put the recognised text into the composer for the user to check and send. */
+function toComposer(text) {
+  const box = $("#input");
+  if (!box) return;
+  box.value = box.value.trim() ? insertAt(box.value, box.value.length, box.value.length, text).value : text;
+  box.focus();
+  box.setSelectionRange?.(box.value.length, box.value.length);
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+/** Resolves when the next reply has finished streaming (true), or voice mode stops (false). */
+function nextReply() {
+  return new Promise(resolve => {
+    let started = state.streaming;
+    const offs = [];
+    const done = v => { offs.forEach(f => f()); waiting = null; resolve(v); };
+    offs.push(on("streaming", on_ => { if (on_) started = true; else if (started) done(true); }));
+    waiting = { resolve: () => done(false) };
+  });
+}
+
+/** «إرسال تلقائي»: show the text with «إلغاء» for AUTO_SEND_MS; true = send it. */
+function autoSendChance(text) {
+  return new Promise(resolve => {
+    const bar = el("span", { class: "voice-pending", dir: "auto" },
+      el("span", { class: "voice-pending-text" }, t("voice_autoSending", { text })),
+      el("button", { type: "button", class: "btn small", onclick: () => done(false) }, t("voice_cancelSend")));
+    statusEl.after(bar);
+    const timer = setTimeout(() => done(true), AUTO_SEND_MS);
+    const done = v => { clearTimeout(timer); bar.remove(); waiting = null; resolve(v); };
+    waiting = { resolve: () => done(false) };
+  });
+}
+
+/** The last reply, spoken; false when there is nothing to speak (an error, stopped, none). */
+async function speakLastReply(before) {
+  const msgs = state.current?.messages || [];
+  const reply = msgs.at(-1);
+  if (msgs.length < before + 2 || reply?.role !== "assistant" || reply.error || reply.stopped || !reply.content) return false;
+  const msg = $("#list").lastElementChild;
+  decorate();
+  const content = msg?.querySelector(".body > .content");
+  if (content) await speak(content, msg.querySelector(".voice-speak"));
+  return true;
+}
+
 async function startVoiceMode() {
   if (voiceMode || rec || !(await ready())) return;
+  // Replies are read aloud: without an Arabic voice, offer Lemon's own one (once; the
+  // next click starts voice chat anyway, English replies still get a Windows voice).
+  if (!localArabic()) await refreshStatus();
+  if (!voiceOffered && !localArabic() && !voiceFor("ar") && canDownloadVoice()) { voiceOffered = true; offerVoiceDownload(); return; }
   voiceMode = true;
   setMode();
   while (voiceMode) {
@@ -378,24 +526,30 @@ async function startVoiceMode() {
     if (!voiceMode) break;
     if (!text) { if (text === "") toast(t("voice_noSpeech")); break; }
     const before = state.current?.messages.length ?? 0;
-    await send(text); // returns at once without a model or while another reply streams
+    if (state.settings?.voice_auto_send && await autoSendChance(text)) {
+      if (!voiceMode) break;
+      await send(text); // returns at once without a model or while another reply streams
+    } else {
+      if (!voiceMode) break;
+      // Review: the user corrects the text if needed and sends it (Enter or the button).
+      toComposer(text);
+      setStatus("voice_review");
+      const sent = await nextReply();
+      if (!sent) break;
+    }
     if (!voiceMode) break;
-    const msgs = state.current?.messages || [];
-    const reply = msgs.at(-1);
-    if (msgs.length < before + 2 || reply?.role !== "assistant" || reply.error || reply.stopped || !reply.content) break;
-    const msg = $("#list").lastElementChild;
-    decorate();
-    const content = msg?.querySelector(".body > .content");
-    if (content) await speak(content, msg.querySelector(".voice-speak"));
+    setStatus(null);
+    if (!(await speakLastReply(before))) break;
   }
   stopVoiceMode();
 }
 
 function stopVoiceMode() {
-  const was = voiceMode || !!rec || !!speaking;
+  const was = voiceMode || !!rec || !!speaking || !!waiting;
   voiceMode = false;
   cancels++;
   rec?.cancel();
+  waiting?.resolve();
   stopSpeaking();
   setStatus(null);
   setMode();
@@ -477,12 +631,16 @@ function settingsSection({ form, draft, contribute }) {
       `${m.name} (${fmtSize(m.size)})${m.installed ? "" : ` — ${t("voice_setMissing")}`}`)));
   const want = (draft ?? state.settings)?.voice_model;
   sel.value = st.models.some(m => m.id === want) ? want : "auto";
-  contribute?.(() => ({ voice_model: sel.value }));
+  const autoSend = el("input", { type: "checkbox", id: "voiceAutoSend" });
+  autoSend.checked = !!(draft ?? state.settings)?.voice_auto_send;
+  contribute?.(() => ({ voice_model: sel.value, voice_auto_send: autoSend.checked }));
   form.append(el("div", { class: "field voice-settings" },
     el("label", { class: "field-label", for: "voiceModel" }, t("voice_setTitle")),
     sel,
     el("p", { class: "muted voice-set-note", dir: "auto" }, t(st.gpu ? "voice_setGpu" : "voice_setCpu"), " ", t("voice_setArabic")),
-    el("p", { class: "muted voice-set-note", dir: "auto" }, t("voice_setShortcut"))));
+    el("p", { class: "muted voice-set-note", dir: "auto" }, t("voice_setShortcut")),
+    el("label", { class: "kt-toggle voice-auto-send" }, autoSend, el("span", {}, t("voice_setAutoSend"))),
+    el("p", { class: "muted voice-set-note", dir: "auto" }, t("voice_setAutoSendNote"))));
 }
 
 function initVoice() {

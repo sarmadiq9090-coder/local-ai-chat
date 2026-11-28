@@ -20,6 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 API = "https://huggingface.co/api/models/{repo}/tree/{rev}"
+# Read-aloud voices are in the repo's onnx/ folder (`catalog::TTS_DIR`).
+TTS_DIR = "onnx/"
 
 
 def parse_catalog(text):
@@ -27,8 +29,9 @@ def parse_catalog(text):
     out = []
     for block in re.split(r"\n    CatalogEntry \{", text)[1:]:
         get = lambda key: re.search(rf'\b{key}: "([^"]+)"', block).group(1)
+        prefix = TTS_DIR if "kind: Kind::Tts" in block else ""
         files = [
-            (f, int(size.replace("_", "")), sha)
+            (prefix + f, int(size.replace("_", "")), sha)
             for f, size, sha in re.findall(
                 r'CatalogFile \{\s*file: "([^"]+)",\s*size: ([0-9_]+),\s*sha256: "([0-9a-f]{64})"',
                 block,
@@ -63,7 +66,9 @@ def main():
     bad = 0
     for cid, repo, rev, files in entries:
         try:
-            tree = fetch_tree(repo, rev)
+            tree = {}
+            for folder in sorted({n.rpartition("/")[0] for n, _, _ in files}):
+                tree.update(fetch_tree(repo, rev + ("/" + folder if folder else "")))
         except Exception as e:
             print(f"FAIL {cid}: {e}")
             bad += 1
