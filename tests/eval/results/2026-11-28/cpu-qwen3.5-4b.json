@@ -1,0 +1,63 @@
+{
+ "label": "cpu-qwen3.5-4b",
+ "model": "Qwen3.5-4B-Q4_K_M.gguf",
+ "ctx": 8192,
+ "cpu": true,
+ "n_cpu_moe": null,
+ "engine_args": [
+  "--no-webui",
+  "-c",
+  "8192",
+  "-ngl",
+  "0",
+  "--parallel",
+  "1",
+  "--jinja",
+  "--flash-attn",
+  "on",
+  "--cache-type-k",
+  "q8_0",
+  "--cache-type-v",
+  "q8_0",
+  "--cache-ram",
+  "1024",
+  "--device",
+  "none",
+  "--threads",
+  "4"
+ ],
+ "load_s": 2.6,
+ "seed": 42,
+ "temperature": 0.7,
+ "think": false,
+ "system": null,
+ "sampler": {},
+ "set_version": "2026-11-28.1",
+ "vram": {
+  "peak_mib": 58,
+  "baseline_mib": 58,
+  "used_mib": 0
+ },
+ "ram_peak_ws_mib": 4488,
+ "ram_peak_commit_mib": 2170,
+ "speed": {
+  "2048": {
+   "prompt_tokens": 2083,
+   "prompt_tps": 53.2,
+   "gen_tps": 8.7,
+   "ttft_ms": 39279,
+   "wall_s": 53.8,
+   "error": null
+  },
+  "7168": {
+   "prompt_tokens": 6865,
+   "prompt_tps": 39.2,
+   "gen_tps": 7.1,
+   "ttft_ms": 175299,
+   "wall_s": 193.11,
+   "error": null
+  }
+ },
+ "items": {},
+ "date": "2026-11-28"
+}

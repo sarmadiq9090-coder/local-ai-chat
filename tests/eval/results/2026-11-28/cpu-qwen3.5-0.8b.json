@@ -1,0 +1,59 @@
+{
+ "label": "cpu-qwen3.5-0.8b",
+ "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+ "ctx": 8192,
+ "cpu": true,
+ "n_cpu_moe": null,
+ "engine_args": [
+  "--no-webui",
+  "-c",
+  "8192",
+  "-ngl",
+  "0",
+  "--parallel",
+  "1",
+  "--jinja",
+  "--flash-attn",
+  "on",
+  "--cache-type-k",
+  "q8_0",
+  "--cache-type-v",
+  "q8_0",
+  "--device",
+  "none",
+  "--threads",
+  "4"
+ ],
+ "load_s": 1.5,
+ "seed": 42,
+ "temperature": 0.7,
+ "think": false,
+ "set_version": "2026-11-28.1",
+ "vram": {
+  "peak_mib": 58,
+  "baseline_mib": 58,
+  "used_mib": 0
+ },
+ "ram_peak_ws_mib": 993,
+ "ram_peak_commit_mib": 696,
+ "speed": {
+  "2048": {
+   "prompt_tokens": 2083,
+   "prompt_tps": 206.6,
+   "gen_tps": 27.3,
+   "ttft_ms": 10119,
+   "wall_s": 14.74,
+   "error": null
+  },
+  "7168": {
+   "prompt_tokens": 6865,
+   "prompt_tps": 68.6,
+   "gen_tps": 7.9,
+   "ttft_ms": 100164,
+   "wall_s": 116.08,
+   "error": null
+  }
+ },
+ "items": {},
+ "date": "2026-11-28"
+}

@@ -1,0 +1,59 @@
+{
+ "label": "cpu-gemma-4-26b-a4b",
+ "model": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+ "ctx": 32768,
+ "cpu": true,
+ "n_cpu_moe": null,
+ "engine_args": [
+  "--no-webui",
+  "-c",
+  "32768",
+  "-ngl",
+  "0",
+  "--parallel",
+  "1",
+  "--jinja",
+  "--flash-attn",
+  "on",
+  "--cache-type-k",
+  "q8_0",
+  "--cache-type-v",
+  "q8_0",
+  "--device",
+  "none",
+  "--threads",
+  "4"
+ ],
+ "load_s": 10.3,
+ "seed": 42,
+ "temperature": 0.7,
+ "think": false,
+ "set_version": "2026-11-28.1",
+ "vram": {
+  "peak_mib": 58,
+  "baseline_mib": 58,
+  "used_mib": 0
+ },
+ "ram_peak_ws_mib": 24799,
+ "ram_peak_commit_mib": 9393,
+ "speed": {
+  "2048": {
+   "prompt_tokens": 2351,
+   "prompt_tps": 17.5,
+   "gen_tps": 6.0,
+   "ttft_ms": 134459,
+   "wall_s": 155.41,
+   "error": null
+  },
+  "8192": {
+   "prompt_tokens": 8391,
+   "prompt_tps": 16.7,
+   "gen_tps": 4.2,
+   "ttft_ms": 503887,
+   "wall_s": 533.93,
+   "error": null
+  }
+ },
+ "items": {},
+ "date": "2026-11-28"
+}

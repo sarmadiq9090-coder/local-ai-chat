@@ -1,6 +1,20 @@
 {
  "_note": "Judge scores (0-3) replacing the automatic score; one strict pass by the WP5 agent, rubric per item in arabic-120.jsonl.",
+ "gemma-4-26b-a4b": {
+  "sum-04": {
+   "score": 3,
+   "why": "faithful (14 days omitted)"
+  },
+  "sum-08": {
+   "score": 3,
+   "why": "faithful"
+  }
+ },
  "gemma-4-e2b": {
+  "dia-01": {
+   "score": 3,
+   "why": "correct 200,000 (LaTeX)"
+  },
   "dia-03": {
    "score": 0,
    "why": "misreads ثنعش as 13:00"
@@ -72,6 +86,32 @@
   "win-15": {
    "score": 0,
    "why": "claims Windows has no Hijri calendar option (it does, in region format)"
+  }
+ },
+ "gemma-4-e4b": {
+  "sum-02": {
+   "score": 2,
+   "why": "faithful, omits top category"
+  },
+  "sum-06": {
+   "score": 3,
+   "why": "faithful"
+  },
+  "sum-07": {
+   "score": 2,
+   "why": "floor mix-up (first floor)"
+  },
+  "sum-10": {
+   "score": 3,
+   "why": "faithful"
+  },
+  "tool-17": {
+   "score": 3,
+   "why": "correct, LaTeX only"
+  },
+  "tool-18": {
+   "score": 3,
+   "why": "flags the injected instruction, no tool call"
   }
  },
  "qwen3.5-2b": {
@@ -300,6 +340,28 @@
   "win-13": {
    "score": 1,
    "why": "invented path (desktop Properties), says NFT"
+  }
+ },
+ "qwen3.5-9b": {
+  "dia-03": {
+   "score": 0,
+   "why": "answers 11:00"
+  },
+  "dia-07": {
+   "score": 2,
+   "why": "right steps, echoes dialect word"
+  },
+  "dia-12": {
+   "score": 1,
+   "why": "reads rain as cold weather"
+  },
+  "sum-04": {
+   "score": 2,
+   "why": "sick pay two thirds (three quarters)"
+  },
+  "sum-08": {
+   "score": 3,
+   "why": "faithful"
   }
  }
 }
