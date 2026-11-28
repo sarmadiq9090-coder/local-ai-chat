@@ -107,6 +107,12 @@ pub struct Settings {
     /// InstaFind's `bahth.exe`, picked once by the user (used when the Store alias
     /// `instafind.exe` is missing). Empty = not picked; any other file name is cleared.
     pub instafind_path: String,
+    /// «التحكم بالملفات»: with `kiwi_tools`, also the PC tools (list, open, copy,
+    /// move, rename, delete to the Recycle Bin, launch an app; `tools::pc`). Off by default.
+    pub kiwi_pc_tools: bool,
+    /// Folders `read_file` may read without a card (added with the card's "allow
+    /// this folder" or `POST /tools/folders`). At most 20; protected ones are dropped.
+    pub kiwi_allowed_folders: Vec<String>,
     /// Not stored: true while settings.json holds no `language` (the first-run
     /// default is in use). GET /settings reports it so the UI can keep the language
     /// an existing user already had; any save stores `language` and clears it.
@@ -142,6 +148,8 @@ impl Default for Settings {
             firstrun_done: false,
             kiwi_tools: false,
             instafind_path: String::new(),
+            kiwi_pc_tools: false,
+            kiwi_allowed_folders: Vec::new(),
             language_unsaved: false,
             engine_unsaved: false,
         }
@@ -349,6 +357,16 @@ impl Settings {
         if !crate::tools::instafind::is_instafind_exe(&self.instafind_path) {
             self.instafind_path.clear();
         }
+        let mut seen = std::collections::HashSet::new();
+        let rules = crate::tools::pc::safety::Rules::system(&[]);
+        self.kiwi_allowed_folders.retain(|f| {
+            crate::tools::pc::safety::key(f).is_some_and(|k| {
+                !crate::tools::pc::safety::is_drive_root(&k)
+                    && !rules.protected(&k)
+                    && seen.insert(k)
+            })
+        });
+        self.kiwi_allowed_folders.truncate(20);
         // Keep the built-in prompt in the UI language; never touch a custom one.
         let (own, other) = if self.language == "en" {
             (DEFAULT_PROMPT_EN, DEFAULT_PROMPT_AR)

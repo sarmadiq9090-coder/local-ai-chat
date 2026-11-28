@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use crate::engine::{ChatRequest, EngineKind};
 use crate::error::{ApiError, ApiResult};
 use crate::server::AppState;
-use crate::tools::{self, instafind, reminder};
+use crate::tools::{self, instafind, pc, reminder};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -27,6 +27,18 @@ pub fn router() -> Router<AppState> {
         .route("/tools/pick-file", post(pick_file))
         .route("/tools/pick-instafind", post(pick_instafind))
         .route("/tools/open-reminders", post(open_reminders))
+        .route("/tools/folders", post(folders))
+        .route("/tools/undo", post(undo))
+}
+
+/// The PC tools' rules, with Lemon's own data folders protected.
+fn pc_rules(s: &AppState) -> pc::safety::Rules {
+    pc::safety::Rules::system(&[
+        s.paths.data_dir.clone(),
+        s.paths.webview_dir.clone(),
+        s.paths.models_dir.clone(),
+        s.paths.export_dir.clone(),
+    ])
 }
 
 async fn status(State(s): State<AppState>) -> Json<Value> {
@@ -49,6 +61,11 @@ async fn status(State(s): State<AppState>) -> Json<Value> {
         },
         "store_url": instafind::STORE_URL,
         "reminders_dir": reminder::reminders_dir(),
+        "pc": {
+            "enabled": st.kiwi_pc_tools,
+            "allowed_folders": st.kiwi_allowed_folders,
+            "last_change": pc::journal::last_change(&pc::journal::path_in(&s.paths.data_dir)),
+        },
     }))
 }
 
@@ -63,9 +80,15 @@ struct ChatBody {
 /// and `{"type":"tool_confirm","confirm_id",...}` cards to answer with
 /// `/tools/confirm`. Closing the response stops the turn.
 async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<Response> {
-    let (enabled, engine_setting, picked) = {
+    let (enabled, engine_setting, picked, pc_on, allowed) = {
         let st = s.settings.read().await;
-        (st.kiwi_tools, st.engine.clone(), st.instafind_path.clone())
+        (
+            st.kiwi_tools,
+            st.engine.clone(),
+            st.instafind_path.clone(),
+            st.kiwi_pc_tools,
+            st.kiwi_allowed_folders.clone(),
+        )
     };
     if !enabled {
         return Err(
@@ -98,7 +121,30 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         .await
         .is_ok_and(|st| st.running && st.model.as_deref() == Some(req.model.as_str()));
     let now = reminder::LocalTime::now();
-    req.messages = tools::with_system_note(req.messages, &tools::system_note(&now));
+    req.messages = tools::with_system_note(req.messages, &tools::system_note(&now, pc_on));
+    let pc = if pc_on {
+        let rules = pc_rules(&s);
+        let journal = pc::journal::path_in(&s.paths.data_dir);
+        Some(
+            tokio::task::spawn_blocking(move || {
+                // Canonical keys; a folder that is gone or now protected is skipped.
+                let allowed = allowed
+                    .iter()
+                    .filter_map(|f| pc::allowable_folder(f, &rules).ok())
+                    .filter_map(|p| pc::safety::key(&p.to_string_lossy()))
+                    .collect();
+                pc::Pc {
+                    rules,
+                    allowed,
+                    journal,
+                }
+            })
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?,
+        )
+    } else {
+        None
+    };
 
     let (tx, rx) = mpsc::channel::<Value>(64);
     let ctx = tools::Ctx {
@@ -108,6 +154,7 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         reminders_dir: reminder::reminders_dir(),
         now,
         tainted: Default::default(),
+        pc,
     };
     tokio::spawn(async move {
         if !loaded && tx.send(json!({ "type": "loading" })).await.is_err() {
@@ -220,4 +267,73 @@ async fn open_reminders() -> ApiResult<Json<Value>> {
         .spawn()
         .is_ok();
     Ok(Json(json!({ "ok": ok, "path": dir })))
+}
+
+fn pc_off(st: &crate::config::Settings) -> Option<ApiError> {
+    (!st.kiwi_tools || !st.kiwi_pc_tools).then(|| {
+        ApiError::new(StatusCode::FORBIDDEN, "the PC tools are off").with_code("pc_tools_off")
+    })
+}
+
+fn tool_err(e: tools::ToolError) -> ApiError {
+    ApiError::bad_request(e.message).with_code(e.code)
+}
+
+#[derive(Deserialize)]
+struct FoldersBody {
+    #[serde(default)]
+    add: Option<String>,
+    #[serde(default)]
+    remove: Option<String>,
+}
+
+/// Adds (the user clicked «اسمح بهذا المجلد») or removes an allowed folder.
+async fn folders(State(s): State<AppState>, Json(b): Json<FoldersBody>) -> ApiResult<Json<Value>> {
+    let rules = pc_rules(&s);
+    let add = match b.add {
+        Some(raw) => Some(
+            tokio::task::spawn_blocking(move || pc::allowable_folder(&raw, &rules))
+                .await
+                .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+                .map_err(tool_err)?,
+        ),
+        None => None,
+    };
+    let mut st = s.settings.write().await;
+    if let Some(e) = pc_off(&st) {
+        return Err(e);
+    }
+    let mut next = st.clone();
+    if let Some(r) = b.remove.as_deref().and_then(pc::safety::key) {
+        next.kiwi_allowed_folders
+            .retain(|f| pc::safety::key(f).as_deref() != Some(r.as_str()));
+    }
+    if let Some(p) = add {
+        next.kiwi_allowed_folders
+            .push(p.to_string_lossy().into_owned());
+    }
+    let next = next.sanitized();
+    next.save(&s.paths.settings_file)?;
+    let list = next.kiwi_allowed_folders.clone();
+    *st = next;
+    Ok(Json(json!({ "allowed_folders": list })))
+}
+
+/// The UI's «تراجع عن آخر تغيير» button (the user's click is the confirmation).
+async fn undo(State(s): State<AppState>) -> ApiResult<Json<Value>> {
+    if let Some(e) = pc_off(&*s.settings.read().await) {
+        return Err(e);
+    }
+    let file = pc::journal::path_in(&s.paths.data_dir);
+    let rules = pc_rules(&s);
+    let done = tokio::task::spawn_blocking(move || {
+        let last = pc::journal::last_change(&file).ok_or_else(|| {
+            tools::ToolError::new("nothing_to_undo", "there is no change to undo")
+        })?;
+        pc::journal::undo(&file, &rules, &last)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(tool_err)?;
+    Ok(Json(json!({ "ok": true, "undone": done })))
 }
