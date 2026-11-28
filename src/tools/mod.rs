@@ -19,7 +19,10 @@
 //! [`pc`] are added (list, find, open, create, copy, move, rename, delete to
 //! the Recycle Bin, launch an app from a fixed list, undo); each change asks
 //! the user first. Nothing sends anything, and there is no shell tool.
+//! With it come the document tools of [`docs`] (questions over a folder,
+//! compare two files, PDF text by page, PDF tables to a new .xlsx).
 
+pub mod docs;
 pub mod instafind;
 pub mod pc;
 pub mod readfile;
@@ -57,6 +60,10 @@ pub enum Tool {
     DeletePath,
     LaunchApp,
     UndoLast,
+    AskFolder,
+    CompareFiles,
+    PdfPages,
+    PdfTablesToExcel,
 }
 
 impl Tool {
@@ -101,6 +108,10 @@ impl Tool {
             Tool::DeletePath => "delete_path",
             Tool::LaunchApp => "launch_app",
             Tool::UndoLast => "undo_last",
+            Tool::AskFolder => "ask_folder",
+            Tool::CompareFiles => "compare_files",
+            Tool::PdfPages => "pdf_pages",
+            Tool::PdfTablesToExcel => "pdf_tables_to_excel",
         }
     }
 
@@ -108,6 +119,7 @@ impl Tool {
         Tool::ALL
             .into_iter()
             .chain(Tool::PC)
+            .chain(docs::TOOLS)
             .find(|t| t.name() == name)
     }
 
@@ -133,6 +145,7 @@ impl Tool {
                  `when` is the local date and time, YYYY-MM-DDTHH:MM, in the future. The user \
                  is asked first."
             }
+            t if docs::is_docs(t) => docs::description(t),
             t => pc::description(t),
         }
     }
@@ -184,6 +197,7 @@ impl Tool {
                 "required": ["title", "when"],
                 "additionalProperties": false
             }),
+            t if docs::is_docs(t) => docs::schema(t),
             t => pc::schema(t),
         }
     }
@@ -370,7 +384,7 @@ pub fn system_note(now: &reminder::LocalTime, pc_tools: bool) -> String {
          asks for), open_path, create_folder, copy_path, move_path, rename_path, delete_path (to \
          the Recycle Bin), launch_app and undo_last. Change files only when the user asked for \
          that change; the user sees and approves every change on a card. Never say a change was \
-         made unless the tool result says so. There is no tool to run commands or send files."
+         made unless the tool result says so. There is no tool to run commands or send files.          Document tools: ask_folder (passages from a whole folder; cite the file and page),          compare_files, pdf_pages (cite «صفحة N») and pdf_tables_to_excel (a new .xlsx)."
     } else {
         "There is no tool to delete, move, change or send files."
     };
@@ -649,7 +663,8 @@ pub async fn run_turn(
     let mut trace: Vec<Value> = Vec::new();
     let mut last_done: Option<ChatEvent> = None;
     for round in 0..=MAX_ROUNDS {
-        req.tools = (round < MAX_ROUNDS).then(|| definitions_for(ctx.pc.is_some()));
+        req.tools = (round < MAX_ROUNDS)
+            .then(|| docs::with_docs(definitions_for(ctx.pc.is_some()), ctx.pc.is_some()));
         let mut stream = engine.chat_stream(req.clone()).await?;
         let mut text = String::new();
         let mut parts = CallParts::default();
@@ -712,7 +727,7 @@ fn error_content(e: &ToolError) -> String {
 /// Validate and run one call. Returns the tool message content for the model.
 async fn execute(call: &Call, ctx: &Ctx, tx: &mpsc::Sender<Value>) -> anyhow::Result<String> {
     let result = check(call).and_then(|(t, a)| {
-        if t.is_pc() && ctx.pc.is_none() {
+        if (t.is_pc() || docs::is_docs(t)) && ctx.pc.is_none() {
             Err(ToolError::new(
                 "unknown_tool",
                 format!("there is no tool named `{}`", call.name),
@@ -738,6 +753,7 @@ async fn execute(call: &Call, ctx: &Ctx, tx: &mpsc::Sender<Value>) -> anyhow::Re
         Tool::ReadFile => readfile::run(ctx, &args).await,
         Tool::AmountInWords => tafqit::run(&args),
         Tool::CreateReminder => reminder::run(ctx, &args).await,
+        t if docs::is_docs(t) => docs::run(t, ctx, &args).await,
         t => match &ctx.pc {
             Some(p) => pc::run(t, ctx, p, &args).await,
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),

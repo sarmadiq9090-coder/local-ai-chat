@@ -452,6 +452,19 @@ After a file's text is in the turn, `list_folder` and `find_files` (and reads in
 Drive roots and the main user folders (Users, home, Desktop, Documents, Downloads, Pictures, Music,
 Videos) are not moved, renamed or deleted (`fixed_folder`).
 
+**Document tools «المستندات»** (code `src/tools/docs/`; sent with the PC tools, `unknown_tool` without
+them). Paths are checked like the PC tools'; files are txt, md, csv, pdf or docx, ≤ 20 MB each. Reading
+asks like `read_file` (no card inside `kiwi_allowed_folders` while no file's text is in the turn yet);
+the result is wrapped as data. PDFs are read on a blocking thread under a 60 s deadline and a
+character budget (`assistants::extract::pdf_pages`); a page that fails comes back empty.
+
+| tool | arguments | asks first |
+|---|---|---|
+| `ask_folder` | `folder`, `question` (2–500): walks ≤ 8 levels, ≤ 300 files, ≤ 50 MB (no links, hidden, system or protected folders); chunks cached in `<data dir>\docs-cache\<hash>.json` by size + mtime; BM25 shortlist (40), re-ranked with bge-m3 vectors (RRF) when that model is installed; returns 6 passages as `[n] <path in folder>, صفحة N (page N)` | outside allowed folders; card `{path, query, folder?}` |
+| `compare_files` | `a`, `b`: line diff (LCS, ≤ 2,000 lines each) with similarity %, changed/removed/added lines; result `count` = similarity % | one card for both, `{path: a, to: b}` |
+| `pdf_pages` | `path`, `pages?` (`"1-3,7"`): text per page, `--- صفحة N (page N) ---`, ≤ 200 pages, ≤ 30,000 characters | as `read_file`; card `{path, folder?}` |
+| `pdf_tables_to_excel` | `path`, `out_folder?` (default: the PDF's folder): aligned-column tables from glyph positions → a new `<name> - tables.xlsx` (or `… (2)`…), one sheet per table (≤ 50), right-to-left sheets for Arabic; written with `create_new`, journaled as `copy` (PDF → .xlsx) so undo sends the .xlsx to the Recycle Bin; `no_tables` when none | always, `{path, to}` |
+
 | Method | Path | Body / query | Response |
 |---|---|---|---|
 | GET | `/tools/status` | — | `{enabled, engine_ok, instafind: {found, alias, picked}, store_url, reminders_dir, pc: {enabled, allowed_folders, last_change: JournalEntry \| null}}` |
