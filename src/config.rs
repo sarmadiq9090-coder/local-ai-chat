@@ -200,18 +200,21 @@ impl Default for Settings {
     }
 }
 
-/// The context length «تلقائي» picks for a PC with `ram_bytes` of RAM, on the
-/// catalog's RAM tiers (`engine::catalog::recommend`): under 14 GiB 8192 (the old
-/// default for everyone), under 28 GiB 16384, else 32768 (the 26B model's tier
-/// context in WP5). Unknown RAM (0) gives 8192. llama-server's `--fit` moves layers
-/// off a small GPU when the cache needs the room, so VRAM does not lower it.
-pub fn auto_num_ctx(ram_bytes: u64) -> u32 {
+/// The context length «تلقائي» picks for a PC with `ram_bytes` of RAM and a discrete
+/// GPU with `gpu_vram_mib` (0 = none or unknown), on the catalog's RAM tiers
+/// (`engine::catalog::recommend`): under 14 GiB 8192 (the old default for everyone),
+/// under 28 GiB 16384, else 32768 (the 26B model's tier context in WP5). Without a
+/// discrete GPU at most 16384: WP5 measured 50 s to the first word for an 8k-token
+/// prompt on the CPU (Gemma 4 E2B), so a 32k history would be far too slow there.
+/// Unknown RAM (0) gives 8192.
+pub fn auto_num_ctx(ram_bytes: u64, gpu_vram_mib: u64) -> u32 {
     const GIB: u64 = 1024 * 1024 * 1024;
-    match ram_bytes {
+    let by_ram = match ram_bytes {
         r if r < 14 * GIB => 8192,
         r if r < 28 * GIB => 16384,
         _ => 32768,
-    }
+    };
+    if gpu_vram_mib == 0 { by_ram.min(16384) } else { by_ram }
 }
 
 /// Total RAM of this PC in bytes (0 when unknown).
@@ -285,13 +288,14 @@ impl Settings {
     /// `ollama_url`) fall back to their defaults; the original file is copied
     /// to a `.corrupt-<unix ms>` backup first, so nothing is silently lost.
     pub fn load(path: &Path) -> Self {
-        Self::load_with(path, Self::first_run()).with_auto_ctx(machine_ram_bytes())
+        // The GPU is not known yet (the probe is slow): the server re-picks once it is.
+        Self::load_with(path, Self::first_run()).with_auto_ctx(machine_ram_bytes(), 0)
     }
 
-    /// While `num_ctx_auto` is on, `num_ctx` = [`auto_num_ctx`] for `ram_bytes`.
-    pub fn with_auto_ctx(mut self, ram_bytes: u64) -> Self {
+    /// While `num_ctx_auto` is on, `num_ctx` = [`auto_num_ctx`] for this hardware.
+    pub fn with_auto_ctx(mut self, ram_bytes: u64, gpu_vram_mib: u64) -> Self {
         if self.num_ctx_auto {
-            self.num_ctx = auto_num_ctx(ram_bytes);
+            self.num_ctx = auto_num_ctx(ram_bytes, gpu_vram_mib);
         }
         self
     }
@@ -764,22 +768,27 @@ mod language_tests {
     #[test]
     fn context_auto_by_ram() {
         const GIB: u64 = 1024 * 1024 * 1024;
-        assert_eq!(auto_num_ctx(0), 8192);
-        assert_eq!(auto_num_ctx(4 * GIB), 8192);
-        assert_eq!(auto_num_ctx(8 * GIB - 300_000_000), 8192);
-        assert_eq!(auto_num_ctx(15_900_000_000), 16384);
-        assert_eq!(auto_num_ctx(16 * GIB), 16384);
-        assert_eq!(auto_num_ctx(32 * GIB - 400_000_000), 32768);
-        assert_eq!(auto_num_ctx(64 * GIB), 32768);
+        const GPU: u64 = 8 * 1024; // MiB
+        assert_eq!(auto_num_ctx(0, GPU), 8192);
+        assert_eq!(auto_num_ctx(4 * GIB, GPU), 8192);
+        assert_eq!(auto_num_ctx(8 * GIB - 300_000_000, GPU), 8192);
+        assert_eq!(auto_num_ctx(15_900_000_000, GPU), 16384);
+        assert_eq!(auto_num_ctx(16 * GIB, GPU), 16384);
+        assert_eq!(auto_num_ctx(32 * GIB - 400_000_000, GPU), 32768);
+        assert_eq!(auto_num_ctx(64 * GIB, GPU), 32768);
+        // CPU only: never more than 16384.
+        assert_eq!(auto_num_ctx(64 * GIB, 0), 16384);
+        assert_eq!(auto_num_ctx(16 * GIB, 0), 16384);
+        assert_eq!(auto_num_ctx(8 * GIB, 0), 8192);
         let s = Settings::default();
         assert!(s.num_ctx_auto);
-        assert_eq!(s.clone().with_auto_ctx(16 * GIB).num_ctx, 16384);
+        assert_eq!(s.clone().with_auto_ctx(16 * GIB, GPU).num_ctx, 16384);
         let manual = Settings {
             num_ctx_auto: false,
             num_ctx: 4096,
             ..s
         };
-        assert_eq!(manual.with_auto_ctx(64 * GIB).num_ctx, 4096);
+        assert_eq!(manual.with_auto_ctx(64 * GIB, GPU).num_ctx, 4096);
     }
 
     #[test]
@@ -812,7 +821,7 @@ mod language_tests {
         assert_eq!((s.theme, s.system_prompt.as_str()), (Theme::Light, "custom"));
         // A context the user chose stays manual and is never re-picked.
         assert!(!s.num_ctx_auto);
-        assert_eq!(s.with_auto_ctx(64 << 30).num_ctx, 4096);
+        assert_eq!(s.with_auto_ctx(64 << 30, 8192).num_ctx, 4096);
         // The old default 8192 (never chosen) and a missing value become «تلقائي».
         std::fs::write(&file, br#"{"language":"ar","num_ctx":8192}"#).unwrap();
         assert!(load().num_ctx_auto);
@@ -822,7 +831,7 @@ mod language_tests {
         std::fs::write(&file, br#"{"num_ctx":8192,"num_ctx_auto":false}"#).unwrap();
         assert!(!load().num_ctx_auto);
         std::fs::write(&file, br#"{"num_ctx":4096,"num_ctx_auto":true}"#).unwrap();
-        assert_eq!(load().with_auto_ctx(16 << 30).num_ctx, 16384);
+        assert_eq!(load().with_auto_ctx(16 << 30, 8192).num_ctx, 16384);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

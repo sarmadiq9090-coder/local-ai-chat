@@ -36,7 +36,8 @@ type Settings = {
   num_ctx: number;           // context length 512..131072. While num_ctx_auto is on it is the value
                              // picked for this PC, re-picked on every load and save
   num_ctx_auto: boolean;     // «تلقائي» (default true): num_ctx by RAM: < 14 GiB 8192, < 28 GiB 16384,
-                             // else 32768. A file from before this field is auto unless it stores a
+                             // else 32768; without a discrete GPU at most 16384 (until the hardware
+                             // probe has run, the GPU counts as none). A file from before this field is auto unless it stores a
                              // num_ctx other than the old default 8192; a PUT with num_ctx but no
                              // num_ctx_auto sets it false (that exact value is kept)
   theme: "dark" | "light" | "system" | "lemon" | "navy" | "sage" | "contrast"; // default "dark";
@@ -72,7 +73,7 @@ type Settings = {
   kiwi_code_tools: boolean;  // «البرمجة»: with kiwi_pc_tools, also the coding tools (default false)
   kiwi_code_no_ask: boolean; // «تنفيذ بدون سؤال»: run_powershell/run_code without a card while nothing untrusted is in the chat (default false)
 };
-// GET also returns `num_ctx_auto_value` (not stored): what «تلقائي» picks on this PC.
+// GET and PUT also return `num_ctx_auto_value` (not stored): what «تلقائي» picks on this PC.
 // settings.json that can't be parsed is renamed to `settings.json.corrupt-<unix seconds>` (and
 // logged) before the defaults are used, so it is never silently overwritten.
 

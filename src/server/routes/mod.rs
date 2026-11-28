@@ -21,7 +21,7 @@ mod notices;
 mod online;
 mod recall;
 mod screen;
-mod settings;
+pub(crate) mod settings;
 mod status;
 mod system;
 mod tasks;
