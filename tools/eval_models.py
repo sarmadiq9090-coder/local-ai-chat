@@ -337,7 +337,8 @@ def lemon_args(model, port, key, ctx, cpu, n_cpu_moe, extra=()):
     if n_cpu_moe:
         a += ["--n-cpu-moe", str(n_cpu_moe)]
     if cpu:
-        a += ["--device", "none", "--threads", "4"]
+        # Lemon without a discrete GPU: CPU, f16 KV. 4 threads = the 8 GB laptop tier.
+        a += ["--device", "none", "--threads", "4", "--cache-type-k", "f16", "--cache-type-v", "f16"]
     return a + list(extra) + ["-m", model]
 
 

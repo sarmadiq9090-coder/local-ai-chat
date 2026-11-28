@@ -14,6 +14,10 @@
 //!   and its log says flash attention is unsupported, it is retried with
 //!   `--flash-attn off` and an f16 cache, and that is remembered per device
 //!   set (`engine.json` in the data folder).
+//! - Without a discrete GPU (integrated GPUs don't count, [`super::catalog::is_integrated`])
+//!   the server runs on the CPU (`--device none -ngl 0`, f16 KV cache) with
+//!   llama.cpp's default thread count (the physical cores): WP5 measured that
+//!   faster than offloading to an integrated GPU or using 4 threads.
 //! - Up to 3 starts per request (the first plus 2 restarts), each probing
 //!   `/health` for at most 60 s; then the error (with the log tail) goes to the
 //!   caller.
@@ -122,6 +126,8 @@ pub(crate) struct ArgSpec<'a> {
     pub n_cpu_moe: Option<u32>,
     /// Vision projector (chat only).
     pub mmproj: Option<&'a Path>,
+    /// No discrete GPU: run on the CPU (see [`server_args`]).
+    pub cpu_only: bool,
 }
 
 /// Prompt cache limit of the chat server in MiB (`--cache-ram`).
@@ -140,12 +146,23 @@ pub(crate) fn server_args(s: &ArgSpec) -> Vec<OsString> {
         "--api-key",
         s.api_key,
     ]);
-    push(&["--no-webui", "-c", &ctx, "-ngl", "auto", "--parallel", "1"]);
+    // Without a discrete GPU, `-ngl auto` would offload to an integrated GPU, which
+    // WP5 measured 2-3x slower than the CPU (UHD 630: 7 vs 15 tok/s on Gemma 4 E2B).
+    // On the CPU an f16 KV cache processes prompts 45-75 % faster than q8_0.
+    let ngl = if s.cpu_only { "0" } else { "auto" };
+    push(&["--no-webui", "-c", &ctx, "-ngl", ngl, "--parallel", "1"]);
+    if s.cpu_only {
+        push(&["--device", "none"]);
+    }
     let fa = if s.flash_attn { "on" } else { "off" };
     match s.role {
         Role::Chat => {
-            // Quantised V cache needs flash attention: f16 without it.
-            let kv = if s.flash_attn { "q8_0" } else { "f16" };
+            // Quantised V cache needs flash attention: f16 without it (and on the CPU).
+            let kv = if s.flash_attn && !s.cpu_only {
+                "q8_0"
+            } else {
+                "f16"
+            };
             push(&["--jinja", "--flash-attn", fa]);
             push(&["--cache-type-k", kv, "--cache-type-v", kv]);
             // The server keeps old prompts' caches in RAM, up to 8 GiB by default; for
@@ -516,6 +533,7 @@ impl LlamaEngine {
         };
         let port = free_port().map_err(fail)?;
         let key = random_key().map_err(fail)?;
+        let cpu_only = super::catalog::discrete_vram_mib(&self.devices().await) == 0;
         let args = server_args(&ArgSpec {
             model,
             port,
@@ -525,6 +543,7 @@ impl LlamaEngine {
             role,
             n_cpu_moe: None,
             mmproj: mmproj.as_deref(),
+            cpu_only,
         });
         let mut cmd = Command::new(exe);
         cmd.args(&args)
@@ -852,6 +871,7 @@ mod unit {
             role,
             n_cpu_moe: None,
             mmproj: None,
+            cpu_only: false,
         }))
     }
 
@@ -881,6 +901,27 @@ mod unit {
     }
 
     #[test]
+    fn cpu_only_skips_gpus_and_uses_f16_cache() {
+        let a = strings(&server_args(&ArgSpec {
+            model: Path::new("m.gguf"),
+            port: 1,
+            api_key: "k",
+            ctx: 8192,
+            flash_attn: true,
+            role: Role::Chat,
+            n_cpu_moe: None,
+            mmproj: None,
+            cpu_only: true,
+        }));
+        assert_eq!(val(&a, "-ngl"), Some("0"));
+        assert_eq!(val(&a, "--device"), Some("none"));
+        assert_eq!(val(&a, "--flash-attn"), Some("on"));
+        assert_eq!(val(&a, "--cache-type-k"), Some("f16"));
+        assert_eq!(val(&a, "--cache-type-v"), Some("f16"));
+        assert!(!spec(Role::Chat, true).contains(&"--device".into()));
+    }
+
+    #[test]
     fn fa_off_uses_f16_cache() {
         let a = spec(Role::Chat, false);
         assert_eq!(val(&a, "--flash-attn"), Some("off"));
@@ -904,6 +945,7 @@ mod unit {
             role: Role::Chat,
             n_cpu_moe: Some(20),
             mmproj: Some(Path::new(r"C:\m\mmproj-m.gguf")),
+            cpu_only: false,
         }));
         assert_eq!(val(&a, "--n-cpu-moe"), Some("20"));
         assert_eq!(val(&a, "--mmproj"), Some(r"C:\m\mmproj-m.gguf"));
