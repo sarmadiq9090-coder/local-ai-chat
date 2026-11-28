@@ -1,5 +1,6 @@
 //! The neutral local-engine API (Lemon 3.0): status, models, catalog, pull,
-//! delete, chat and unload for the bundled llama-server or the user's Ollama.
+//! delete, chat and unload for the bundled llama-server or the user's Ollama,
+//! and (portable build only) the first-run download of the engine itself.
 //! The backend is the request's `engine` field/query, else the `engine`
 //! setting. See `docs/API.md`.
 
@@ -27,8 +28,11 @@ use crate::error::{ApiError, ApiResult};
 use crate::server::AppState;
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/engine/status", get(status))
+    let r = Router::new();
+    // The Store package ships the engine: no download route there.
+    #[cfg(not(feature = "store"))]
+    let r = r.route("/engine/install", post(install_engine));
+    r.route("/engine/status", get(status))
         .route("/engine/models", get(models))
         .route("/engine/catalog", get(catalog_list))
         .route("/engine/pull", post(pull))
@@ -122,7 +126,131 @@ async fn status(State(s): State<AppState>) -> ApiResult<Json<Value>> {
         "ollama": ollama,
         "devices": s.engines.llama.devices().await,
         "ram": devices::ram(),
+        "engine_download": engine_download(&s, llama.available),
     })))
+}
+
+/// `{size, partial, busy}` while the engine can be downloaded (portable
+/// build, no engine yet), else null.
+#[cfg(not(feature = "store"))]
+fn engine_download(s: &AppState, available: bool) -> Value {
+    use crate::engine::install;
+    let Ok(pin) = install::current() else {
+        return Value::Null;
+    };
+    if available {
+        return Value::Null;
+    }
+    let part = download::part_path(&install_work_dir(s).join(pin.zip_name()));
+    json!({
+        "size": pin.size,
+        "partial": std::fs::metadata(part).map_or(0, |m| m.len()),
+        "busy": INSTALLING.load(std::sync::atomic::Ordering::SeqCst),
+    })
+}
+
+#[cfg(feature = "store")]
+fn engine_download(_: &AppState, _: bool) -> Value {
+    Value::Null
+}
+
+// ---------- engine download (portable build) ----------
+
+#[cfg(not(feature = "store"))]
+static INSTALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `%LOCALAPPDATA%\LocalAiChat` (the models folder's parent).
+#[cfg(not(feature = "store"))]
+fn local_dir(s: &AppState) -> std::path::PathBuf {
+    s.paths
+        .models_dir
+        .parent()
+        .map_or_else(|| s.paths.data_dir.clone(), std::path::Path::to_path_buf)
+}
+
+/// Where the zip waits (and resumes) while it downloads.
+#[cfg(not(feature = "store"))]
+fn install_work_dir(s: &AppState) -> std::path::PathBuf {
+    local_dir(s).join("engine-download")
+}
+
+/// NDJSON progress: `{"status":"downloading",completed,total}`, `verifying`,
+/// `extracting`, then `{"status":"success"}` or `{"error","code"}`. Closing
+/// the response pauses (the partial zip is kept for a resume). On success
+/// the bundled engine becomes the active backend.
+#[cfg(not(feature = "store"))]
+async fn install_engine(State(s): State<AppState>) -> ApiResult<Response> {
+    use std::sync::atomic::Ordering;
+
+    use crate::engine::install::{self, Stage};
+
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            INSTALLING.store(false, Ordering::SeqCst);
+        }
+    }
+
+    let pin = install::current()
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "already downloading").with_code("busy"));
+    }
+    let done = Done;
+    let (tx, rx) = mpsc::channel::<Value>(64);
+    tokio::spawn(async move {
+        let _done = done;
+        if !s.engines.llama.server_exe().is_file() {
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(std::path::Path::to_path_buf))
+                .unwrap_or_default();
+            let target = install::target_dir(&exe_dir, &local_dir(&s));
+            let mut last = Instant::now() - Duration::from_secs(1);
+            let progress = |st: Stage| {
+                let line = match st {
+                    Stage::Downloading { done, total } => {
+                        if last.elapsed() < Duration::from_millis(250) {
+                            return;
+                        }
+                        last = Instant::now();
+                        json!({ "status": "downloading", "completed": done, "total": total })
+                    }
+                    Stage::Verifying => json!({ "status": "verifying" }),
+                    Stage::Extracting => json!({ "status": "extracting" }),
+                };
+                let _ = tx.try_send(line);
+            };
+            let http = s.ollama.http().clone();
+            let work = install_work_dir(&s);
+            let r = install::install(&http, &pin, &pin.url, &work, &target, progress, tx.closed())
+                .await;
+            match r {
+                Ok(()) => s.engines.llama.set_engine_dir(target),
+                Err(DlError::Canceled) => return,
+                Err(e) => {
+                    eprintln!("engine download: {e}");
+                    let _ = tx
+                        .send(json!({ "error": e.to_string(), "code": e.code() }))
+                        .await;
+                    return;
+                }
+            }
+        }
+        // Switch to the bundled engine (it was Ollama while the engine was missing).
+        {
+            let mut cur = s.settings.write().await;
+            let mut new = cur.clone();
+            new.engine = "llama".into();
+            new.engine_unsaved = false;
+            if let Err(e) = new.save(&s.paths.settings_file) {
+                eprintln!("engine download: settings not saved: {e:#}");
+            }
+            *cur = new;
+        }
+        let _ = tx.send(json!({ "status": "success" })).await;
+    });
+    Ok(ndjson(rx))
 }
 
 // ---------- models ----------
@@ -431,6 +559,96 @@ async fn unload(State(s): State<AppState>, Query(q): Query<Pick>) -> ApiResult<J
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// This router on a local port with a fresh state in a temp folder (no
+    /// engine, Ollama pointed at a closed port). Returns the base URL.
+    async fn serve() -> (String, std::path::PathBuf) {
+        use std::sync::Arc;
+
+        use crate::config::{Paths, Settings};
+        use crate::engine::Engines;
+        use crate::engine::llama::{LlamaConfig, LlamaEngine};
+        use crate::engine::ollama::{Ollama, OllamaEngine};
+
+        let dir = std::env::temp_dir().join(format!("lemon-rt-{}", uuid::Uuid::new_v4()));
+        let paths = Paths {
+            conversations_dir: dir.join("conversations"),
+            assistants_dir: dir.join("assistants"),
+            settings_file: dir.join("settings.json"),
+            webview_dir: dir.join("local").join("webview"),
+            models_dir: dir.join("local").join("models"),
+            export_dir: dir.join("exports"),
+            data_dir: dir.clone(),
+        };
+        let settings = Arc::new(tokio::sync::RwLock::new(Settings {
+            ollama_url: "http://127.0.0.1:9".into(),
+            ..Settings::default()
+        }));
+        let ollama = Ollama::new();
+        let cfg = LlamaConfig {
+            engine_dir: dir.join("engine"),
+            model_dirs: vec![(ModelSource::User, paths.models_dir.clone())],
+            state_file: dir.join("engine.json"),
+            log_file: dir.join("engine.log"),
+        };
+        let state = AppState {
+            store: crate::storage::ConversationStore::new(&paths.conversations_dir),
+            assistants: crate::assistants::AssistantStore::new(paths.assistants_dir.clone()),
+            engines: Engines {
+                llama: LlamaEngine::new(cfg, settings.clone(), ollama.http().clone()),
+                ollama: OllamaEngine::new(ollama.clone(), settings.clone()),
+            },
+            settings,
+            ollama,
+            system: Arc::new(tokio::sync::OnceCell::new()),
+            paths,
+        };
+        let app = router().with_state(state);
+        let l = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        (base, dir)
+    }
+
+    /// The portable build offers the engine download while the engine is
+    /// missing; the Store build has neither the offer nor the route.
+    #[tokio::test]
+    async fn engine_download_only_outside_the_store_build() {
+        let (base, dir) = serve().await;
+        let http = reqwest::Client::new();
+        let st: Value = http
+            .get(format!("{base}/engine/status"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        #[cfg(not(feature = "store"))]
+        {
+            let pin = crate::engine::install::current().unwrap();
+            assert_eq!(st["engine_download"]["size"], json!(pin.size), "{st}");
+            assert_eq!(st["engine_download"]["partial"], json!(0));
+            assert_eq!(st["llama"]["available"], json!(false));
+        }
+        #[cfg(feature = "store")]
+        {
+            assert!(st["engine_download"].is_null(), "{st}");
+            let r = http
+                .post(format!("{base}/engine/install"))
+                .send()
+                .await
+                .unwrap();
+            assert!(
+                matches!(r.status().as_u16(), 404 | 405),
+                "store build answered {}",
+                r.status()
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn error_codes() {

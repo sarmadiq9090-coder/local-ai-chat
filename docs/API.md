@@ -294,7 +294,8 @@ downloads: `disk_full`, `checksum`, `network`, `io`, `busy` (409: already downlo
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/api/app/engine/status` | – | `{ engine: "llama" \| "ollama", store_mode: bool, llama: EngineStatus, ollama: EngineStatus, devices: Device[], ram: Ram \| null }` |
+| GET | `/api/app/engine/status` | – | `{ engine: "llama" \| "ollama", store_mode: bool, llama: EngineStatus, ollama: EngineStatus, devices: Device[], ram: Ram \| null, engine_download: { size, partial, busy } \| null }` — `engine_download` is set while the portable build has no engine (see below) |
+| POST | `/api/app/engine/install` | – | Portable build only (no route in the Store build). NDJSON: `{ status: "downloading", completed, total }` … `{ status: "verifying" }` … `{ status: "extracting" }` … `{ status: "success" }` or a final `{ error, code }` (download codes; `busy` 409). Closing the response pauses (the partial zip is resumed next time). On success the bundled engine becomes the `engine` setting |
 | GET | `/api/app/engine/models` | `?engine=` | `{ engine, models: EngineModel[] }` — llama: GGUF files in `<exe dir>\models\starter\` (`source: "starter"`, read-only) and `%LOCALAPPDATA%\LocalAiChat\models\` (`"user"`); ollama: `/api/tags` |
 | GET | `/api/app/engine/catalog` | – | `Catalog` — the pinned models (`src/engine/catalog.rs`) with install state and the pick for this PC |
 | POST | `/api/app/engine/pull` | `{ id }` (catalog id) or `{ engine: "ollama", model }` (Ollama tag; refused in Store mode) | NDJSON. Catalog: `{ status: "downloading", completed, total }` … `{ status: "verifying" }` … `{ status: "success", model }` or a final `{ error, code }`. Ollama: Ollama's own `{ status, total?, completed? }` lines. Closing the response stops the download (a catalog `.part` file is kept and resumed next time) |
@@ -354,6 +355,16 @@ Downloads (`src/engine/download.rs`): `https://huggingface.co/<repo>/resolve/<re
 and SHA-256 must match the pinned values before the file is renamed into place (a mismatch deletes the
 part). `tools/check_catalog.py` re-checks the pins against the HF API weekly (`.github/workflows/catalog.yml`).
 `catalog::STORE_MODE` (a const until WP9 adds the `store` feature) limits downloads to catalog entries.
+
+Engine download (`src/engine/install.rs`, portable build only): the release ships only the exe, so a portable
+or 2.x-updated install has no `engine\` folder. The pin (`engine/PIN.toml`, embedded at build time, never fetched)
+names one zip per arch: the Vulkan build, which also carries the CPU backends. It is downloaded to
+`%LOCALAPPDATA%\LocalAiChat\engine-download\` with the same resume, free-space and SHA-256 checks as models, then
+only the flat file names in `ship` are extracted (CRC-32 and size checked; entries with a path or `..` are never
+written) into `<exe dir>\engine\` when that folder is writable, else `%LOCALAPPDATA%\LocalAiChat\engine\`.
+
+One chat instance (llama): a request for another model waits until every running stream on the current model has
+ended, then switches; a running stream is never cut.
 
 Ollama backend: chat uses Ollama's native `/api/chat` so `num_ctx` applies per request (its OpenAI-style
 `/v1` API has no per-request context length); embeddings use `/v1/embeddings`.
