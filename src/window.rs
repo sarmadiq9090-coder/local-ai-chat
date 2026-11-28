@@ -180,9 +180,40 @@ pub(crate) fn is_report_mailto(url: &str) -> bool {
 
 pub(crate) fn open_external(url: &str) {
     if let Some(url) = external_target(url) {
-        let _ = std::process::Command::new("explorer").arg(url).spawn();
+        shell_open(&url);
     }
 }
+
+/// Opens an already validated target with the shell's `open` verb. Never starts a program
+/// by name: a bare `explorer` looks in the app's own folder first, so a planted
+/// `explorer.exe` next to a portable Lemon would run instead of Windows' one.
+#[cfg(windows)]
+fn shell_open(target: &str) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &str| {
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    let (verb, file) = (wide("open"), wide(target));
+    // SAFETY: both strings are NUL-terminated and outlive the call; the rest are null.
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn shell_open(_target: &str) {}
 
 /// What may leave the app for the default browser / mail client: a parsed
 /// http(s) URL with a host and no user name or password, or exactly the support
@@ -207,6 +238,15 @@ pub(crate) fn external_target(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{external_target, is_app_url};
+
+    /// A link must never be opened by starting a program found by name (planted-exe search order).
+    #[test]
+    fn links_are_opened_through_the_shell_not_a_program_by_name() {
+        let src = include_str!("window.rs");
+        let code = src.split("#[cfg(test)]").next().unwrap();
+        assert!(!code.contains("Command::new"), "window.rs spawns a program");
+        assert!(code.contains("ShellExecuteW"));
+    }
 
     #[test]
     fn only_web_links_and_the_support_address_open_outside() {
@@ -260,6 +300,8 @@ mod tests {
             "{base}&body=Hello%0AModel%3A%20x%2C%20y%D8%A7"
         )));
         assert!(ok(&format!("{base}&body=")));
+        // RFC 6068: line breaks in the body are CRLF, percent-encoded.
+        assert!(ok(&format!("{base}&body=a%0D%0Ab%0D%0A%0D%0Ac")));
         assert_eq!(
             super::external_target(&format!("{base}&body=a%20b")).as_deref(),
             Some(format!("{base}&body=a%20b").as_str())
