@@ -82,6 +82,8 @@ TOOLS = [
 SEED = 42
 TEMPERATURE = 0.7  # Lemon's default (src/config.rs)
 THINK = False  # Lemon's default (settings.think = false); --think turns it on
+SYSTEM = None  # --system: replaces Lemon's default chat prompt ("" = no system prompt)
+SAMPLER = {}  # --sampler: extra sampling fields (top_k, top_p, min_p, repeat_penalty...)
 
 
 # ------------------------------------------------------------------ text helpers
@@ -287,13 +289,13 @@ def load_set():
 
 
 def messages_for(item):
-    sys_prompt = DEFAULT_PROMPT_AR
+    sys_prompt = DEFAULT_PROMPT_AR if SYSTEM is None else SYSTEM
     if item["system"] == "grounded":
         src = "\n\n".join(f"[المصدر {i + 1}: {name}]\n{text}" for i, (name, text) in enumerate(item["sources"]))
         sys_prompt = f"## قواعد الإجابة\n{STRICT_RULES}\n\n## المصادر\n{src}\n\n{REPLY_AR}"
     elif item["system"] == "tools":
-        sys_prompt = DEFAULT_PROMPT_AR + "\n" + TOOLS_LINE
-    msgs = [{"role": "system", "content": sys_prompt}]
+        sys_prompt = (sys_prompt + "\n" + TOOLS_LINE).strip()
+    msgs = [{"role": "system", "content": sys_prompt}] if sys_prompt else []
     if "messages" in item:
         msgs += item["messages"]
     else:
@@ -331,7 +333,7 @@ def lemon_args(model, port, key, ctx, cpu, n_cpu_moe, extra=()):
     """Same as src/engine/llama.rs server_args (Role::Chat, flash attention on)."""
     a = ["--host", "127.0.0.1", "--port", str(port), "--api-key", key,
          "--no-webui", "-c", str(ctx), "-ngl", "0" if cpu else "auto", "--parallel", "1",
-         "--jinja", "--flash-attn", "on", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0"]
+         "--jinja", "--flash-attn", "on", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0", "--cache-ram", "1024"]
     if n_cpu_moe:
         a += ["--n-cpu-moe", str(n_cpu_moe)]
     if cpu:
@@ -440,6 +442,7 @@ def request_body(label, msgs, max_tokens, tools=None, cache_prompt=True):
     body["chat_template_kwargs"] = {"enable_thinking": THINK}
     if tools:
         body["tools"] = tools
+    body.update(SAMPLER)
     return body
 
 
@@ -472,8 +475,12 @@ def one(srv, label, msgs, max_tokens, tools=None, cache_prompt=True):
 
 
 def cmd_run(a):
-    global THINK, TEMPERATURE
+    global THINK, TEMPERATURE, SYSTEM, SAMPLER
     THINK = a.think
+    if a.system is not None:
+        SYSTEM = a.system
+    if a.sampler:
+        SAMPLER = json.loads(a.sampler)
     if a.temperature is not None:
         TEMPERATURE = a.temperature
     day = a.date or dt.date.today().isoformat()
@@ -497,6 +504,9 @@ def cmd_run(a):
             print(f"[{a.label}] {k}/{len(items)} {it['id']} s={rec['auto']['score']} "
                   f"{rec.get('gen_tps', '-')} tok/s {'; '.join(rec['auto']['notes'])[:100]}", flush=True)
         speed = {}
+        if not a.no_speed:
+            # Warm-up (page the mmap'd weights in, compile shaders) so the probes measure steady state.
+            one(srv, a.label, speed_prompt(256), 32, cache_prompt=False)
         # "8k" probe: 8192 tokens, or as close as the tier context allows.
         for target in ([] if a.no_speed else [2048, min(8192, a.ctx - 1024)]):
             r = one(srv, a.label, speed_prompt(target), 128, cache_prompt=False)
@@ -507,7 +517,7 @@ def cmd_run(a):
         srv.stop()
         v = vram.stop()
     res = {"label": a.label, "model": os.path.basename(a.model), "ctx": a.ctx, "cpu": a.cpu, "n_cpu_moe": a.n_cpu_moe,
-           "engine_args": srv.args[6:-2], "load_s": srv.load_s, "seed": SEED, "temperature": TEMPERATURE, "think": THINK,
+           "engine_args": srv.args[6:-2], "load_s": srv.load_s, "seed": SEED, "temperature": TEMPERATURE, "think": THINK, "system": SYSTEM, "sampler": SAMPLER,
            "set_version": json.loads(open(SET, encoding="utf-8").readline())["version"],
            "vram": v, "ram_peak_ws_mib": peak_ws, "ram_peak_commit_mib": peak_commit,
            "speed": speed, "items": recs, "date": day}
@@ -599,15 +609,16 @@ def cmd_summary(a):
             continue
         g = aggregate(res, items)
         c = g["cats"]
-        rows.append(f"| {res['label']} | **{g['mean']}** | " + " | ".join(str(c[k]) for k in CATS) +
+        judged = len(manual().get(res["label"], {}))
+        rows.append(f"| {res['label']} | **{g['mean']}** | {judged} | " + " | ".join(str(c[k]) for k in CATS) +
                     f" | {g['purity_ok']} ({g['cjk_items']} CJK) | {g['cut_off']} | {g['tool_acc']} / {g['tool_valid']} | {g['gen_tps_med']} | {g['ttft_med_ms']} | {v.get('used_mib', '-')} | {res.get('ram_peak_ws_mib', '-')} |")
     md = [f"# Lemon WP5 Arabic evaluation — {os.path.basename(os.path.abspath(a.dir))}", "",
           f"Set `tests/eval/arabic-120.jsonl` (120 items), seed {SEED}, temperature {TEMPERATURE}, thinking off, Lemon's chat args "
           "(Vulkan llama-server b12823, flash attention, KV q8_0, tier context). Scores 0–3 (auto checks, overridden by the judge in "
           "`tests/eval/manual-scores.json`).", "",
           "## Quality", "",
-          "| model | mean | " + " | ".join(CATS) + " | purity ok | cut off | tool acc / valid JSON | tok/s (median) | TTFT ms (median) | VRAM MiB | RAM peak MiB |",
-          "|" + "---|" * (len(CATS) + 9), *rows, "",
+          "| model | mean | judge overrides | " + " | ".join(CATS) + " | purity ok | cut off | tool acc / valid JSON | tok/s (median) | TTFT ms (median) | VRAM MiB | RAM peak MiB |",
+          "|" + "---|" * (len(CATS) + 10), *rows, "",
           "## Speed (`timings`: prompt tok/s / gen tok/s / TTFT ms)", "",
           "| run | ctx | device | load s | 2k prompt | 8k prompt | VRAM MiB | RAM peak MiB |", "|---|---|---|---|---|---|---|---|", *speed_rows, ""]
     with open(os.path.join(a.dir, "SUMMARY.md"), "w", encoding="utf-8", newline="\n") as f:
@@ -630,6 +641,8 @@ def main():
     r.add_argument("--speed-only", action="store_true")
     r.add_argument("--no-speed", action="store_true")
     r.add_argument("--temperature", type=float, help=f"default {TEMPERATURE} (Lemon's default)")
+    r.add_argument("--system", help="chat system prompt instead of Lemon's default (empty = none)")
+    r.add_argument("--sampler", help="JSON merged into each request, e.g. {\"top_k\": 64}")
     r.add_argument("--think", action="store_true", help="thinking on (max_tokens x4)")
     r.add_argument("--date")
     r.add_argument("--log-dir")
