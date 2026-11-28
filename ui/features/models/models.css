@@ -99,6 +99,7 @@
 .licence-link { color: var(--accent); text-decoration: none; margin-inline-start: 8px; }
 .licence-link:hover { text-decoration: underline; }
 .suggest-facts .licence-link { margin-inline-start: 0; }
+.model-meta .licence-link { margin-inline-start: 0; margin-left: 10px; } /* own dir inside the LTR meta line */
 .catalog { display: flex; flex-direction: column; gap: 8px; }
 .small-note { margin: 0; font-size: 12px; }
 .dl-box { display: flex; flex-direction: column; gap: 4px; }
