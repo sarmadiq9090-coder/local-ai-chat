@@ -319,7 +319,7 @@ type Catalog = {
   store_mode: boolean;         // Store build: catalog downloads only
   entries: (CatalogEntry & { total_size: number; installed: boolean; source: "starter" | "user" | null;
             partial: number /* bytes of an interrupted download (.part) */; downloading: boolean })[];
-  recommended: { tier: "4" | "8" | "16" | "32"; id: string; ctx: number }; // provisional until WP5
+  recommended: { tier: "4" | "8" | "16" | "32"; id: string; ctx: number }; // WP5 tiers (catalog::recommend)
   hardware: { ram_bytes: number | null; vram_mib: number /* largest discrete GPU; 0 = none */; gpu: string | null };
   starter: string | null;      // file name of a model shipped in <exe dir>\models\starter\, if any
 };
@@ -329,6 +329,7 @@ type CatalogEntry = {
   model: { file: string; size: number; sha256: string };
   mmproj: { file: string; size: number; sha256: string } | null; // saved as `mmproj-<model file>`
   params: string; moe: boolean; thinking: boolean; ctx: number; starter: boolean;
+  tools: boolean;              // tool calls reliable enough for the experimental Kiwi tools (WP5)
   arabic: "good" | "ok" | "weak"; licence: string; licence_url: string; desc: { ar: string; en: string };
 };
 type ChatEvent =
