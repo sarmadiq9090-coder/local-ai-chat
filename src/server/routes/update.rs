@@ -211,7 +211,12 @@ mod tests {
     /// The one-time notice survives any number of reads until it is acknowledged.
     #[tokio::test]
     async fn update_notice_is_read_only_until_acknowledged() {
-        let local = || Query(CheckQuery { local: Some("1".into()), ..Default::default() });
+        let local = || {
+            Query(CheckQuery {
+                local: Some("1".into()),
+                ..Default::default()
+            })
+        };
         update::set_just_updated_for_test(Some("9.9.9"));
         for _ in 0..3 {
             let r = check(local()).await;

@@ -164,6 +164,7 @@ mod tests {
         let held = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
+            .truncate(true)
             .share_mode(0)
             .open(dir.join("Cookies"))
             .unwrap();

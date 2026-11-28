@@ -62,6 +62,8 @@ Statically linked into `local-ai-chat.exe`.
 | tokio | 1.54.1 | MIT |
 | unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | uuid | 1.29.0 | Apache-2.0 OR MIT |
+| webview2-com (Windows only) | 0.39.1 | MIT |
+| windows-core (Windows only) | 0.62.2 | MIT OR Apache-2.0 |
 | windows-sys (Windows only) | 0.61.2 | MIT OR Apache-2.0 |
 | winresource (build-time only, not shipped) | 0.1.34 | MIT |
 | wry | 0.57.1 | Apache-2.0 OR MIT |

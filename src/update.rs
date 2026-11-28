@@ -729,7 +729,10 @@ pub fn peek_just_updated() -> Option<String> {
 
 /// Forget the notice (`POST /update/ack`, after the UI showed it).
 pub fn ack_just_updated() {
-    JUST_UPDATED.lock().unwrap_or_else(|e| e.into_inner()).take();
+    JUST_UPDATED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
 }
 
 #[cfg(test)]
