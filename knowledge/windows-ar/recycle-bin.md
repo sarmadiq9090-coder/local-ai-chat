@@ -5,7 +5,8 @@ topic: storage
 applies_to: [win11-24h2, win11-25h2, win10-22h2]
 aliases: [سلة المحذوفات, استرجاع ملف محذوف, الملف راح, ملف حذفته بالغلط, recycle bin]
 last_checked: 2026-11-28
-unverified: true
+unverified: false
+checked_against: [https://support.microsoft.com/en-au/windows/recover-lost-files-on-windows-10-61f5b28a-f5b8-3cc2-0f8e-a63cb4e1d4c4]
 source: original
 licence: MIT
 ---

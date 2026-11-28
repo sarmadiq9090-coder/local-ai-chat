@@ -5,7 +5,8 @@ topic: storage
 applies_to: [win11-24h2, win11-25h2, win10-22h2]
 aliases: [الفلاشة لا تظهر, usb لا يعمل, الفلاشة ميتة, الهارد الخارجي لا يظهر, usb not recognized]
 last_checked: 2026-11-28
-unverified: true
+unverified: false
+checked_against: [https://learn.microsoft.com/en-us/windows-server/storage/disk-management/change-a-drive-letter, https://learn.microsoft.com/en-us/windows-server/storage/disk-management/initialize-new-disks]
 source: original
 licence: MIT
 ---

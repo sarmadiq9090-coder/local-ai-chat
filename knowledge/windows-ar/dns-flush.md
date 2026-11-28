@@ -5,10 +5,10 @@ topic: network
 applies_to: [win11-24h2, win11-25h2, win10-22h2]
 aliases: [مسح الدي ان اس, ipconfig, تفريغ ذاكرة الدومين, الموقع لا يفتح والباقي يفتح]
 last_checked: 2026-11-28
-unverified: true
+unverified: false
+checked_against: [https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/ipconfig]
 source: original
 licence: MIT
-checked_against: MicrosoftDocs/windowsserverdocs ipconfig.md (CC-BY-4.0), command syntax only
 ---
 # مسح ذاكرة DNS (للمستخدم المتقدم)
 

@@ -6,7 +6,8 @@ applies_to: [win11-24h2, win11-25h2, win10-22h2]
 settings_uri: ms-settings:network-airplanemode
 aliases: [وضع الطيران, الطائرة, الواي فاي لا يعمل وضع الطيران, airplane]
 last_checked: 2026-11-28
-unverified: true
+unverified: false
+checked_against: [https://support.microsoft.com/ar-sa/windows/9424a1f7-6a3b-65a6-4d78-7f07eee84d2c]
 source: original
 licence: MIT
 ---

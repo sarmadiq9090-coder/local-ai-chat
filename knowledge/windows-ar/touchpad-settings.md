@@ -6,7 +6,8 @@ applies_to: [win11-24h2, win11-25h2, win10-22h2]
 settings_uri: ms-settings:devices-touchpad
 aliases: [لوحة اللمس, تاتش باد, touchpad, الماوس في اللابتوب لا يعمل, تمرير بإصبعين]
 last_checked: 2026-11-28
-unverified: true
+unverified: false
+checked_against: [https://support.microsoft.com/en-us/windows/touchpad-gestures-for-windows-a9d28305-4818-a5df-4e2b-e5590f850741]
 source: original
 licence: MIT
 ---
