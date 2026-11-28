@@ -191,13 +191,18 @@ fn auto_picks_sources_by_kind_of_question() {
     use Source::*;
     assert_eq!(sources::route("TypeError: undefined is not a function"), [StackOverflow, Github]);
     assert_eq!(sources::route("ما معنى كلمة سراب"), [Wiktionary, Wikipedia]);
-    assert_eq!(sources::route("دراسة عن التعرف على الكلام العربي"), [Scholar, Wikipedia]);
+    assert_eq!(sources::route("دراسة عن التعرف على الكلام العربي"), [Scholar, OpenAccess, Wikipedia]);
     assert_eq!(sources::route("عاصمة العراق"), [Wikipedia, Wikidata]);
     // Whole words only: "capital" is not "api", "trust" is not "rust".
     assert_eq!(sources::route("What is the capital of France?"), [Wikipedia, Wikidata]);
     assert_eq!(sources::route("Can I trust the Gitlin report"), [Wikipedia, Wikidata]);
-    assert_eq!(sources::route("pip install fails on python 3.13"), [StackOverflow, Github]);
+    assert_eq!(sources::route("pip install fails on python 3.13"), [Packages, Github, StackOverflow]);
     assert_eq!(sources::route("c++ templates"), [StackOverflow, Github]);
+    assert_eq!(sources::route("آيات عن الصبر"), [Quran]);
+    assert_eq!(sources::route("سعر صرف الدولار"), [Currency, Wikipedia]);
+    assert_eq!(sources::route("best gguf for arabic"), [HuggingFace, Github]);
+    assert_eq!(sources::route("npm package for markdown"), [Packages, Github, StackOverflow]);
+    assert_eq!(sources::route("رواية عن بغداد"), [Books, Wikipedia]);
     assert_eq!(sources::word_of("ما معنى كلمة «سراب»؟"), "سراب");
     assert_eq!(sources::word_of("what does serendipity mean"), "serendipity");
     assert_eq!(sources::lang_of("بغداد"), "ar");
@@ -268,19 +273,60 @@ fn stack_exchange_search_and_answers() {
 }
 
 #[test]
-fn scholarly_openalex_and_arxiv() {
-    let o = parse(Kind::OpenAlex, Source::Scholar, &fx("openalex.json"));
-    assert_eq!(o[0].title, "Arabic Speech Recognition with Deep Learning: A Review");
-    assert_eq!(o[0].url, "https://doi.org/10.1007/978-3-030-21902-4_2");
-    assert!(o[0].meta.starts_with("2019"));
-    // The API's own notice text is never passed on.
-    assert!(o.iter().all(|h| !h.text.contains("api_key") && !h.title.contains("agent")));
+fn scholarly_crossref_arxiv_and_doaj() {
+    let o = parse(Kind::Crossref, Source::Scholar, &fx("crossref.json"));
+    assert_eq!(o[0].title, "Arabic Dialectical Speech Recognition in Mobile Communication Services");
+    assert_eq!(o[0].url, "https://doi.org/10.5772/6368");
+    assert!(o[0].meta.starts_with("2008"));
     let x = parse(Kind::Arxiv, Source::Scholar, &fx("arxiv.xml"));
     assert_eq!(x.len(), 2);
     assert!(x.iter().all(|h| h.url.starts_with("https://arxiv.org/abs/") && !h.title.is_empty()));
-    assert!(parse(Kind::OpenAlex, Source::Scholar, "not json").is_empty());
+    assert!(parse(Kind::Crossref, Source::Scholar, "not json").is_empty());
+    let d = parse(Kind::Doaj, Source::OpenAccess, &fx("doaj.json"));
+    assert_eq!(d.len(), 2);
+    assert!(d.iter().all(|h| h.url.starts_with("https://") && h.meta.contains("DOAJ")));
 }
 
+#[test]
+fn code_hosts_models_and_packages() {
+    let g = parse(Kind::GitlabProjects, Source::Gitlab, &fx("gitlab.json"));
+    assert_eq!((g[0].title.as_str(), g[0].url.as_str()), ("inkscape/inkscape", "https://gitlab.com/inkscape/inkscape"));
+    let m = parse(Kind::HfModels, Source::HuggingFace, &fx("hf_models.json"));
+    assert_eq!(m[0].url, "https://huggingface.co/argmaxinc/whisperkit-coreml");
+    assert!(m[0].meta.contains("licence mit"));
+    let d = parse(Kind::HfDatasets, Source::HuggingFace, &fx("hf_datasets.json"));
+    assert_eq!(d[0].url, "https://huggingface.co/datasets/MohamedRashad/arabic-books");
+    let n = parse(Kind::Npm, Source::Packages, &fx("npm.json"));
+    assert_eq!((n[0].title.as_str(), n[0].url.as_str()), ("markdown", "https://www.npmjs.com/package/markdown"));
+    assert!(n.iter().all(|h| !h.text.contains('@')), "no maintainer e-mails");
+    let p = parse(Kind::Pypi, Source::Packages, &fx("pypi.json"));
+    assert_eq!((p[0].title.as_str(), p[0].url.as_str()), ("requests", "https://pypi.org/project/requests/"));
+    assert_eq!(sources::package_name("pip install numpy fails"), Some("numpy".into()));
+    assert_eq!(sources::package_name("python requests library"), Some("requests".into()));
+    let q = Query { text: "pip install numpy".into(), lang: "en".into(), ..Default::default() };
+    assert_eq!(sources::requests(Source::Packages, &q)[1].url.as_str(), "https://pypi.org/pypi/numpy/json");
+}
+
+#[test]
+fn books_quran_and_rates() {
+    let b = parse(Kind::OpenLibrary, Source::Books, &fx("openlibrary.json"));
+    assert_eq!(b[0].url, "https://openlibrary.org/works/OL18712569W");
+    let s = parse(Kind::QuranSearch, Source::Quran, &fx("quran_search.json"));
+    assert_eq!(s[0].url, "https://quran.com/2/45");
+    assert!(!s[0].text.is_empty() && !s[0].text.ends_with('…'), "the whole verse");
+    let a = parse(Kind::QuranAyah, Source::Quran, &fx("quran_ayah.json"));
+    assert_eq!(a.len(), 1, "Arabic and translation in one hit");
+    assert!(a[0].text.contains("\n[Saheeh International] Allah - there is no deity except Him"));
+    assert_eq!(sources::verse_ref("آية الكرسي 2:255"), Some("2:255".into()));
+    assert_eq!(sources::verse_ref("2:999"), None);
+    assert_eq!(sources::quran_keyword("آيات عن الصبر"), "الصبر");
+    let r = parse(Kind::Rates, Source::Currency, &fx("frankfurter.json"));
+    assert!(r[0].text.contains("EUR 0.91266") && r[0].meta.contains("2026-11-27"));
+    assert_eq!(sources::currency_codes("كم سعر الدولار باليورو"), ["USD", "EUR"]);
+    assert_eq!(sources::currency_codes("usd to gbp"), ["USD", "GBP"]);
+    let q = Query { text: "usd to gbp".into(), lang: "en".into(), ..Default::default() };
+    assert_eq!(sources::requests(Source::Currency, &q)[0].url.as_str(), "https://api.frankfurter.dev/v1/latest?base=USD&symbols=GBP");
+}
 // ---------- research ranking ----------
 
 #[test]
@@ -394,4 +440,46 @@ fn every_source_has_ui_strings_and_settings_are_sanitized() {
     let st: crate::config::Settings =
         serde_json::from_value(json!({ "web_sources_off": ["github", "nope", "github", "scholar"] })).unwrap();
     assert_eq!(st.sanitized().web_sources_off, ["github", "scholar"]);
+}
+#[tokio::test]
+#[ignore]
+async fn live_gitlab() {
+    live(Source::Gitlab, "inkscape", "en").await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_huggingface() {
+    live(Source::HuggingFace, "whisper", "en").await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_packages() {
+    live(Source::Packages, "requests", "en").await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_books() {
+    live(Source::Books, "one thousand and one nights", "en").await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_openaccess() {
+    live(Source::OpenAccess, "arabic speech recognition", "en").await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_quran() {
+    live(Source::Quran, "الصبر", "ar").await;
+    live(Source::Quran, "2:255", "ar").await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_currency() {
+    live(Source::Currency, "USD EUR", "en").await;
 }

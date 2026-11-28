@@ -512,7 +512,7 @@ Settings: `memory_enabled` (default true; facts start empty), `web_search` (defa
 | DELETE | `/memory/{id}` | — | `{ok, removed: Fact}`; 404 `not_found` |
 | DELETE | `/memory` | — | `{ok, removed: n}` («امسح الكل») |
 | GET | `/memory/prompt` | — | `{block}`: the system prompt block (≤ 1,500 chars, newest facts first, framed as data; `""` when off or empty). The UI appends it to the system prompt |
-| GET | `/web/sources` | — | `{enabled, sources: [{name, group: "knowledge"\|"code"\|"science", on}]}` |
+| GET | `/web/sources` | — | `{enabled, sources: [{name, group: "knowledge"\|"code"\|"science"\|"arabic"\|"data", on}]}` |
 | POST | `/web/research/continue` | `{research_id, source?}` (the user's «أكمل البحث» / «ارجع إلى …» click) | `{ok, until: unix s \| null}` (`until` = when `source` is free again); allows exactly one more `research` round; 400 `web_off`, 404 `not_found` |
 
 Tools (with the Kiwi tools, sent only while their switch is on; `unknown_tool` otherwise):
@@ -521,12 +521,14 @@ Tools (with the Kiwi tools, sent only while their switch is on; `unknown_tool` o
 |---|---|---|
 | `remember` | `fact` (3–300 chars, one line; instruction-like text and links refused) | always, with the exact text |
 | `forget` | `id` | always, with the fact's text |
-| `web_search` | `query`, `query_en?`, `source?` (`auto`, `wikipedia`, `wiktionary`, `wikidata`, `github`, `stackoverflow`, `scholar`), `lang?`, `site?` | when file text or the memory is in the turn (exact query, query_en and hosts) |
+| `web_search` | `query`, `query_en?`, `source?` (`auto`, `wikipedia`, `wiktionary`, `wikidata`, `books`, `github`, `stackoverflow`, `gitlab`, `huggingface`, `packages`, `scholar`, `openaccess`, `quran`, `currency`), `lang?`, `site?` | when file text or the memory is in the turn (exact query, query_en and hosts) |
 | `fetch_url` | `url`: only a link from the user's last message or a result of this turn | same rule (exact URL) |
 | `research` | `question`, `question_en?`, `depth?` 1–3, `research_id?` (only after the user's button) | same rule; ≤ 25 requests and 90 s per round |
 
 Outbound hosts (from Rust, never the WebView): `ar/en.wikipedia.org`, `ar/en.wiktionary.org`, `www.wikidata.org`,
-`api.github.com`, `raw.githubusercontent.com`, `api.stackexchange.com`, `api.openalex.org`, `export.arxiv.org`, and
+`api.github.com`, `raw.githubusercontent.com`, `api.stackexchange.com`, `api.crossref.org`, `export.arxiv.org`, `gitlab.com`,
+`huggingface.co`, `registry.npmjs.org`, `pypi.org`, `openlibrary.org`, `doaj.org`, `api.alquran.cloud`, `api.frankfurter.dev`
+(terms checked per source; the ones left out are listed in `src/tools/web/sources.rs`), and
 for `fetch_url` the public host of a link the user gave or a search returned (public IPs only, robots.txt, ≤ 2 MB).
 User-Agent `Lemon (FastKiwi; https://fastkiwi.app)`. Results: `tool_result` events add `query`, `query_en`, `sources`,
 `results: [{title, url, source, agree?}]`, `url`, `title`, `fact`, `fact_id`, and for research `research_id, round,

@@ -60,9 +60,11 @@ pub fn is_web(t: Tool) -> bool {
 pub fn description(t: Tool) -> &'static str {
     match t {
         Tool::WebSearch => {
-            "Search the internet through free official sources (البحث في الإنترنت): Wikipedia, \
-             Wiktionary (word meanings), Wikidata, GitHub (repositories, issues), Stack Overflow \
-             and scholarly papers (OpenAlex, arXiv). `source` auto picks the best ones. For an \
+            "Search the internet through free official sources (البحث في الإنترنت): wikipedia, \
+             wiktionary (word meanings), wikidata, books (Open Library), github (repositories, \
+             issues), stackoverflow, gitlab, huggingface (AI models, datasets), packages (npm, \
+             PyPI), scholar (Crossref, arXiv), openaccess (DOAJ), quran (verses by word or 2:255) \
+             and currency (ECB exchange rates). `source` auto picks the best ones. For an \
              Arabic question also give `query_en` (the same search in English) for GitHub, Stack \
              Overflow and papers, then answer in the user's language. Cite the URL of every \
              result you use. Never put private details from files or memory in a query."

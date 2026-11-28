@@ -25,6 +25,17 @@ use super::{WebCfg, allow_links, api_get, cap_chars, fetch, link_key, mark_taint
 use crate::assistants::bm25;
 use crate::tools::{Ctx, Done, Tool, ToolError, ask_user, wrap_data};
 
+/// Sources later rounds add to the routed ones.
+const RESEARCH_MORE: [Source; 7] = [
+    Source::Wikipedia,
+    Source::Scholar,
+    Source::OpenAccess,
+    Source::StackOverflow,
+    Source::Github,
+    Source::Wikidata,
+    Source::Books,
+];
+
 pub const MAX_REQUESTS: usize = 25;
 pub const MAX_SECS: u64 = 90;
 /// Passages in one evidence pack.
@@ -134,14 +145,7 @@ fn store(st: State) {
 }
 
 fn host_of(s: Source) -> &'static str {
-    match s {
-        Source::Github => "api.github.com",
-        Source::StackOverflow => "api.stackexchange.com",
-        Source::Scholar => "api.openalex.org",
-        Source::Wikidata => "www.wikidata.org",
-        Source::Wiktionary => "en.wiktionary.org",
-        Source::Wikipedia => "en.wikipedia.org",
-    }
+    s.main_host()
 }
 
 fn unix_now() -> u64 {
@@ -227,7 +231,8 @@ pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Resu
             let on = |s: &Source| !c.sources_off.iter().any(|o| o == s.name());
             let routed = sources::route(&query.text);
             let mut unused: Vec<Source> = routed.iter().copied().filter(on).collect();
-            unused.extend(Source::ALL.into_iter().filter(|s| on(s) && !routed.contains(s)));
+            // Later rounds widen to the general sources (not Quran, rates or packages).
+            unused.extend(RESEARCH_MORE.into_iter().filter(|s| on(s) && !routed.contains(s)));
             let depth = args.get("depth").and_then(Value::as_u64).unwrap_or(1).clamp(1, 3) as usize;
             (
                 State {
