@@ -103,6 +103,9 @@ src/
                       download.rs (Range resume, free-space check, SHA-256 before rename)
   update.rs           auto-update from GitHub Releases (check, download + sha256 verify, exe swap)
   assistants/         custom assistants + knowledge base (RAG): extract, chunk, embed, index, types
+  online/             online mode: mod.rs (sites, per-site host allowlists, decide(), ONLINE_EMBED kill
+                      switch, Cmd channel to the window, events), host.rs (WebView2 child panes, profile
+                      switch on clear), tests.rs
   server/
     mod.rs            AppState + router assembly (/api/app, static UI)
     assets.rs         embedded ui/ files
@@ -111,6 +114,7 @@ src/
       mod.rs          merges one router per feature (one `mod` + one `.merge` line each)
       status.rs settings.rs conversations.rs export.rs system.rs assistants.rs update.rs
       engine.rs       /api/app/engine/{status,models,catalog,pull,delete,chat,unload} (llama or Ollama)
+      online.rs       /api/app/online{,/show,/bounds,/hide,/clear,/events} (online mode panes)
 engine/PIN.toml       pinned llama.cpp build (URLs, sizes, SHA-256, shipped files); fetched at build
                       time by tools/fetch_engine.py, never at run time
 tools/check_catalog.py read-only weekly check of the model catalog pins against the HF API
@@ -123,6 +127,7 @@ ui/
     index.js          the ONLY list of features (order = init order and Esc priority)
     chat/ sidebar/ models/ settings/ preview/ status/ exporter/ code/ assistants/ update/
     mode/ (on my device | online switch) firstrun/ (welcome dialog, export-chats note)
+    online/ (online panel: site tabs, notices, clear data; places the native panes)
                       each: <name>.js (default export = feature object), <name>.css, strings.js
   vendor/             highlight.min.js + license (do not edit)
 ```
@@ -166,6 +171,18 @@ New shared state goes on `AppState` in `server/mod.rs`; new settings fields go i
   use `t("key", {vars})` in JS and `data-i18n`, `data-i18n-title`, `data-i18n-placeholder` in markup.
 - Commit only your own files (`git add <paths>`, not `git add -A`) — others may have work in progress.
 - Behavior/visual changes outside your feature need explicit approval.
+
+## Online mode rules (council plan 2026-11-28, WP6)
+
+The online panes (`src/online`) are plain browsers for the user's own accounts. Never add to them:
+an initialization script, an IPC handler, a custom protocol, a changed user agent, `evaluate_script`,
+or anything that reads page content, cookies or forwards local chats (`tests.rs` checks `host.rs`).
+DevTools only in debug builds. Navigation stays inside each site's allowlist (`SITES` in
+`online/mod.rs`); other links and every pop-up open in the user's browser; `accounts.google.com`
+is refused with an explanation (Google blocks embedded sign-in; never spoof the user agent).
+Gemini always opens in the browser. Service names are text only: no logos or favicons in Lemon's
+UI. If Store certification objects, set `ONLINE_EMBED = false` (every site opens in the browser).
+To add a domain a sign-in flow needs, check it live first and add it to that site's `hosts` only.
 
 ## Arabic / RTL rules
 
