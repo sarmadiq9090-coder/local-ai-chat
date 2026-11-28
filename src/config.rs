@@ -113,6 +113,9 @@ pub struct Settings {
     /// Folders `read_file` may read without a card (added with the card's "allow
     /// this folder" or `POST /tools/folders`). At most 20; protected ones are dropped.
     pub kiwi_allowed_folders: Vec<String>,
+    /// Voice chat's speech-to-text model: "auto" (by hardware, `voice::auto_tier`,
+    /// default) or a speech catalog id. Unknown values become "auto".
+    pub voice_model: String,
     /// Not stored: true while settings.json holds no `language` (the first-run
     /// default is in use). GET /settings reports it so the UI can keep the language
     /// an existing user already had; any save stores `language` and clears it.
@@ -150,6 +153,7 @@ impl Default for Settings {
             instafind_path: String::new(),
             kiwi_pc_tools: false,
             kiwi_allowed_folders: Vec::new(),
+            voice_model: "auto".into(),
             language_unsaved: false,
             engine_unsaved: false,
         }
@@ -368,6 +372,9 @@ impl Settings {
             })
         });
         self.kiwi_allowed_folders.truncate(20);
+        if !crate::voice::is_model_setting(&self.voice_model) {
+            self.voice_model = "auto".into();
+        }
         // Keep the built-in prompt in the UI language; never touch a custom one.
         let (own, other) = if self.language == "en" {
             (DEFAULT_PROMPT_EN, DEFAULT_PROMPT_AR)

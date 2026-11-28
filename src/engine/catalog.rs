@@ -357,6 +357,61 @@ pub const CATALOG: &[CatalogEntry] = &[
             en: "A speech-to-text model for voice chat (runs on the CPU, offline). Not for chat.",
         },
     },
+    // Smaller speech tiers for PCs without a usable GPU (`crate::voice::auto_tier`).
+    // Measured on an i9-10900 CPU, 8 threads, 14.6 s of English: turbo 16 s,
+    // medium 7.8 s, small 1.9 s.
+    CatalogEntry {
+        id: "whisper-medium",
+        name: "Whisper medium",
+        kind: Kind::Speech,
+        repo: "ggerganov/whisper.cpp",
+        revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
+        model: CatalogFile {
+            file: "ggml-medium-q5_0.bin",
+            size: 539_212_467,
+            sha256: "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
+        },
+        mmproj: None,
+        params: "769M",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "ok",
+        licence: "MIT",
+        licence_url: MIT_WHISPER,
+        desc: Text {
+            ar: "تحويل الكلام إلى نص، أسرع بمرتين من «turbo» على المعالج؛ دقة العربية أقل قليلًا. لا يصلح للمحادثة.",
+            en: "Speech to text, twice as fast as turbo on the CPU; Arabic accuracy is a little lower. Not for chat.",
+        },
+    },
+    CatalogEntry {
+        id: "whisper-small",
+        name: "Whisper small",
+        kind: Kind::Speech,
+        repo: "ggerganov/whisper.cpp",
+        revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
+        model: CatalogFile {
+            file: "ggml-small-q8_0.bin",
+            size: 264_464_607,
+            sha256: "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f",
+        },
+        mmproj: None,
+        params: "244M",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "weak",
+        licence: "MIT",
+        licence_url: MIT_WHISPER,
+        desc: Text {
+            ar: "تحويل الكلام إلى نص للأجهزة الضعيفة: سريع جدًا، لكن دقة العربية أقل بوضوح. لا يصلح للمحادثة.",
+            en: "Speech to text for slower PCs: very fast, but Arabic accuracy is clearly lower. Not for chat.",
+        },
+    },
 ];
 
 pub fn by_id(id: &str) -> Option<&'static CatalogEntry> {
@@ -488,9 +543,16 @@ mod tests {
         );
         assert_eq!(by_file("qwen3.5-4b-q4_k_m.GGUF").unwrap().id, "qwen3.5-4b");
         assert_eq!(e.mmproj_name(), "mmproj-Qwen3.5-4B-Q4_K_M.gguf");
-        // Exactly one speech model (voice chat looks it up by kind).
-        let speech: Vec<_> = CATALOG.iter().filter(|e| e.kind == Kind::Speech).collect();
-        assert_eq!(speech.len(), 1);
+        // Speech tiers, best first (voice chat falls back in this order).
+        let speech: Vec<_> = CATALOG
+            .iter()
+            .filter(|e| e.kind == Kind::Speech)
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(
+            speech,
+            ["whisper-large-v3-turbo", "whisper-medium", "whisper-small"]
+        );
         assert_eq!(
             by_file("ggml-large-v3-turbo-q5_0.bin").unwrap().kind,
             Kind::Speech

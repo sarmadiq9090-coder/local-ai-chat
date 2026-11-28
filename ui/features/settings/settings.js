@@ -51,6 +51,7 @@ export const DEFAULT_SETTINGS = {
   instafind_path: "",      // user-picked bahth.exe (features/tools)
   kiwi_pc_tools: false,    // «التحكم بالملفات» (features/tools)
   kiwi_allowed_folders: [], // folders read without a card (features/tools)
+  voice_model: "auto",     // speech-to-text model: "auto" or a speech catalog id (features/voice)
 };
 
 const CTX_OPTIONS = [2048, 4096, 8192, 16384, 32768];
