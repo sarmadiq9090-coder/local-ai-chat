@@ -27,6 +27,7 @@ pub mod instafind;
 pub mod pc;
 pub mod readfile;
 pub mod reminder;
+pub mod screen;
 pub mod tafqit;
 pub mod write;
 
@@ -69,6 +70,12 @@ pub enum Tool {
     CreateXlsx,
     CreatePptx,
     TranslateFile,
+    Screenshot,
+    Click,
+    MoveMouse,
+    Scroll,
+    TypeText,
+    PressKeys,
 }
 
 impl Tool {
@@ -128,6 +135,12 @@ impl Tool {
             Tool::CreateXlsx => "create_xlsx",
             Tool::CreatePptx => "create_pptx",
             Tool::TranslateFile => "translate_file",
+            Tool::Screenshot => "screenshot",
+            Tool::Click => "click",
+            Tool::MoveMouse => "move_mouse",
+            Tool::Scroll => "scroll",
+            Tool::TypeText => "type_text",
+            Tool::PressKeys => "press_keys",
         }
     }
 
@@ -137,6 +150,7 @@ impl Tool {
             .chain(Tool::PC)
             .chain(docs::TOOLS)
             .chain(Tool::WRITE)
+            .chain(screen::TOOLS)
             .find(|t| t.name() == name)
     }
 
@@ -164,6 +178,7 @@ impl Tool {
             }
             t if docs::is_docs(t) => docs::description(t),
             t if t.is_write() => write::description(t),
+            t if screen::is_screen(t) => screen::description(t),
             t => pc::description(t),
         }
     }
@@ -217,6 +232,7 @@ impl Tool {
             }),
             t if docs::is_docs(t) => docs::schema(t),
             t if t.is_write() => write::schema(t),
+            t if screen::is_screen(t) => screen::schema(t),
             t => pc::schema(t),
         }
     }
@@ -698,9 +714,13 @@ pub async fn run_turn(
 ) -> anyhow::Result<()> {
     let mut trace: Vec<Value> = Vec::new();
     let mut last_done: Option<ChatEvent> = None;
-    for round in 0..=MAX_ROUNDS {
-        req.tools = (round < MAX_ROUNDS)
-            .then(|| docs::with_docs(turn_definitions(ctx.pc.is_some()), ctx.pc.is_some()));
+    let on_screen = screen::active(&ctx.conversation_id);
+    let max_rounds = if on_screen { screen::MAX_ROUNDS } else { MAX_ROUNDS };
+    for round in 0..=max_rounds {
+        req.tools = (round < max_rounds).then(|| {
+            let defs = docs::with_docs(turn_definitions(ctx.pc.is_some()), ctx.pc.is_some());
+            screen::with_screen(defs, on_screen)
+        });
         let mut stream = engine.chat_stream(req.clone()).await?;
         let mut text = String::new();
         let mut parts = CallParts::default();
@@ -717,7 +737,7 @@ pub async fn run_turn(
             }
         }
         let calls = parts.finish();
-        if calls.is_empty() || round == MAX_ROUNDS {
+        if calls.is_empty() || round == max_rounds {
             break;
         }
         let assistant = json!({
@@ -747,6 +767,15 @@ pub async fn run_turn(
             let msg = json!({ "role": "tool", "tool_call_id": call.id, "content": content });
             req.messages.push(msg.clone());
             trace.push(msg);
+        }
+        // A screenshot goes to the model as a user message after the round's tool
+        // messages (tool results are text); it is not kept in the trace.
+        if let Some(img) = screen::take_image_message(&ctx.conversation_id, &req.messages) {
+            screen::forget_old_images(&mut req.messages, screen::KEEP_IMAGES.saturating_sub(1));
+            req.messages.push(img);
+        }
+        if screen::stopped(&ctx.conversation_id) {
+            break;
         }
     }
     if !trace.is_empty() {
@@ -778,7 +807,9 @@ async fn execute_with(
     llm: Option<&write::Llm>,
 ) -> anyhow::Result<String> {
     let result = check(call).and_then(|(t, a)| {
-        if (t.is_pc() || docs::is_docs(t) || t.is_write()) && ctx.pc.is_none() {
+        if ((t.is_pc() || docs::is_docs(t) || t.is_write()) && ctx.pc.is_none())
+            || (screen::is_screen(t) && !screen::active(&ctx.conversation_id))
+        {
             Err(ToolError::new(
                 "unknown_tool",
                 format!("there is no tool named `{}`", call.name),
@@ -809,6 +840,7 @@ async fn execute_with(
             Some(p) => write::run(t, ctx, p, llm, &args).await,
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),
         },
+        t if screen::is_screen(t) => screen::run(t, ctx, &args).await,
         t => match &ctx.pc {
             Some(p) => pc::run(t, ctx, p, &args).await,
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),

@@ -90,6 +90,7 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
             st.kiwi_allowed_folders.clone(),
         )
     };
+    let screen_on = cfg!(windows) && s.settings.read().await.kiwi_screen_tools;
     if !enabled {
         return Err(
             ApiError::new(StatusCode::FORBIDDEN, "Kiwi tools are off").with_code("tools_off")
@@ -122,7 +123,28 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         .await
         .is_ok_and(|st| st.running && st.model.as_deref() == Some(req.model.as_str()));
     let now = reminder::LocalTime::now();
-    req.messages = tools::with_system_note(req.messages, &tools::system_note(&now, pc_on));
+    let mut note = tools::system_note(&now, pc_on);
+    if screen_on {
+        note.push(' ');
+        note.push_str(tools::screen::SYSTEM_NOTE);
+    }
+    req.messages = tools::with_system_note(req.messages, &note);
+    // Screen control for this turn; it ends when the turn's task ends (guard dropped).
+    #[cfg(windows)]
+    let screen_guard = screen_on.then(|| {
+        let vision = known.iter().any(|m| {
+            m.id == req.model
+                && m.capabilities
+                    .as_ref()
+                    .is_some_and(|c| c.iter().any(|c| c == "vision"))
+        });
+        tools::screen::begin(
+            &conversation_id,
+            vision,
+            tools::screen::windows_desktop(),
+            &s.paths.data_dir,
+        )
+    });
     let pc = if pc_on {
         let rules = pc_rules(&s);
         let journal = pc::journal::path_in(&s.paths.data_dir);
@@ -158,6 +180,8 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         pc,
     };
     tokio::spawn(async move {
+        #[cfg(windows)]
+        let _screen = screen_guard;
         if !loaded && tx.send(json!({ "type": "loading" })).await.is_err() {
             return;
         }

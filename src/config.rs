@@ -113,6 +113,9 @@ pub struct Settings {
     /// Folders `read_file` may read without a card (added with the card's "allow
     /// this folder" or `POST /tools/folders`). At most 20; protected ones are dropped.
     pub kiwi_allowed_folders: Vec<String>,
+    /// «التحكم بالشاشة (تجريبي)»: with `kiwi_tools`, also the screen tools (screenshot,
+    /// click, type, keys, scroll; `tools::screen`). Off by default.
+    pub kiwi_screen_tools: bool,
     /// Not stored: true while settings.json holds no `language` (the first-run
     /// default is in use). GET /settings reports it so the UI can keep the language
     /// an existing user already had; any save stores `language` and clears it.
@@ -150,6 +153,7 @@ impl Default for Settings {
             instafind_path: String::new(),
             kiwi_pc_tools: false,
             kiwi_allowed_folders: Vec::new(),
+            kiwi_screen_tools: false,
             language_unsaved: false,
             engine_unsaved: false,
         }

@@ -57,6 +57,7 @@ type Settings = {
   kiwi_pc_tools: boolean;    // «التحكم بالملفات»: with kiwi_tools, also the PC tools (default false)
   kiwi_allowed_folders: string[]; // folders read_file reads without a card (≤ 20; drive roots and
                              // protected folders are dropped on save)
+  kiwi_screen_tools: boolean; // «التحكم بالشاشة (تجريبي)»: with kiwi_tools, also the screen tools (default false)
 };
 // settings.json that can't be parsed is renamed to `settings.json.corrupt-<unix seconds>` (and
 // logged) before the defaults are used, so it is never silently overwritten.
@@ -497,6 +498,23 @@ character budget (`assistants::extract::pdf_pages`); a page that fails comes bac
 { type: "tool_trace", messages }                    // the assistant tool_calls + tool messages, sent back
                                                     // before the reply in later turns (`tool_messages`)
 ```
+
+**Screen tools «التحكم بالشاشة (تجريبي)»** (`kiwi_screen_tools`, Windows only; code `src/tools/screen/`).
+Added to `/tools/chat` when on: `screenshot`, `click(x, y, button?, double?)`, `move_mouse(x, y)`,
+`scroll(dx?, dy?, x?, y?)`, `type_text(text)`, `press_keys(keys)`; x/y are in the last screenshot's
+pixels. Up to 70 tool rounds per turn while on. The screenshot reaches the model as a **user message**
+`[{type:"text"},{type:"image_url",image_url:{url:"data:image/jpeg;base64,…"}}]` appended after the
+round's tool messages (only the newest keeps its image; none is in `tool_trace`). Cards:
+`{ type: "tool_confirm", name: "screen_control", tool, max_actions: 60, minutes: 10 }` (one grant per
+turn's task) and `{ name: "press_keys", keys, risky: true }` (Windows key, alt+f4, ctrl+shift+esc).
+Results: screenshot `{ width, height, bytes }`; actions `{ op: click|move|scroll|type|keys, x?, y?,
+chars?, keys?, undoable: false }`. Codes: `needs_vision` (no projector), `no_screenshot`, `outside`,
+`lemon_window`, `sensitive`, `forbidden_keys`, `user_takeover`, `stopped`, `busy`, `capture_failed`,
+`input_failed`. Journal: `<data dir>\screen-journal.jsonl` (typed text only as its length).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/screen/stop` | — | `{ ok, stopped }` — stops every screen task now (the stop banner; the native «⏹ إيقاف» window and Ctrl+Alt+S do the same) |
 
 ## Voice chat — `/api/app/voice/...`
 
