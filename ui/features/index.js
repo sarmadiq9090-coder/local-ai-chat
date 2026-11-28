@@ -31,6 +31,7 @@ import firstrun from "./firstrun/firstrun.js";
 import online from "./online/online.js";
 import tools from "./tools/tools.js";
 import report from "./report/report.js";
+import voice from "./voice/voice.js";
 
 export default [
   models,        // Esc 1: model dropdown
@@ -52,4 +53,5 @@ export default [
   online,
   tools,
   report,
+  voice,         // Esc: stop voice chat (after chat's "stop generation")
 ];

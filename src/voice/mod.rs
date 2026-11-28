@@ -4,7 +4,7 @@
 //! - The server is `<exe dir>\engine\whisper\whisper-server.exe` (pinned in
 //!   `engine/WHISPER_PIN.toml`, fetched at BUILD time by `tools/fetch_whisper.py`);
 //!   never downloaded at run time. Debug builds may point elsewhere with
-//!   `LEMON_WHISPER_DIR`.
+//!   `LEMON_WHISPER_DIR` and another model with `LEMON_WHISPER_MODEL`.
 //! - The model is the catalog's speech entry ([`Kind::Speech`]), downloaded from
 //!   «الموديلات» into the models folder like any other model.
 //! - CPU only (`-ng`; the GPU belongs to the chat model), half the logical cores
@@ -32,6 +32,8 @@ pub const PINNED_BUILD: &str = "b5907";
 pub const SERVER_EXE: &str = "whisper-server.exe";
 /// Debug builds only: use this folder instead of `<exe dir>\engine\whisper`.
 pub const DIR_ENV: &str = "LEMON_WHISPER_DIR";
+/// Debug builds only: use this model file (e.g. a small `ggml-base.bin` for tests).
+pub const MODEL_ENV: &str = "LEMON_WHISPER_MODEL";
 /// Stop the server after this long without a transcription (frees ~1 GB of RAM).
 const IDLE: Duration = Duration::from_secs(5 * 60);
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -101,6 +103,11 @@ pub fn speech_entry() -> &'static CatalogEntry {
 
 /// The downloaded speech model, if complete (a `.part` doesn't count).
 pub fn model_path(paths: &Paths) -> Option<PathBuf> {
+    if cfg!(debug_assertions)
+        && let Some(p) = std::env::var_os(MODEL_ENV).filter(|v| !v.is_empty())
+    {
+        return Some(PathBuf::from(p)).filter(|p| p.is_file());
+    }
     let e = speech_entry();
     let p = paths.models_dir.join(e.model.file);
     std::fs::metadata(&p)
@@ -352,7 +359,9 @@ async fn infer(
     port: u16,
     wav: &[u8],
     language: &str,
+    audio_ctx: u64,
 ) -> Result<Transcript, VoiceError> {
+    let audio_ctx = audio_ctx.to_string();
     let boundary = format!("lemon{}", uuid::Uuid::new_v4().simple());
     let body = multipart(
         &boundary,
@@ -360,6 +369,7 @@ async fn infer(
             ("response_format", "verbose_json"),
             ("language", language),
             ("temperature", "0.0"),
+            ("audio_ctx", &audio_ctx),
         ],
         wav,
     );
@@ -383,9 +393,25 @@ async fn infer(
         return Err(VoiceError::Failed(err.to_string()));
     }
     Ok(Transcript {
-        text: v["text"].as_str().unwrap_or("").trim().to_string(),
+        // One line per segment: join them for the composer.
+        text: v["text"]
+            .as_str()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
         language: v["language"].as_str().unwrap_or("").to_string(),
     })
+}
+
+/// Encoder frames for an utterance (whisper pads every input to 30 s = 1500 frames, 50 per
+/// second): the speech plus 2.5 s, in steps of 64. On the CPU this makes a short utterance
+/// several times faster (measured: 4.7 s of speech, turbo, 4 threads: 30 s -> 13 s).
+fn audio_ctx(seconds_x10: u64) -> u64 {
+    (seconds_x10 * 5 + 128)
+        .div_ceil(64)
+        .saturating_mul(64)
+        .min(1500)
 }
 
 /// Language codes the UI may pass as a hint, with whisper's names.
@@ -408,7 +434,8 @@ pub async fn transcribe(
     wav: &[u8],
     hint: Option<&str>,
 ) -> Result<Transcript, VoiceError> {
-    check_wav(wav).map_err(VoiceError::BadAudio)?;
+    let info = check_wav(wav).map_err(VoiceError::BadAudio)?;
+    let ac = audio_ctx(info.seconds_x10);
     let mut guard = SERVER.lock().await;
     if !guard.as_mut().is_some_and(Server::alive) {
         *guard = None;
@@ -416,11 +443,11 @@ pub async fn transcribe(
     }
     let server = guard.as_mut().expect("started above");
     let port = server.port;
-    let mut t = infer(http, port, wav, "auto").await;
+    let mut t = infer(http, port, wav, "auto", ac).await;
     if let (Ok(first), Some(code)) = (&t, hint)
         && needs_retry(&first.language, Some(code))
     {
-        t = infer(http, port, wav, code).await;
+        t = infer(http, port, wav, code, ac).await;
     }
     server.last = Instant::now();
     t
@@ -474,6 +501,14 @@ mod tests {
         assert_eq!(check_wav(&list).unwrap().seconds_x10, 10);
         // The largest accepted body fits the route's limit.
         assert!(wav(16_000, 1, 16_000 * MAX_SECONDS as usize).len() <= MAX_WAV_BYTES);
+    }
+
+    #[test]
+    fn audio_context() {
+        assert_eq!(audio_ctx(2), 192); // 0.2 s
+        assert_eq!(audio_ctx(47), 384); // 4.7 s
+        assert_eq!(audio_ctx(275), 1500); // 27.5 s and more: the full window
+        assert_eq!(audio_ctx(1200), 1500);
     }
 
     #[test]
