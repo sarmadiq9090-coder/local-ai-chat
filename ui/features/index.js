@@ -31,6 +31,7 @@ import firstrun from "./firstrun/firstrun.js";
 import online from "./online/online.js";
 import tools from "./tools/tools.js";
 import report from "./report/report.js";
+import writing from "./writing/writing.js";
 
 export default [
   models,        // Esc 1: model dropdown
@@ -52,4 +53,5 @@ export default [
   online,
   tools,
   report,
+  writing,
 ];

@@ -163,3 +163,8 @@ export async function extractAttachment(name, blob) {
 }
 /** Stop the bundled engine's model now (it starts again, e.g. with a new vision file, on the next request). */
 export const unloadEngine = () => request("POST", "/api/app/engine/unload");
+// ---------- writing (features/writing) ----------
+/** The user's own prompt templates → {templates: [{id, title, text}]}. */
+export const getWritingTemplates = () => request("GET", "/api/app/writing/templates");
+/** Save the whole list of the user's templates → the saved list. */
+export const saveWritingTemplates = templates => request("PUT", "/api/app/writing/templates", { templates });

@@ -1,0 +1,66 @@
+[
+  {
+    "id": "formal-letter",
+    "title": { "ar": "رسالة رسمية", "en": "Formal letter" },
+    "text": {
+      "ar": "اكتب لي رسالة رسمية باللغة العربية.\nإلى: [اسم الجهة أو الشخص]\nمن: [اسمي وصفتي]\nالموضوع: [موضوع الرسالة]\nالتفاصيل: [ما أريد قوله]\nاجعل الأسلوب رسمياً ومهذباً، مع تحية في البداية وخاتمة مناسبة.",
+      "en": "Write a formal letter for me.\nTo: [organisation or person]\nFrom: [my name and title]\nSubject: [subject]\nDetails: [what I want to say]\nKeep it formal and polite, with a proper greeting and closing."
+    }
+  },
+  {
+    "id": "cv",
+    "title": { "ar": "سيرة ذاتية", "en": "CV / résumé" },
+    "text": {
+      "ar": "اكتب لي سيرة ذاتية مرتبة بعناوين واضحة.\nالاسم: [اسمي]\nالوظيفة المطلوبة: [الوظيفة]\nالخبرات: [الأعمال السابقة مع السنوات]\nالتعليم: [الشهادات]\nالمهارات: [المهارات]\nاللغات: [اللغات]\nبعد ذلك احفظها في ملف وورد.",
+      "en": "Write a well-structured CV with clear headings.\nName: [my name]\nTarget job: [job]\nExperience: [previous jobs with years]\nEducation: [degrees]\nSkills: [skills]\nLanguages: [languages]\nThen save it as a Word file."
+    }
+  },
+  {
+    "id": "leave-request",
+    "title": { "ar": "طلب إجازة", "en": "Leave request" },
+    "text": {
+      "ar": "اكتب لي طلب إجازة رسمياً إلى مديري.\nاسم المدير: [الاسم]\nنوع الإجازة: [اعتيادية / مرضية / طارئة]\nمن تاريخ: [التاريخ] إلى تاريخ: [التاريخ]\nالسبب: [السبب باختصار]\nمن سيغطي عملي: [الاسم، إن وُجد]",
+      "en": "Write a formal leave request to my manager.\nManager's name: [name]\nType of leave: [annual / sick / emergency]\nFrom: [date] To: [date]\nReason: [short reason]\nWho covers my work: [name, if any]"
+    }
+  },
+  {
+    "id": "meeting-summary",
+    "title": { "ar": "ملخص اجتماع", "en": "Meeting summary" },
+    "text": {
+      "ar": "لخّص هذا الاجتماع في: الحاضرون، النقاط الرئيسية، القرارات، والمهام (من يفعل ماذا ومتى).\nالملاحظات:\n[الصق ملاحظات الاجتماع هنا]",
+      "en": "Summarise this meeting as: attendees, main points, decisions, and action items (who does what, by when).\nNotes:\n[paste the meeting notes here]"
+    }
+  },
+  {
+    "id": "work-email",
+    "title": { "ar": "بريد عمل", "en": "Work email" },
+    "text": {
+      "ar": "اكتب لي بريداً إلكترونياً للعمل، واضحاً وقصيراً.\nإلى: [المستلم]\nالغرض: [طلب / متابعة / اعتذار / شكر]\nالنقاط: [ما يجب أن يتضمنه]\nاقترح سطر موضوع مناسباً.",
+      "en": "Write a short, clear work email.\nTo: [recipient]\nPurpose: [request / follow-up / apology / thanks]\nPoints: [what it must include]\nSuggest a good subject line."
+    }
+  },
+  {
+    "id": "complaint",
+    "title": { "ar": "شكوى رسمية", "en": "Formal complaint" },
+    "text": {
+      "ar": "اكتب لي شكوى رسمية مهذبة وحازمة.\nإلى: [الجهة]\nالمشكلة: [ماذا حدث ومتى]\nما فعلته حتى الآن: [المحاولات السابقة]\nما أطلبه: [الحل المطلوب]",
+      "en": "Write a polite but firm formal complaint.\nTo: [organisation]\nThe problem: [what happened and when]\nWhat I did so far: [earlier attempts]\nWhat I ask for: [the solution I want]"
+    }
+  },
+  {
+    "id": "cover-letter",
+    "title": { "ar": "رسالة تقديم لوظيفة", "en": "Cover letter" },
+    "text": {
+      "ar": "اكتب لي رسالة تقديم لوظيفة.\nالوظيفة والجهة: [الوظيفة، اسم الشركة]\nخبرتي المناسبة: [أهم ما يناسب الوظيفة]\nلماذا أريد هذه الوظيفة: [السبب]\nفي حدود صفحة واحدة.",
+      "en": "Write a cover letter for a job.\nJob and company: [job, company name]\nMy relevant experience: [what fits the job best]\nWhy I want this job: [reason]\nKeep it to one page."
+    }
+  },
+  {
+    "id": "thanks",
+    "title": { "ar": "رسالة شكر", "en": "Thank-you note" },
+    "text": {
+      "ar": "اكتب لي رسالة شكر قصيرة وصادقة.\nإلى: [الاسم]\nعلى: [ما أشكره عليه]\nالأسلوب: [رسمي / ودّي]",
+      "en": "Write a short, sincere thank-you note.\nTo: [name]\nFor: [what I thank them for]\nTone: [formal / friendly]"
+    }
+  }
+]

@@ -32,7 +32,11 @@ export function toolsEnabled() {
 
 const TOOL_NAMES = /^(search_files|read_file|amount_in_words|create_reminder|list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last)$/;
 const PC_TOOLS = /^(list_folder|find_files|open_path|create_folder|copy_path|move_path|rename_path|delete_path|launch_app|undo_last)$/;
-const toolName = name => (TOOL_NAMES.test(name) ? t(`kt_tool_${name}`) : String(name || ""));
+// Other features' tools (e.g. features/writing): name → {title(), card(ev), yes?(ev), done(step)}.
+const extraTools = new Map();
+/** Lets another feature show the card and the result line of its own Kiwi tools. */
+export function registerToolView(name, view) { extraTools.set(name, view); }
+const toolName = name => (TOOL_NAMES.test(name) ? t(`kt_tool_${name}`) : extraTools.get(name)?.title?.() || String(name || ""));
 // launch_app names (same list as tools::pc::APPS).
 const APP_NAMES = /^(calculator|notepad|paint|explorer|task_manager|settings|settings_(display|sound|bluetooth|network|wifi|battery|update|apps|language|date_time|privacy))$/;
 const appName = n => (APP_NAMES.test(n) ? t(`kt_app_${n}`) : String(n || ""));
@@ -71,8 +75,9 @@ function confirmCard(ev, signal) {
     const isRead = ev.name === "read_file";
     const isSearch = ev.name === "search_files";
     const isPc = PC_TOOLS.test(ev.name);
+    const extra = extraTools.get(ev.name);
     const yes = el("button", { class: "btn primary", type: "button", onclick: () => { ok = true; m.close(true); } },
-      t(isRead || isSearch || ev.name === "list_folder" || ev.name === "find_files" ? "kt_allow" : ev.name === "delete_path" ? "kt_pc_recycle" : isPc ? "kt_pc_do" : "kt_create"));
+      extra?.yes ? extra.yes(ev) : t(isRead || isSearch || ev.name === "list_folder" || ev.name === "find_files" ? "kt_allow" : ev.name === "delete_path" ? "kt_pc_recycle" : isPc ? "kt_pc_do" : "kt_create"));
     // read_file with the PC tools on: also allow the file's folder (no card for it next time).
     const allowFolder = isRead && ev.folder ? el("button", { class: "btn", type: "button", onclick: async () => {
       try { keepFolders(await api.allowToolFolder(ev.folder)); ok = true; } catch (e) { toast(e.message, "error"); }
@@ -81,7 +86,7 @@ function confirmCard(ev, signal) {
     const no = el("button", { class: "btn", type: "button", onclick: () => m.close(true) }, t("kt_deny"));
     const row = (label, value, ltr) => el("div", { class: "kt-row" },
       el("span", { class: "kt-label" }, label), el("span", { class: "kt-value", dir: ltr ? "ltr" : "auto" }, value));
-    const body = isPc ? pcCardBody(ev) : isSearch
+    const body = extra ? extra.card(ev) : isPc ? pcCardBody(ev) : isSearch
       ? el("div", { class: "kt-card" },
         el("p", {}, t("kt_card_search")),
         el("code", { class: "kt-path", dir: "auto" }, ev.query || ""),
@@ -98,7 +103,7 @@ function confirmCard(ev, signal) {
         row(t("kt_field_when"), whenText(ev.when)),
         row(t("kt_field_repeat"), t(`kt_repeat_${/^(daily|weekly|monthly|yearly)$/.test(ev.repeat) ? ev.repeat : "none"}`)));
     const m = openModal({
-      title: isPc ? toolName(ev.name) : t(isSearch ? "kt_card_search_title" : isRead ? "kt_card_read_title" : "kt_card_reminder_title"),
+      title: isPc || extra ? toolName(ev.name) : t(isSearch ? "kt_card_search_title" : isRead ? "kt_card_read_title" : "kt_card_reminder_title"),
       className: "small kt-confirm",
       body,
       actions: allowFolder ? [no, allowFolder, yes] : [no, yes],
@@ -142,7 +147,7 @@ export async function* toolChat(payload, ai, signal) {
 }
 
 /** «تراجع عن آخر تغيير» (POST /tools/undo; the click is the confirmation). */
-async function undoLast(btn, id) {
+export async function undoLast(btn, id) {
   if (btn) btn.disabled = true;
   try {
     const r = await api.undoToolChange(id);
@@ -167,6 +172,7 @@ function stepEl(s) {
     const key = s.code === "declined" ? "kt_declined" : s.code === "not_allowed" ? "kt_not_allowed" : s.code === "too_many_cards" ? "kt_too_many_cards" : "kt_failed";
     return el("li", { class: "kt-bad", dir: "auto" }, t(key, { name, error: s.message || s.code || "" }));
   }
+  if (extraTools.has(s.name)) return extraTools.get(s.name).done(s);
   switch (s.name) {
     case "search_files":
       return el("li", { dir: "auto" }, t("kt_search_done", { query: s.query || "", count: formatNumber(s.count || 0) }));
@@ -201,7 +207,7 @@ function stepEl(s) {
 /** The tools a reply used (collapsible; open when it created a reminder or something failed). */
 export function toolsEl(list) {
   if (!Array.isArray(list) || !list.length) return null;
-  const open = list.some(s => !s.ok || s.name === "create_reminder" || (s.undoable && PC_TOOLS.test(s.name)));
+  const open = list.some(s => !s.ok || s.name === "create_reminder" || (s.undoable && (PC_TOOLS.test(s.name) || extraTools.has(s.name))));
   return el("details", { class: "kt-steps", open },
     el("summary", {}, el("span", { html: icon("wrench", 14) }), t("kt_steps", { count: formatNumber(list.length) })),
     el("ol", {}, list.map(stepEl)));
