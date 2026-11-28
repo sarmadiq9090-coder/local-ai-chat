@@ -251,22 +251,35 @@ pub async fn install(
 ) -> Result<(), DlError> {
     let zip = work_dir.join(pin.zip_name());
     let total = pin.size;
-    download::fetch(
-        http,
-        url,
-        &zip,
-        pin.size,
-        &pin.sha256,
-        |done| {
-            progress(if done == total {
-                Stage::Verifying
-            } else {
-                Stage::Downloading { done, total }
-            })
-        },
-        cancel,
-    )
-    .await?;
+    tokio::pin!(cancel);
+    // A first connection to GitHub sometimes fails once (seen in a live test);
+    // network errors are retried twice, resuming the partial file.
+    let mut attempt = 0;
+    loop {
+        let r = download::fetch(
+            http,
+            url,
+            &zip,
+            pin.size,
+            &pin.sha256,
+            |done| {
+                progress(if done == total {
+                    Stage::Verifying
+                } else {
+                    Stage::Downloading { done, total }
+                })
+            },
+            &mut cancel,
+        )
+        .await;
+        match r {
+            Err(DlError::Http(_)) if attempt < 2 => {
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            r => break r?,
+        }
+    }
     progress(Stage::Extracting);
     let (zip2, ship, dir) = (zip.clone(), pin.ship.clone(), engine_dir.to_path_buf());
     tokio::task::spawn_blocking(move || extract_listed(&zip2, &ship, &dir))
@@ -665,19 +678,14 @@ ship = [
 
     #[tokio::test]
     async fn an_interrupted_download_resumes() {
+        // The fixture cuts the first response at 50 000 bytes; the install
+        // retries by itself and resumes from the kept part, never from zero.
         let (zip, pin) = engine_zip();
         let (url, f) = fixture(zip, 50_000).await;
         let root = tmp();
         let (work, engine) = (root.join("work"), root.join("engine"));
         let http = reqwest::Client::new();
-        let e = install(&http, &pin, &url, &work, &engine, |_| {}, never()).await;
-        assert!(matches!(e, Err(DlError::Http(_))), "{e:?}");
-        let kept = std::fs::metadata(download::part_path(&work.join(pin.zip_name())))
-            .unwrap()
-            .len();
-        assert!(kept > 0 && kept < pin.size, "{kept}");
-        assert!(!engine.exists());
-        let mut first = None;
+        let mut seen = Vec::new();
         install(
             &http,
             &pin,
@@ -686,14 +694,17 @@ ship = [
             &engine,
             |s| {
                 if let Stage::Downloading { done, .. } = s {
-                    first.get_or_insert(done);
+                    seen.push(done);
                 }
             },
             never(),
         )
         .await
         .unwrap();
-        assert_eq!(first, Some(kept), "resumed, not restarted");
+        assert!(
+            seen.windows(2).all(|w| w[1] >= w[0]),
+            "resumed, not restarted: {seen:?}"
+        );
         assert_eq!(f.requests.load(Ordering::SeqCst), 2);
         assert!(engine.join("llama-server.exe").is_file());
         std::fs::remove_dir_all(root).unwrap();
