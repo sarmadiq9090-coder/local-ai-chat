@@ -22,6 +22,7 @@ mod settings;
 mod status;
 mod system;
 mod tools;
+mod voice;
 #[cfg(not(feature = "store"))]
 mod update;
 #[cfg(feature = "store")]
@@ -45,4 +46,5 @@ pub fn router() -> Router<AppState> {
         .merge(tools::router())
         .merge(recall::router())
         .merge(attach::router())
+        .merge(voice::router())
 }

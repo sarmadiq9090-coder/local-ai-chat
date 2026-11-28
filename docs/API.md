@@ -485,6 +485,20 @@ Videos) are not moved, renamed or deleted (`fixed_folder`).
                                                     // before the reply in later turns (`tool_messages`)
 ```
 
+## Voice chat — `/api/app/voice/...`
+
+Speech-to-text with the bundled whisper.cpp `whisper-server` (`src/voice`, pinned in
+`engine/WHISPER_PIN.toml`, shipped in `<exe dir>\engine\whisper\`, CPU only, started on first use
+and stopped after 5 idle minutes). The model is the catalog's `kind: "speech"` entry
+(`whisper-large-v3-turbo`, a `.bin`), downloaded and deleted through `/engine/pull` and
+`/engine/delete` like the others; `/engine/catalog` reports it installed when the file is complete.
+Read-aloud needs no backend (the UI uses `speechSynthesis`).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/voice/status` | — | `{engine: bool, model: bool, model_id, model_size, running: bool, build}` — `engine`: whisper-server is in the build layout |
+| POST | `/voice/transcribe` | `?lang=ar\|en` (UI language, optional); body: a 16-bit PCM WAV (1–2 channels, 8–48 kHz, 0.2–120 s; the UI sends 16 kHz mono) | `{text, language}` (whisper's language name, e.g. `"arabic"`). Auto-detects the language; if it detects neither Arabic nor English and `lang` is given, decodes again in `lang`. Errors: 400 `voice_bad_audio`, 503 `voice_engine_missing` / `voice_model_missing` / `voice_runtime_missing` (Visual C++ runtime not installed), 502 `voice_failed`, 413 over the size limit |
+
 ## Static UI (everything else)
 
 Embedded `ui/` files. Every response has `X-Content-Type-Options: nosniff`. `/` (`index.html`) also

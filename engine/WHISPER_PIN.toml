@@ -1,0 +1,49 @@
+# Pinned whisper.cpp speech-to-text engine for Lemon's voice chat (`whisper-server`
+# sidecar, CPU only; src/voice).
+#
+# CI and the packaging scripts fetch these zips at BUILD time with
+# `python -I tools/fetch_whisper.py --arch x64 --out <layout>\engine\whisper`, which
+# checks size + SHA-256 and extracts only the files in `ship` (from the zip's
+# `zip_dir` folder). Lemon never downloads the engine at run time.
+#
+# The binaries come from whisper.cpp's build-tagged prerelease `b5907`
+# (https://github.com/ggml-org/whisper.cpp/releases/tag/b5907, commit below); the
+# `v1.9.x` releases carry no assets. Sizes and digests match GitHub's asset digests
+# (checked 2026-11-28).
+#
+# Runtime note: these builds link the Visual C++ runtime dynamically
+# (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll, vcomp140.dll; arm64 ships
+# its own libomp140.aarch64.dll). Lemon reports `voice_runtime_missing` when the
+# server cannot start for that reason.
+#
+# To upgrade: change `build`/`commit`, the URLs, sizes and digests, keep
+# `PINNED_BUILD` in src/voice/mod.rs in step, and re-run the voice smoke test.
+
+build = "b5907"
+commit = "5eaee0cc9024eb9e9a99469199920c8b7f5cb9ec"
+published = "2026-11-20"
+licence = "MIT (whisper.cpp / ggml)"
+zip_dir = "Release/"
+
+[arch.x64]
+url = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip"
+size = 9168428
+sha256 = "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b"
+ship = [
+  "whisper-server.exe", "whisper.dll", "ggml.dll", "ggml-base.dll",
+  "ggml-cpu-x64.dll", "ggml-cpu-sse42.dll", "ggml-cpu-sandybridge.dll", "ggml-cpu-haswell.dll",
+  "ggml-cpu-skylakex.dll", "ggml-cpu-icelake.dll", "ggml-cpu-alderlake.dll",
+  "ggml-cpu-cannonlake.dll", "ggml-cpu-cascadelake.dll",
+]
+
+[arch.arm64]
+url = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cpu-arm64.zip"
+size = 4379517
+sha256 = "4e522946827dcbc517d3cd7ee8d6cfe760e8143076924ac8513622694aa3ccfd"
+ship = [
+  "whisper-server.exe", "whisper.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll",
+  "libomp140.aarch64.dll",
+]
+
+# Never shipped (left in the zip): whisper-cli and the other tools, SDL2.dll, the
+# parakeet and llama libraries, and the tests.
