@@ -901,7 +901,7 @@ pub async fn run(tool: Tool, ctx: &Ctx, args: &Value) -> Result<Done, ToolError>
             return Err(err(
                 "needs_vision",
                 "screen control is unavailable: this model cannot see the screen until the user \
-                 downloads its vision file (Lemon is offering the download now). Tell the user \
+                 downloads its vision file (or picks a model that can see). Tell the user \
                  exactly that, stop here, and do not claim or try other ways to see or control \
                  the screen",
             ));

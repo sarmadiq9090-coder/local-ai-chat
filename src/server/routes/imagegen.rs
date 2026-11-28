@@ -1,7 +1,6 @@
 //! Optional image generation (`crate::imagegen`): status, model download/delete,
 //! generate, and the made images. See `docs/API.md`.
 
-
 use axum::{
     Json, Router,
     extract::{Path, State},

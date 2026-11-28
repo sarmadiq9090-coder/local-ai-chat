@@ -28,27 +28,32 @@ export const jobPct = j => (j?.total ? Math.min(100, Math.floor((j.done / j.tota
 
 function schedule(ms) { if (!timer) timer = setTimeout(poll, ms); }
 
-function update(list) {
+async function update(list) {
   jobs = list;
+  const ended = [];
   for (const j of jobs) {
     const before = seen.get(j.id);
     seen.set(j.id, j.state);
-    if (before && ACTIVE.has(before) && !isActive(j)) finished(j);
+    if (before && ACTIVE.has(before) && !isActive(j)) ended.push(j);
   }
   renderIndicator();
+  // The model list is fresh before anyone hears that a job ended (rows, the assistant editor).
+  await Promise.all(ended.map(finished));
   emit("downloads", jobs);
   if (jobs.some(isActive)) schedule(1000);
 }
 
 async function poll() {
   timer = null;
-  try { update((await api.listDownloads())?.jobs || []); } catch { schedule(3000); }
+  let list;
+  try { list = (await api.listDownloads())?.jobs || []; } catch { schedule(3000); return; }
+  await update(list);
 }
 
 async function finished(j) {
   if (j.state === "done") {
     toast(t("downloadDone", { name: j.name }), "success", 5000);
-    await loadModels();
+    await loadModels().catch(() => {});
     emit("download-done", j);
   } else if (j.state === "failed") {
     toast(t("downloadFailed", { error: pullErrorText({ code: j.code, message: j.error }) }), "error", 9000);
@@ -59,7 +64,7 @@ async function finished(j) {
 export async function startDownload(id) {
   try {
     const { job } = await api.startDownload(id);
-    update([...jobs.filter(j => j.id !== job.id), job]);
+    await update([...jobs.filter(j => j.id !== job.id), job]);
     return job;
   } catch (e) {
     toast(t("downloadFailed", { error: pullErrorText(e) }), "error", 8000);
