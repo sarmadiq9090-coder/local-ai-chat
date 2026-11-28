@@ -120,6 +120,8 @@ pub(crate) struct ArgSpec<'a> {
     pub role: Role,
     /// MoE models on small cards: keep the experts of the first N layers on the CPU.
     pub n_cpu_moe: Option<u32>,
+    /// Vision projector (chat only).
+    pub mmproj: Option<&'a Path>,
 }
 
 pub(crate) fn server_args(s: &ArgSpec) -> Vec<OsString> {
@@ -145,6 +147,10 @@ pub(crate) fn server_args(s: &ArgSpec) -> Vec<OsString> {
             push(&["--cache-type-k", kv, "--cache-type-v", kv]);
             if let Some(n) = s.n_cpu_moe {
                 push(&["--n-cpu-moe", &n.to_string()]);
+            }
+            if let Some(p) = s.mmproj {
+                a.push("--mmproj".into());
+                a.push(p.as_os_str().to_owned());
             }
         }
         Role::Embed => {
@@ -435,9 +441,11 @@ impl LlamaEngine {
         let path = self.resolve_model(model)?;
         self.start_watcher();
         let mut guard = slot.lock().await;
+        // A running server with a larger context serves a smaller request as is
+        // (no restart when, e.g., an assistant and a plain chat alternate).
         if let Some(inst) = guard.as_mut()
             && inst.model == path
-            && inst.ctx == ctx
+            && inst.ctx >= ctx
             && inst.alive()
         {
             return Ok((inst.base(), inst.key.clone()));
@@ -492,6 +500,14 @@ impl LlamaEngine {
         flash_attn: bool,
     ) -> Result<Instance, (anyhow::Error, Vec<String>)> {
         let fail = |e: anyhow::Error| (e, Vec::new());
+        // A projector downloaded next to the model (`mmproj-<file>`) enables images.
+        let mmproj = match (role, model.file_name()) {
+            (Role::Chat, Some(name)) => {
+                Some(model.with_file_name(super::catalog::mmproj_name(&name.to_string_lossy())))
+                    .filter(|p| p.is_file())
+            }
+            _ => None,
+        };
         let port = free_port().map_err(fail)?;
         let key = random_key().map_err(fail)?;
         let args = server_args(&ArgSpec {
@@ -502,6 +518,7 @@ impl LlamaEngine {
             flash_attn,
             role,
             n_cpu_moe: None,
+            mmproj: mmproj.as_deref(),
         });
         let mut cmd = Command::new(exe);
         cmd.args(&args)
@@ -590,8 +607,25 @@ impl LlamaEngine {
             .map(|f| Arc::new(StdMutex::new(f)))
     }
 
-    async fn chat_ctx(&self) -> u32 {
-        self.settings.read().await.num_ctx
+    async fn chat_ctx(&self, requested: Option<u32>) -> u32 {
+        match requested {
+            Some(n) => n.clamp(512, 131_072),
+            None => self.settings.read().await.num_ctx,
+        }
+    }
+
+    /// Stop the chat/embedding instance that runs `model` (before deleting it).
+    pub async fn release(&self, model: &str) {
+        for slot in [&self.chat, &self.embed] {
+            let mut g = slot.lock().await;
+            let runs = g
+                .as_ref()
+                .and_then(|i| i.model.file_name())
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(model));
+            if runs && let Some(inst) = g.take() {
+                inst.stop().await;
+            }
+        }
     }
 }
 
@@ -624,6 +658,28 @@ async fn pump<R: AsyncRead + Unpin>(
     }
 }
 
+/// What a GGUF can do: from its catalog entry, else guessed from the name.
+pub(crate) fn capabilities(file: &str) -> Vec<String> {
+    use super::catalog::{Kind, by_file};
+    let caps: &[&str] = match by_file(file) {
+        Some(e) if e.kind == Kind::Embed => &["embedding"],
+        Some(e) if e.thinking => &["completion", "thinking"],
+        Some(_) => &["completion"],
+        None => {
+            let n = file.to_ascii_lowercase();
+            if ["embed", "bge", "minilm", "nomic", "e5-"]
+                .iter()
+                .any(|k| n.contains(k))
+            {
+                &["embedding"]
+            } else {
+                &["completion"]
+            }
+        }
+    };
+    caps.iter().map(|c| c.to_string()).collect()
+}
+
 impl Engine for LlamaEngine {
     fn kind(&self) -> EngineKind {
         EngineKind::Llama
@@ -643,6 +699,7 @@ impl Engine for LlamaEngine {
                     let meta = entry.metadata().ok();
                     if is_model && meta.as_ref().is_some_and(|m| m.is_file()) {
                         out.push(ModelInfo {
+                            capabilities: Some(capabilities(&name)),
                             id: name,
                             source: *source,
                             size: meta.map(|m| m.len()),
@@ -659,7 +716,7 @@ impl Engine for LlamaEngine {
     fn ensure_running<'a>(&'a self, model: &'a str) -> BoxFut<'a, ()> {
         Box::pin(async move {
             let _busy = Busy::new(&self.activity);
-            let ctx = self.chat_ctx().await;
+            let ctx = self.chat_ctx(None).await;
             self.ensure(&self.chat, Role::Chat, model, ctx)
                 .await
                 .map(|_| ())
@@ -670,7 +727,7 @@ impl Engine for LlamaEngine {
         Box::pin(async move {
             // Taken first so idle unload cannot stop the server under us.
             let busy = Busy::new(&self.activity);
-            let ctx = self.chat_ctx().await;
+            let ctx = self.chat_ctx(req.num_ctx).await;
             let (base, key) = self.ensure(&self.chat, Role::Chat, &req.model, ctx).await?;
             let mut body = json!({
                 "model": req.model,
@@ -788,6 +845,7 @@ mod unit {
             flash_attn,
             role,
             n_cpu_moe: None,
+            mmproj: None,
         }))
     }
 
@@ -838,8 +896,11 @@ mod unit {
             flash_attn: true,
             role: Role::Chat,
             n_cpu_moe: Some(20),
+            mmproj: Some(Path::new(r"C:\m\mmproj-m.gguf")),
         }));
         assert_eq!(val(&a, "--n-cpu-moe"), Some("20"));
+        assert_eq!(val(&a, "--mmproj"), Some(r"C:\m\mmproj-m.gguf"));
+        assert!(!spec(Role::Chat, true).contains(&"--mmproj".into()));
     }
 
     #[test]
@@ -901,6 +962,18 @@ mod unit {
         ] {
             assert!(!valid_model_id(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn capabilities_from_catalog_or_name() {
+        assert_eq!(
+            capabilities("Qwen3.5-4B-Q4_K_M.gguf"),
+            ["completion", "thinking"]
+        );
+        assert_eq!(capabilities("gemma-4-E4B-it-Q4_K_M.gguf"), ["completion"]);
+        assert_eq!(capabilities("bge-m3-Q8_0.gguf"), ["embedding"]);
+        assert_eq!(capabilities("bge-m3.gguf"), ["embedding"]);
+        assert_eq!(capabilities("my-model.gguf"), ["completion"]);
     }
 
     #[test]

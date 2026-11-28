@@ -1,0 +1,477 @@
+//! The curated model catalog for the bundled engine (Lemon 3.0, WP2).
+//!
+//! Every entry is pinned: Hugging Face repo, commit (revision), file name,
+//! byte size and the SHA-256 from the repo's LFS metadata. A download is
+//! accepted only when its size and SHA-256 match ([`super::download`]).
+//! `tools/check_catalog.py` re-reads the HF metadata weekly (read-only) and
+//! fails when an entry no longer matches.
+//!
+//! Model ids at run time are the bare `.gguf` file names, so an installed
+//! file is matched to its entry by name ([`by_file`]).
+//!
+//! Tiers and the starter flag are provisional until the Arabic evaluation
+//! (WP5) picks them.
+
+use serde::Serialize;
+
+/// Store build: models come from this catalog only (no free-form names or
+/// URLs, also not for Ollama pulls). WP9 replaces this with
+/// `cfg!(feature = "store")`; flip it by hand to test Store behaviour.
+pub const STORE_MODE: bool = false;
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct CatalogFile {
+    pub file: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Chat,
+    /// Embedding model for assistants (RAG).
+    Embed,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Text {
+    pub ar: &'static str,
+    pub en: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct CatalogEntry {
+    /// Stable catalog id (`POST /engine/pull {id}`).
+    pub id: &'static str,
+    pub name: &'static str,
+    pub kind: Kind,
+    pub repo: &'static str,
+    /// HF commit the file is pinned to.
+    pub revision: &'static str,
+    pub model: CatalogFile,
+    /// Vision projector (`--mmproj`), downloaded as `mmproj-<model file>`.
+    /// None for every 3.0 entry: the chat UI sends no images yet.
+    pub mmproj: Option<CatalogFile>,
+    pub params: &'static str,
+    pub moe: bool,
+    /// Supports a thinking switch (`chat_template_kwargs.enable_thinking`).
+    pub thinking: bool,
+    /// Recommended context length for this model's tier.
+    pub ctx: u32,
+    /// Shipped in the Store package (`<exe dir>\models\starter\`); WP5 decides.
+    pub starter: bool,
+    /// Our rough Arabic rating for the UI ("good" | "ok" | "weak"), not a benchmark.
+    pub arabic: &'static str,
+    pub licence: &'static str,
+    pub licence_url: &'static str,
+    pub desc: Text,
+}
+
+impl CatalogEntry {
+    /// `https://huggingface.co/<repo>/resolve/<revision>/<file>`.
+    pub fn url(&self, file: &str) -> String {
+        format!(
+            "https://huggingface.co/{}/resolve/{}/{}",
+            self.repo, self.revision, file
+        )
+    }
+
+    /// Local name of the vision projector next to the model.
+    pub fn mmproj_name(&self) -> String {
+        mmproj_name(self.model.file)
+    }
+
+    /// Bytes to download (model + projector).
+    pub fn total_size(&self) -> u64 {
+        self.model.size + self.mmproj.map_or(0, |m| m.size)
+    }
+}
+
+/// `mmproj-<model file>`: the projector for `model_file` (skipped by model listings).
+pub fn mmproj_name(model_file: &str) -> String {
+    format!("mmproj-{model_file}")
+}
+
+const APACHE: &str = "Apache-2.0";
+const QWEN_LICENCE: &str = "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE";
+const GEMMA_LICENCE: &str = "https://ai.google.dev/gemma/docs/gemma_4_license";
+const MIT_BGE: &str = "https://huggingface.co/BAAI/bge-m3/blob/main/LICENSE";
+
+/// Pinned entries, checked against the HF API on 2026-11-28.
+pub const CATALOG: &[CatalogEntry] = &[
+    CatalogEntry {
+        id: "qwen3.5-0.8b",
+        name: "Qwen3.5 0.8B",
+        kind: Kind::Chat,
+        repo: "unsloth/Qwen3.5-0.8B-GGUF",
+        revision: "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+        model: CatalogFile {
+            file: "Qwen3.5-0.8B-Q4_K_M.gguf",
+            size: 532_517_120,
+            sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+        },
+        mmproj: None,
+        params: "0.8B",
+        moe: false,
+        thinking: true,
+        ctx: 8192,
+        starter: false,
+        arabic: "weak",
+        licence: APACHE,
+        licence_url: QWEN_LICENCE,
+        desc: Text {
+            ar: "أصغر نموذج وأسرعه، للأجهزة الضعيفة جدًا والأسئلة القصيرة؛ عربيته محدودة.",
+            en: "The smallest and fastest model, for very weak computers and short questions; limited Arabic.",
+        },
+    },
+    CatalogEntry {
+        id: "qwen3.5-2b",
+        name: "Qwen3.5 2B",
+        kind: Kind::Chat,
+        repo: "unsloth/Qwen3.5-2B-GGUF",
+        revision: "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+        model: CatalogFile {
+            file: "Qwen3.5-2B-Q4_K_M.gguf",
+            size: 1_280_835_840,
+            sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+        },
+        mmproj: None,
+        params: "2B",
+        moe: false,
+        thinking: true,
+        ctx: 8192,
+        starter: true,
+        arabic: "ok",
+        licence: APACHE,
+        licence_url: QWEN_LICENCE,
+        desc: Text {
+            ar: "صغير وسريع ويعمل على أي جهاز، مناسب للأسئلة اليومية والكتابة القصيرة.",
+            en: "Small and fast, runs on any computer; fine for everyday questions and short writing.",
+        },
+    },
+    CatalogEntry {
+        id: "qwen3.5-4b",
+        name: "Qwen3.5 4B",
+        kind: Kind::Chat,
+        repo: "unsloth/Qwen3.5-4B-GGUF",
+        revision: "e87f176479d0855a907a41277aca2f8ee7a09523",
+        model: CatalogFile {
+            file: "Qwen3.5-4B-Q4_K_M.gguf",
+            size: 2_740_937_888,
+            sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+        },
+        mmproj: None,
+        params: "4B",
+        moe: false,
+        thinking: true,
+        ctx: 8192,
+        starter: false,
+        arabic: "ok",
+        licence: APACHE,
+        licence_url: QWEN_LICENCE,
+        desc: Text {
+            ar: "أفضل اختيار لجهاز بذاكرة 8 GB: سريع، يفهم العربية جيدًا، ويدعم وضع التفكير.",
+            en: "The best pick for an 8 GB computer: fast, understands Arabic well and supports thinking mode.",
+        },
+    },
+    CatalogEntry {
+        id: "qwen3.5-9b",
+        name: "Qwen3.5 9B",
+        kind: Kind::Chat,
+        repo: "unsloth/Qwen3.5-9B-GGUF",
+        revision: "3885219b6810b007914f3a7950a8d1b469d598a5",
+        model: CatalogFile {
+            file: "Qwen3.5-9B-Q4_K_M.gguf",
+            size: 5_680_522_464,
+            sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+        },
+        mmproj: None,
+        params: "9B",
+        moe: false,
+        thinking: true,
+        ctx: 16384,
+        starter: false,
+        arabic: "good",
+        licence: APACHE,
+        licence_url: QWEN_LICENCE,
+        desc: Text {
+            ar: "أفضل توازن بين الجودة والسرعة لجهاز بذاكرة 16 GB أو كرت شاشة 8 GB، وعربيته جيدة.",
+            en: "The best balance of quality and speed for a 16 GB computer or an 8 GB graphics card; good Arabic.",
+        },
+    },
+    CatalogEntry {
+        id: "gemma-4-e2b",
+        name: "Gemma 4 E2B",
+        kind: Kind::Chat,
+        repo: "unsloth/gemma-4-E2B-it-GGUF",
+        revision: "0314792d7f1f7e229411f620751375812bb9faf2",
+        model: CatalogFile {
+            file: "gemma-4-E2B-it-Q4_K_M.gguf",
+            size: 3_106_738_272,
+            sha256: "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8",
+        },
+        mmproj: None,
+        params: "2B (E2B)",
+        moe: false,
+        thinking: false,
+        ctx: 8192,
+        starter: false,
+        arabic: "ok",
+        licence: APACHE,
+        licence_url: GEMMA_LICENCE,
+        desc: Text {
+            ar: "أصغر Gemma 4 من Google، مصمم للأجهزة الضعيفة ويدعم لغات كثيرة.",
+            en: "Google's smallest Gemma 4, made for weak computers, in many languages.",
+        },
+    },
+    CatalogEntry {
+        id: "gemma-4-e4b",
+        name: "Gemma 4 E4B",
+        kind: Kind::Chat,
+        repo: "unsloth/gemma-4-E4B-it-GGUF",
+        revision: "bfc15c382204943c3a8fff0c750b94ae2364d7a3",
+        model: CatalogFile {
+            file: "gemma-4-E4B-it-Q4_K_M.gguf",
+            size: 4_977_171_584,
+            sha256: "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
+        },
+        mmproj: None,
+        params: "4B (E4B)",
+        moe: false,
+        thinking: false,
+        ctx: 16384,
+        starter: false,
+        arabic: "good",
+        licence: APACHE,
+        licence_url: GEMMA_LICENCE,
+        desc: Text {
+            ar: "نموذج Google الخفيف لجهاز بذاكرة 16 GB، كتابته طبيعية وعربيته جيدة.",
+            en: "Google's light model for a 16 GB computer; natural writing and good Arabic.",
+        },
+    },
+    CatalogEntry {
+        id: "gemma-4-26b-a4b",
+        name: "Gemma 4 26B-A4B",
+        kind: Kind::Chat,
+        repo: "unsloth/gemma-4-26B-A4B-it-GGUF",
+        revision: "c099eb48e663fd284577b04978a94ffccb261841",
+        model: CatalogFile {
+            file: "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+            size: 16_947_541_728,
+            sha256: "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
+        },
+        mmproj: None,
+        params: "26B",
+        moe: true,
+        thinking: false,
+        ctx: 32768,
+        starter: false,
+        arabic: "good",
+        licence: APACHE,
+        licence_url: GEMMA_LICENCE,
+        desc: Text {
+            ar: "جودة نموذج كبير بسرعة نموذج صغير (MoE)، لجهاز بذاكرة 32 GB أو أكثر؛ ممتاز في العربية.",
+            en: "Big-model quality at small-model speed (MoE), for a computer with 32 GB or more; excellent Arabic.",
+        },
+    },
+    CatalogEntry {
+        id: "bge-m3",
+        name: "BGE-M3",
+        kind: Kind::Embed,
+        repo: "gpustack/bge-m3-GGUF",
+        revision: "2d48f1737679ad900d5c26c5aad5410e9c70fdca",
+        model: CatalogFile {
+            file: "bge-m3-Q8_0.gguf",
+            size: 634_553_760,
+            sha256: "950f4a8e5e19477a6d3c26d2f162233c20002c601f75e4b002e3239997821167",
+        },
+        mmproj: None,
+        params: "568M",
+        moe: false,
+        thinking: false,
+        ctx: 8192,
+        starter: false,
+        arabic: "good",
+        licence: "MIT",
+        licence_url: MIT_BGE,
+        desc: Text {
+            ar: "نموذج فهرسة للمساعدين (البحث في مستنداتك)، ممتاز في العربية. لا يصلح للمحادثة.",
+            en: "An indexing model for assistants (searching your documents), excellent in Arabic. Not for chat.",
+        },
+    },
+];
+
+pub fn by_id(id: &str) -> Option<&'static CatalogEntry> {
+    CATALOG.iter().find(|e| e.id == id)
+}
+
+/// The entry an installed file belongs to (model ids are file names).
+pub fn by_file(file: &str) -> Option<&'static CatalogEntry> {
+    CATALOG
+        .iter()
+        .find(|e| e.model.file.eq_ignore_ascii_case(file))
+}
+
+/// The provisional starter model (WP5 decides; WP9 bundles it).
+pub fn starter() -> Option<&'static CatalogEntry> {
+    CATALOG.iter().find(|e| e.starter)
+}
+
+// ---------- tiers ----------
+
+/// Integrated GPUs (shared memory, reported by `--list-devices` as a large
+/// total) and software adapters: never count them as VRAM.
+pub fn is_integrated(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    let intel_igpu = n.contains("intel")
+        && (n.contains("uhd") || n.contains(" hd graphics") || n.contains("iris"))
+        // Meteor/Lunar Lake: "Intel(R) Arc(TM) Graphics" without a model number.
+        || n.contains("intel") && n.trim_end().ends_with("arc(tm) graphics");
+    let amd_igpu = n.contains("radeon(tm) graphics")
+        || n.trim_end() == "amd radeon graphics"
+        || (n.contains("radeon")
+            && n.split_whitespace().any(|w| {
+                w.len() == 4 && w.ends_with('m') && w[..3].chars().all(|c| c.is_ascii_digit())
+            }));
+    let software = [
+        "microsoft basic",
+        "llvmpipe",
+        "swiftshader",
+        "virtual",
+        "parsec",
+        "remote",
+    ]
+    .iter()
+    .any(|s| n.contains(s));
+    intel_igpu || amd_igpu || software || n.contains("qualcomm") || n.contains("adreno")
+}
+
+/// Memory of the largest discrete GPU in MiB (0 when there is none).
+pub fn discrete_vram_mib(devices: &[super::devices::Device]) -> u64 {
+    devices
+        .iter()
+        .filter(|d| !is_integrated(&d.name))
+        .map(|d| d.total_mib)
+        .max()
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Recommendation {
+    /// "4" | "8" | "16" | "32": the RAM tier in GB.
+    pub tier: &'static str,
+    pub id: &'static str,
+    pub ctx: u32,
+}
+
+/// Provisional tier defaults (WP5 replaces them with measured picks):
+/// under 7 GiB RAM → Qwen3.5 2B; 8 GB → Qwen3.5 4B at 8k; 16 GB → Qwen3.5 9B
+/// at 16k; 32 GB or more → Gemma 4 26B-A4B at 32k. A discrete card with
+/// 7 GiB or more holds the 9B fully, so it lifts the smaller tiers to it.
+pub fn recommend(ram_bytes: u64, vram_mib: u64) -> Recommendation {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let (tier, id) = match ram_bytes {
+        r if r < 7 * GIB => ("4", "qwen3.5-2b"),
+        r if r < 14 * GIB => ("8", "qwen3.5-4b"),
+        r if r < 28 * GIB => ("16", "qwen3.5-9b"),
+        _ => ("32", "gemma-4-26b-a4b"),
+    };
+    let id = if vram_mib >= 7 * 1024 && matches!(tier, "4" | "8") {
+        "qwen3.5-9b"
+    } else {
+        id
+    };
+    let ctx = by_id(id).map_or(8192, |e| e.ctx);
+    Recommendation { tier, id, ctx }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::devices::Device;
+    use super::*;
+
+    #[test]
+    fn entries_are_pinned_and_unique() {
+        let mut ids = std::collections::HashSet::new();
+        let mut files = std::collections::HashSet::new();
+        for e in CATALOG {
+            assert!(ids.insert(e.id), "duplicate id {}", e.id);
+            assert!(files.insert(e.model.file.to_ascii_lowercase()));
+            assert_eq!(e.revision.len(), 40, "{}: revision is a commit", e.id);
+            for f in std::iter::once(&e.model).chain(e.mmproj.as_ref()) {
+                assert_eq!(f.sha256.len(), 64, "{}", f.file);
+                assert!(f.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+                assert!(f.size > 0);
+                assert!(f.file.ends_with(".gguf") && !f.file.contains(['/', '\\']));
+            }
+            assert!(e.licence_url.starts_with("https://"));
+            assert!(!e.desc.ar.is_empty() && !e.desc.en.is_empty());
+        }
+        assert_eq!(CATALOG.iter().filter(|e| e.starter).count(), 1);
+        assert_eq!(starter().unwrap().kind, Kind::Chat);
+        let e = by_id("qwen3.5-4b").unwrap();
+        assert_eq!(
+            e.url(e.model.file),
+            "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf"
+        );
+        assert_eq!(by_file("qwen3.5-4b-q4_k_m.GGUF").unwrap().id, "qwen3.5-4b");
+        assert_eq!(e.mmproj_name(), "mmproj-Qwen3.5-4B-Q4_K_M.gguf");
+    }
+
+    #[test]
+    fn every_recommendation_is_in_the_catalog() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        for ram in [4, 8, 16, 32, 64] {
+            for vram in [0, 4096, 8192, 24576] {
+                let r = recommend(ram * GIB, vram);
+                assert_eq!(by_id(r.id).unwrap().kind, Kind::Chat);
+            }
+        }
+        // Windows reports a little less than the installed RAM.
+        assert_eq!(recommend(15_900_000_000, 0).id, "qwen3.5-9b");
+        assert_eq!(recommend(8 * GIB - 300_000_000, 0).id, "qwen3.5-4b");
+        assert_eq!(recommend(4 * GIB, 0).id, "qwen3.5-2b");
+        assert_eq!(recommend(64 * GIB, 8220).tier, "32");
+        assert_eq!(recommend(8 * GIB, 8220).id, "qwen3.5-9b");
+        assert_eq!(recommend(16 * GIB, 0).ctx, 16384);
+    }
+
+    #[test]
+    fn integrated_gpus_are_not_vram() {
+        let dev = |name: &str, mib| Device {
+            id: "Vulkan0".into(),
+            name: name.into(),
+            total_mib: mib,
+            free_mib: mib,
+        };
+        // This PC: the iGPU reports half the RAM as its total.
+        let d = [
+            dev("Intel(R) UHD Graphics 630", 32667),
+            dev("NVIDIA GeForce RTX 2070", 8220),
+        ];
+        assert_eq!(discrete_vram_mib(&d), 8220);
+        assert_eq!(discrete_vram_mib(&d[..1]), 0);
+        assert_eq!(discrete_vram_mib(&[]), 0);
+        for igpu in [
+            "Intel(R) Iris(R) Xe Graphics",
+            "Intel(R) HD Graphics 620",
+            "Intel(R) Arc(TM) Graphics",
+            "AMD Radeon(TM) Graphics",
+            "AMD Radeon 780M Graphics",
+            "Microsoft Basic Render Driver",
+            "llvmpipe (LLVM 15.0.7, 256 bits)",
+            "Qualcomm(R) Adreno(TM) X1-85 GPU",
+        ] {
+            assert!(is_integrated(igpu), "{igpu}");
+        }
+        for card in [
+            "NVIDIA GeForce RTX 2070",
+            "Intel(R) Arc(TM) A770 Graphics",
+            "AMD Radeon RX 7800 XT",
+            "AMD Radeon RX 6600M",
+        ] {
+            assert!(!is_integrated(card), "{card}");
+        }
+    }
+}

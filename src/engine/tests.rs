@@ -69,6 +69,7 @@ async fn stream_20(engine: &dyn Engine, model: &str) -> (String, Duration, ChatE
         ],
         temperature: Some(0.7),
         max_tokens: Some(20),
+        num_ctx: None,
         tools: None,
         think: Some(false),
     };

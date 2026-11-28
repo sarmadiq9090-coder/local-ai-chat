@@ -6,20 +6,23 @@
 //!   (`engine/PIN.toml`), run as a sidecar from `<exe dir>\engine\`.
 //! - [`ollama::OllamaEngine`]: the user's own Ollama ("use my Ollama").
 //!
-//! Callers pick a backend with [`Engines::get`]. Until the UI moves to the
-//! neutral `/api/app/engine/*` routes (WP3), it keeps using the Ollama proxy
-//! (`server/ollama_proxy.rs`), so both paths coexist.
+//! Callers pick a backend with [`Engines::get`]; the UI reaches both through
+//! the neutral `/api/app/engine/*` routes (`server/routes/engine.rs`). Models
+//! for the bundled engine come from the pinned [`catalog`] and are fetched by
+//! [`download`].
 //!
 //! Prompt caching: llama-server reuses the longest common prefix of the
 //! previous request in its slot (`cache_prompt: true`, always sent). Callers
 //! should therefore put the stable part first (system prompt, fixed documents)
 //! and the changing part last (retrieved passages, history, the question).
 
-// The neutral routes (WP3) and the assistants port (WP4) are the main callers;
-// until they land some of this API is only exercised by the tests.
+// The assistants port (WP4) is the main caller of `embed`; until it lands
+// some of this API is only exercised by the tests.
 #![allow(dead_code)]
 
+pub mod catalog;
 pub mod devices;
+pub mod download;
 pub mod job;
 pub mod llama;
 pub mod ollama;
@@ -68,6 +71,9 @@ pub struct ModelInfo {
     pub id: String,
     pub source: ModelSource,
     pub size: Option<u64>,
+    /// Ollama's `capabilities` ("completion", "thinking", "embedding", …), when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<String>>,
     #[serde(skip)]
     pub path: Option<PathBuf>,
 }
@@ -80,6 +86,8 @@ pub struct ChatRequest {
     pub messages: Vec<Value>,
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
+    /// Context length for this request (default: the `num_ctx` setting).
+    pub num_ctx: Option<u32>,
     /// OpenAI `tools` array (WP8), passed through as is.
     pub tools: Option<Value>,
     /// `Some(false)` asks a thinking model to answer directly.

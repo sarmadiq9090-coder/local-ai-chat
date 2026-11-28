@@ -1,7 +1,11 @@
 //! Ollama: health check, launching `ollama serve`, and the "use my Ollama"
-//! [`Engine`] backend over Ollama's OpenAI-compatible API (`/v1/*`).
-//! (Moved from `src/ollama.rs`; the UI's `/api/ollama/*` proxy still uses
-//! [`Ollama`] until WP3.)
+//! [`Engine`] backend.
+//!
+//! Chat uses Ollama's native `/api/chat` (NDJSON), because its OpenAI-style
+//! `/v1/chat/completions` has no per-request context length (`num_ctx`) and
+//! would silently cut long chats to the model's default (often 4096).
+//! Embeddings use `/v1/embeddings`; models come from `/api/tags` (sizes and
+//! capabilities); pull and delete are Ollama's own `/api/pull` and `/api/delete`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,7 +17,8 @@ use serde_json::{Value, json};
 use tokio::sync::RwLock;
 
 use super::{
-    BoxFut, ChatRequest, ChatStream, Engine, EngineKind, EngineStatus, ModelInfo, ModelSource,
+    BoxFut, ChatEvent, ChatRequest, ChatStream, Engine, EngineKind, EngineStatus, ModelInfo,
+    ModelSource,
 };
 use crate::config::Settings;
 
@@ -122,18 +127,28 @@ impl Engine for OllamaEngine {
 
     fn models(&self) -> BoxFut<'_, Vec<ModelInfo>> {
         Box::pin(async move {
-            let v = self.get_json("/v1/models").await?;
+            let v = self.get_json("/api/tags").await?;
             let mut out: Vec<ModelInfo> = v
-                .get("data")
+                .get("models")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter_map(|m| m.get("id").and_then(Value::as_str))
-                .map(|id| ModelInfo {
-                    id: id.to_string(),
-                    source: ModelSource::Ollama,
-                    size: None,
-                    path: None,
+                .filter_map(|m| {
+                    Some(ModelInfo {
+                        id: m.get("name")?.as_str()?.to_string(),
+                        source: ModelSource::Ollama,
+                        size: m.get("size").and_then(Value::as_u64),
+                        capabilities: m
+                            .get("capabilities")
+                            .and_then(Value::as_array)
+                            .map(|c| {
+                                c.iter()
+                                    .filter_map(|x| x.as_str().map(String::from))
+                                    .collect()
+                            })
+                            .filter(|c: &Vec<String>| !c.is_empty()),
+                        path: None,
+                    })
                 })
                 .collect();
             out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -155,28 +170,33 @@ impl Engine for OllamaEngine {
     fn chat_stream(&self, req: ChatRequest) -> BoxFut<'_, ChatStream> {
         Box::pin(async move {
             self.ensure_running(&req.model).await?;
+            let num_ctx = match req.num_ctx {
+                Some(n) => n,
+                None => self.settings.read().await.num_ctx,
+            };
+            let mut options = json!({ "num_ctx": num_ctx });
+            if let Some(t) = req.temperature {
+                options["temperature"] = json!(t);
+            }
+            if let Some(n) = req.max_tokens {
+                options["num_predict"] = json!(n);
+            }
             let mut body = json!({
                 "model": req.model,
                 "messages": req.messages,
                 "stream": true,
-                "stream_options": { "include_usage": true },
+                "options": options,
             });
-            if let Some(t) = req.temperature {
-                body["temperature"] = json!(t);
-            }
-            if let Some(n) = req.max_tokens {
-                body["max_tokens"] = json!(n);
-            }
             if let Some(tools) = req.tools {
                 body["tools"] = tools;
             }
-            if req.think == Some(false) {
-                body["reasoning_effort"] = json!("none");
+            if let Some(think) = req.think {
+                body["think"] = json!(think);
             }
             let resp = self
                 .ollama
                 .http()
-                .post(format!("{}/v1/chat/completions", self.url().await))
+                .post(format!("{}/api/chat", self.url().await))
                 .json(&body)
                 .send()
                 .await
@@ -184,7 +204,7 @@ impl Engine for OllamaEngine {
             if !resp.status().is_success() {
                 anyhow::bail!("Ollama: {}", super::error_text(resp).await);
             }
-            Ok(super::sse::chat_events(resp, ()))
+            Ok(ndjson_events(resp))
         })
     }
 
@@ -259,6 +279,176 @@ impl Engine for OllamaEngine {
     }
 }
 
+impl OllamaEngine {
+    /// `POST /api/pull` (streamed NDJSON `{status, total?, completed?}` lines).
+    pub async fn pull(&self, model: &str) -> anyhow::Result<reqwest::Response> {
+        let url = self.url().await;
+        anyhow::ensure!(self.ollama.start(&url).await, "Ollama is not reachable");
+        let resp = self
+            .ollama
+            .http()
+            .post(format!("{url}/api/pull"))
+            .json(&json!({ "model": model, "stream": true }))
+            .send()
+            .await
+            .context("Ollama is not reachable")?;
+        if !resp.status().is_success() {
+            anyhow::bail!("Ollama: {}", super::error_text(resp).await);
+        }
+        Ok(resp)
+    }
+
+    /// `DELETE /api/delete`.
+    pub async fn delete(&self, model: &str) -> anyhow::Result<()> {
+        let resp = self
+            .ollama
+            .http()
+            .delete(format!("{}/api/delete", self.url().await))
+            .timeout(Duration::from_secs(30))
+            .json(&json!({ "model": model }))
+            .send()
+            .await
+            .context("Ollama is not reachable")?;
+        if !resp.status().is_success() {
+            anyhow::bail!("Ollama: {}", super::error_text(resp).await);
+        }
+        Ok(())
+    }
+}
+
+/// One `/api/chat` NDJSON line → events. Returns true when the stream is over
+/// (done or an error).
+fn ollama_line(v: &Value, out: &mut Vec<anyhow::Result<ChatEvent>>) -> bool {
+    if let Some(e) = v.get("error").and_then(Value::as_str) {
+        out.push(Err(anyhow::anyhow!("Ollama: {e}")));
+        return true;
+    }
+    let msg = v.get("message");
+    let text = |k: &str| {
+        msg.and_then(|m| m.get(k))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
+    if let Some(text) = text("thinking") {
+        out.push(Ok(ChatEvent::Reasoning { text }));
+    }
+    if let Some(text) = text("content") {
+        out.push(Ok(ChatEvent::Content { text }));
+    }
+    if let Some(calls) = msg
+        .and_then(|m| m.get("tool_calls"))
+        .filter(|c| !c.is_null())
+    {
+        out.push(Ok(ChatEvent::ToolCalls {
+            calls: calls.clone(),
+        }));
+    }
+    if v.get("done").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    let n = |k: &str| v.get(k).and_then(Value::as_u64);
+    let usage = match (n("prompt_eval_count"), n("eval_count")) {
+        (None, None) => None,
+        (p, c) => Some(json!({
+            "prompt_tokens": p.unwrap_or(0),
+            "completion_tokens": c.unwrap_or(0),
+        })),
+    };
+    let timings = match (n("eval_count"), n("eval_duration")) {
+        (Some(c), Some(d)) if d > 0 => Some(json!({
+            "predicted_n": c,
+            "predicted_ms": d as f64 / 1e6,
+            "predicted_per_second": c as f64 / (d as f64 / 1e9),
+        })),
+        _ => None,
+    };
+    out.push(Ok(ChatEvent::Done {
+        finish_reason: v
+            .get("done_reason")
+            .and_then(Value::as_str)
+            .map(String::from),
+        usage,
+        timings,
+    }));
+    true
+}
+
+/// Returns true when the stream is over (done or error).
+fn decode_line(line: &[u8], out: &mut Vec<anyhow::Result<ChatEvent>>) -> bool {
+    let line = String::from_utf8_lossy(line);
+    let line = line.trim();
+    if line.is_empty() {
+        return false;
+    }
+    match serde_json::from_str::<Value>(line) {
+        Ok(v) => ollama_line(&v, out),
+        Err(e) => {
+            out.push(Err(anyhow::anyhow!("Ollama stream: bad line ({e})")));
+            true
+        }
+    }
+}
+
+/// Decode an `/api/chat` NDJSON stream; it ends with exactly one `Done` (or an error).
+pub(crate) fn ndjson_events(resp: reqwest::Response) -> ChatStream {
+    use futures_util::StreamExt;
+    use std::collections::VecDeque;
+    type Body = futures_util::stream::BoxStream<'static, reqwest::Result<Vec<u8>>>;
+    struct St {
+        body: Body,
+        buf: Vec<u8>,
+        queue: VecDeque<anyhow::Result<ChatEvent>>,
+        finished: bool,
+    }
+    let st = St {
+        body: resp.bytes_stream().map(|r| r.map(|b| b.to_vec())).boxed(),
+        buf: Vec::new(),
+        queue: VecDeque::new(),
+        finished: false,
+    };
+    futures_util::stream::unfold(st, |mut st| async move {
+        loop {
+            if let Some(ev) = st.queue.pop_front() {
+                return Some((ev, st));
+            }
+            if st.finished {
+                return None;
+            }
+            let mut out = Vec::new();
+            match st.body.next().await {
+                Some(Ok(bytes)) => {
+                    st.buf.extend_from_slice(&bytes);
+                    while let Some(nl) = st.buf.iter().position(|&b| b == b'\n') {
+                        let line: Vec<u8> = st.buf.drain(..=nl).collect();
+                        if decode_line(&line, &mut out) {
+                            st.finished = true;
+                            break;
+                        }
+                    }
+                }
+                Some(Err(e)) => {
+                    st.finished = true;
+                    out.push(Err(anyhow::anyhow!("Ollama stream: {e}")));
+                }
+                None => {
+                    st.finished = true;
+                    let line = std::mem::take(&mut st.buf);
+                    if !decode_line(&line, &mut out) {
+                        out.push(Ok(ChatEvent::Done {
+                            finish_reason: None,
+                            usage: None,
+                            timings: None,
+                        }));
+                    }
+                }
+            }
+            st.queue.extend(out);
+        }
+    })
+    .boxed()
+}
+
 /// Longest wait for a freshly spawned `ollama serve` to answer.
 const START_WAIT: Duration = Duration::from_secs(20);
 
@@ -315,7 +505,39 @@ fn spawn_detached(exe: &PathBuf, args: &[&str]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_local_url;
+    use super::*;
+
+    #[test]
+    fn native_chat_lines_become_events() {
+        let mut out = Vec::new();
+        let lines = [
+            r#"{"message":{"role":"assistant","content":"","thinking":"hmm"},"done":false}"#,
+            r#"{"message":{"role":"assistant","content":"Hi"},"done":false}"#,
+            r#"{"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":5,"eval_count":20,"eval_duration":500000000}"#,
+        ];
+        let ends: Vec<bool> = lines
+            .iter()
+            .map(|l| decode_line(l.as_bytes(), &mut out))
+            .collect();
+        assert_eq!(ends, [false, false, true]);
+        let ev: Vec<ChatEvent> = out.into_iter().map(Result::unwrap).collect();
+        assert_eq!(ev[0], ChatEvent::Reasoning { text: "hmm".into() });
+        assert_eq!(ev[1], ChatEvent::Content { text: "Hi".into() });
+        let ChatEvent::Done {
+            finish_reason,
+            usage,
+            timings,
+        } = &ev[2]
+        else {
+            panic!("{ev:?}")
+        };
+        assert_eq!(finish_reason.as_deref(), Some("stop"));
+        assert_eq!(usage.as_ref().unwrap()["completion_tokens"], 20);
+        assert_eq!(timings.as_ref().unwrap()["predicted_per_second"], 40.0);
+        let mut out = Vec::new();
+        assert!(decode_line(br#"{"error":"model not found"}"#, &mut out));
+        assert!(out[0].is_err());
+    }
 
     #[test]
     fn local_urls_only() {
