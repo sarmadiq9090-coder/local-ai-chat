@@ -1518,7 +1518,10 @@ async fn cut_tool_arguments_go_back_as_empty_json() {
     let t = msgs.iter().find(|m| m["role"] == "tool").unwrap();
     assert!(t["content"].as_str().unwrap().contains("from_reply"));
     let trace = of_type(&evs, "tool_trace");
-    assert_eq!(trace[0]["messages"][0]["tool_calls"][0]["function"]["arguments"], "{}");
+    assert_eq!(
+        trace[0]["messages"][0]["tool_calls"][0]["function"]["arguments"],
+        "{}"
+    );
 }
 
 #[test]
@@ -1531,6 +1534,9 @@ fn broken_history_tool_args_are_repaired() {
     ];
     assert!(crate::engine::repair_tool_args(&mut msgs));
     assert_eq!(msgs[0]["tool_calls"][0]["function"]["arguments"], "{}");
-    assert_eq!(msgs[0]["tool_calls"][1]["function"]["arguments"], "{\"ok\":1}");
+    assert_eq!(
+        msgs[0]["tool_calls"][1]["function"]["arguments"],
+        "{\"ok\":1}"
+    );
     assert!(!crate::engine::repair_tool_args(&mut msgs));
 }

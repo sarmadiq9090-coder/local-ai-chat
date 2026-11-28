@@ -958,8 +958,12 @@ pub fn check(call: &Call) -> Result<(Tool, Value), ToolError> {
     let args: Value = if raw.is_empty() {
         json!({})
     } else {
-        serde_json::from_str(raw)
-            .map_err(|e| ToolError::new("bad_json", format!("arguments are not JSON: {e}. {BAD_JSON_HINT}")))?
+        serde_json::from_str(raw).map_err(|e| {
+            ToolError::new(
+                "bad_json",
+                format!("arguments are not JSON: {e}. {BAD_JSON_HINT}"),
+            )
+        })?
     };
     validate(&tool.schema(), &args).map_err(|m| ToolError::new("bad_arguments", m))?;
     Ok((tool, args))

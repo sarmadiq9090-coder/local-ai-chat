@@ -1569,7 +1569,9 @@ mod unit {
                     }
                 }),
             );
-            let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let l = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap();
             let port = l.local_addr().unwrap().port();
             tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
             port
@@ -1597,7 +1599,8 @@ mod unit {
             r.messages.push(json!({"role": "assistant", "content": "", "tool_calls": [
                 {"id": "c1", "type": "function",
                  "function": {"name": "create_docx", "arguments": "{\"title\":\"t\",\"markdown\":\"cut"}}]}));
-            r.messages.push(json!({"role": "tool", "tool_call_id": "c1", "content": "{}"}));
+            r.messages
+                .push(json!({"role": "tool", "tool_call_id": "c1", "content": "{}"}));
             r.messages.push(json!({"role": "user", "content": "again"}));
             let res = e.chat_stream(r).await;
             let bodies = seen.lock().unwrap().clone();

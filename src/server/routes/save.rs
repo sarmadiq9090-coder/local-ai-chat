@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::error::{ApiError, ApiResult};
 use crate::server::AppState;
-use crate::tools::write::{free_name, ooxml, slug};
+use crate::tools::write::{free_name, ooxml, slug, without_title_heading};
 
 /// Largest reply text / HTML accepted (bytes).
 pub const MAX_BODY: usize = 2 * 1024 * 1024;
@@ -40,10 +40,7 @@ struct SaveReq {
     html: String,
 }
 
-async fn save_reply(
-    State(s): State<AppState>,
-    Json(req): Json<SaveReq>,
-) -> ApiResult<Json<Value>> {
+async fn save_reply(State(s): State<AppState>, Json(req): Json<SaveReq>) -> ApiResult<Json<Value>> {
     let ext: &'static str = match req.format.as_str() {
         "docx" => "docx",
         "pdf" => "pdf",
@@ -54,7 +51,11 @@ async fn save_reply(
     if req.markdown.len() > MAX_BODY || req.html.len() > MAX_BODY {
         return Err(ApiError::bad_request("the reply is too long").with_code("too_large"));
     }
-    let src = if ext == "pdf" { &req.html } else { &req.markdown };
+    let src = if ext == "pdf" {
+        &req.html
+    } else {
+        &req.markdown
+    };
     if src.trim().is_empty() {
         return Err(ApiError::bad_request("nothing to save").with_code("empty"));
     }
@@ -62,7 +63,10 @@ async fn save_reply(
     let dir = s.paths.export_dir.clone();
     let path = tokio::task::spawn_blocking(move || -> Result<PathBuf, ApiError> {
         let bytes = match ext {
-            "docx" => ooxml::docx(&title, &req.markdown).map_err(internal)?,
+            "docx" => {
+                let md = without_title_heading(&title, &req.markdown);
+                ooxml::docx(&title, md).map_err(internal)?
+            }
             "md" => req.markdown.into_bytes(),
             "txt" => plain_text(&req.markdown).into_bytes(),
             _ => print_pdf(&printable_html(&title, &req.html))?,
@@ -117,12 +121,18 @@ pub fn plain_text(md: &str) -> String {
             continue;
         }
         let t = t.trim_start_matches('#').trim_start();
-        let t = if line.trim_start().starts_with('#') { t } else { line };
+        let t = if line.trim_start().starts_with('#') {
+            t
+        } else {
+            line
+        };
         let mut s = t.replace("**", "").replace("__", "").replace('`', "");
         // [text](url) → text (url)
         while let Some(a) = s.find("](") {
             let Some(open) = s[..a].rfind('[') else { break };
-            let Some(close) = s[a..].find(')').map(|c| a + c) else { break };
+            let Some(close) = s[a..].find(')').map(|c| a + c) else {
+                break;
+            };
             let text = s[open + 1..a].to_string();
             let url = s[a + 2..close].to_string();
             s.replace_range(open..=close, &format!("{text} ({url})"));
@@ -133,7 +143,10 @@ pub fn plain_text(md: &str) -> String {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// A standalone page for printing: no scripts (CSP), right to left with each
@@ -175,8 +188,11 @@ pub fn find_edge() -> Option<PathBuf> {
 /// (Edge's `--blink-settings=scriptEnabled=false` stops it printing at all). Blocking.
 fn print_pdf(html: &str) -> Result<Vec<u8>, ApiError> {
     let edge = find_edge().ok_or_else(|| {
-        ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Microsoft Edge was not found")
-            .with_code("pdf_unavailable")
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Microsoft Edge was not found",
+        )
+        .with_code("pdf_unavailable")
     })?;
     let work = std::env::temp_dir().join(format!("lemon-pdf-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&work).map_err(internal)?;
@@ -195,7 +211,10 @@ fn print_pdf(html: &str) -> Result<Vec<u8>, ApiError> {
             "--disable-sync",
             "--no-pdf-header-footer",
         ])
-        .arg(format!("--user-data-dir={}", work.join("profile").display()))
+        .arg(format!(
+            "--user-data-dir={}",
+            work.join("profile").display()
+        ))
         .arg(format!("--print-to-pdf={}", out.display()))
         .arg(url)
         .stdin(std::process::Stdio::null())
@@ -208,8 +227,11 @@ fn print_pdf(html: &str) -> Result<Vec<u8>, ApiError> {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = cmd.spawn().map_err(|e| {
-            ApiError::new(StatusCode::SERVICE_UNAVAILABLE, format!("cannot start Edge: {e}"))
-                .with_code("pdf_unavailable")
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("cannot start Edge: {e}"),
+            )
+            .with_code("pdf_unavailable")
         })?;
         let start = Instant::now();
         loop {
@@ -219,15 +241,19 @@ fn print_pdf(html: &str) -> Result<Vec<u8>, ApiError> {
             if start.elapsed() > PDF_TIMEOUT {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(ApiError::new(StatusCode::GATEWAY_TIMEOUT, "Edge took too long")
-                    .with_code("pdf_failed"));
+                return Err(
+                    ApiError::new(StatusCode::GATEWAY_TIMEOUT, "Edge took too long")
+                        .with_code("pdf_failed"),
+                );
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         match std::fs::read(&out) {
             Ok(b) if b.starts_with(b"%PDF") => Ok(b),
-            _ => Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Edge made no PDF")
-                .with_code("pdf_failed")),
+            _ => Err(
+                ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Edge made no PDF")
+                    .with_code("pdf_failed"),
+            ),
         }
     })();
     // Edge may still hold its profile for a moment after it exits.

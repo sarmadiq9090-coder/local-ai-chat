@@ -849,8 +849,9 @@ async function generate(conv, fromSend = false) {
     if (!ai.thinking?.trim()) delete ai.thinking;
     state.controller = null;
     state.streaming = false;
-    const cancelled = fromSend && ai.stopped && !ai.content && !ai.thinking && !ai.tools?.length &&
-      conv.messages.at(-1) === ai && conv.messages.at(-2)?.role === "user";
+    // Only in the open chat: the text must land in the composer the user sees.
+    const cancelled = fromSend && state.current === conv && ai.stopped && !ai.content && !ai.thinking &&
+      !ai.tools?.length && conv.messages.at(-1) === ai && conv.messages.at(-2)?.role === "user";
     if (cancelled) {
       conv.messages.pop();
       const userMsg = conv.messages.pop();

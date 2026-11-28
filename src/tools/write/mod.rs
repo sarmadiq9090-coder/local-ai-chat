@@ -495,8 +495,8 @@ pub fn slides(v: &Value) -> Result<Vec<Slide>, ToolError> {
 
 // ---------- from_reply ----------
 
-/// Shorter text written before a `create_docx` call is taken as a preface
-/// ("I'll save it now…"), not the document.
+/// One line shorter than this, written before a `create_docx` call, is taken
+/// as a preface ("I'll save it now…"), not the document.
 pub const MIN_REPLY_CHARS: usize = 200;
 
 /// The reply `create_docx` saves with `from_reply`: this round's text when it
@@ -511,8 +511,10 @@ pub fn reply_source(round_text: &str, history: &[Value]) -> Option<String> {
         .filter_map(|m| m.get("content").and_then(Value::as_str))
         .map(str::trim)
         .find(|c| !c.is_empty());
+    // A preface is one short line; a short text with several lines is a document.
+    let preface = !now.contains('\n') && now.chars().count() < MIN_REPLY_CHARS;
     match earlier {
-        Some(e) if now.chars().count() < MIN_REPLY_CHARS => Some(e.to_string()),
+        Some(e) if preface => Some(e.to_string()),
         _ if !now.is_empty() => Some(now.to_string()),
         _ => None,
     }
@@ -532,13 +534,30 @@ pub fn with_reply(call: &super::Call, reply: Option<&str>) -> super::Call {
         .get("markdown")
         .and_then(Value::as_str)
         .is_some_and(|m| !m.trim().is_empty());
-    if args.get("from_reply") == Some(&json!(true)) && !has_md {
-        if let Some(r) = reply {
-            args.insert("markdown".into(), json!(r));
-            out.arguments = Value::Object(args).to_string();
-        }
+    if args.get("from_reply") == Some(&json!(true))
+        && !has_md
+        && let Some(r) = reply
+    {
+        args.insert("markdown".into(), json!(r));
+        out.arguments = Value::Object(args).to_string();
     }
     out
+}
+
+/// `md` without its first line when that line is a heading equal to `title`
+/// (the Word file already starts with the title). Pure.
+pub fn without_title_heading<'a>(title: &str, md: &'a str) -> &'a str {
+    let body = md.trim_start();
+    let (first, rest) = body.split_once('\n').unwrap_or((body, ""));
+    let heading = first.trim_start_matches('#');
+    let same = first.starts_with('#')
+        && heading.starts_with([' ', '\t'])
+        && heading.trim().trim_end_matches('#').trim() == title.trim();
+    if same && !title.trim().is_empty() {
+        rest
+    } else {
+        md
+    }
 }
 
 // ---------- the tools ----------
@@ -577,7 +596,7 @@ async fn create(tool: Tool, ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, To
                     "give `from_reply`: true (after writing the document as your reply) or `markdown`"
                 }));
             }
-            let bytes = ooxml::docx(&given_title, &md);
+            let bytes = ooxml::docx(&given_title, without_title_heading(&given_title, &md));
             let preview: String = md.chars().take(400).collect();
             (
                 "docx",
