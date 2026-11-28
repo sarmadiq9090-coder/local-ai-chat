@@ -36,6 +36,7 @@ const SITE_URL = "https://fastkiwi.app/";
 let info = null;        // last /update/check response
 let button = null;      // sidebar footer button
 let installing = false;
+let store = null;       // Store build (no self-updater): { store_uri } from /update/check, else null
 let manualChecked = false; // the user pressed "Check for updates": keep showing the result
 
 /** Ask the backend (it caches for 10 min unless `force`). Never throws. */
@@ -50,8 +51,12 @@ export async function checkForUpdates({ force = false } = {}) {
   return info;
 }
 
+let noticeShown = false;
 function handleJustUpdated(res) {
-  if (res?.just_updated) toast(t("upd_done_toast", { version: res.just_updated }), "success", 6000);
+  if (!res?.just_updated || noticeShown) return;
+  noticeShown = true; // the backend keeps the notice until acknowledged: show it once
+  toast(t("upd_done_toast", { version: res.just_updated }), "success", 6000);
+  api.ackUpdateNotice().catch(() => {});
 }
 
 function renderButton() {
@@ -164,6 +169,13 @@ async function reloadWhenBack() {
 /** "Updates" section appended to the settings form (see features/settings "settings-open"). */
 export function renderSettingsSection({ form, draft, contribute } = {}) {
   if (!form) return;
+  if (store) { // Microsoft Store build: the Store updates Lemon, nothing to check or toggle
+    form.append(el("div", { class: "field upd-section" },
+      el("span", { class: "field-label" }, t("upd_section")),
+      el("p", { class: "upd-store", dir: "auto" }, t("upd_store")),
+      store.store_uri ? el("a", { class: "btn small", href: store.store_uri }, t("upd_store_open")) : null));
+    return;
+  }
   const auto = el("input", { type: "checkbox", id: "upd-auto", "aria-label": t("upd_auto") });
   auto.checked = (draft ?? state.settings)?.auto_update !== false;
   const wasOn = state.settings?.auto_update !== false;
@@ -215,6 +227,10 @@ export default {
   },
   async start() {
     await settingsLoaded;
+    try {
+      const local = await api.getUpdateInfo({ local: 1 });
+      if (local?.store) { store = { store_uri: local.store_uri || null }; return; } // no update checks
+    } catch { /* ignore: the normal path below copes */ }
     if (state.settings?.auto_update !== false) {
       checkForUpdates(); // not awaited: never delay startup on the network
     } else {

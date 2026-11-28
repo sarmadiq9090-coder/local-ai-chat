@@ -1,0 +1,19 @@
+/* report.css — report dialog, the AI disclosure line under the composer, the About section. */
+
+.ai-note { max-width: var(--content-w); margin: 4px auto 0; font-size: 12px; color: var(--muted); text-align: center; }
+#main.is-empty .ai-note { display: none; }
+
+.rep-intro, .rep-note { margin: 0 0 10px; font-size: 14px; }
+.rep-note { color: var(--muted); font-size: 13px; }
+.rep-preview {
+  width: 100%; min-height: 180px; max-height: 40vh; resize: vertical; box-sizing: border-box;
+  font: inherit; font-size: 13px; line-height: 1.5; text-align: start; unicode-bidi: plaintext;
+  color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+}
+.rep-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+a.btn.rep-open { text-decoration: none; display: inline-flex; align-items: center; }
+
+.rep-about { border-top: 1px solid var(--line); padding-top: 14px; }
+.rep-about p { margin: 0 0 8px; font-size: 14px; }
+.rep-about .rep-ver { font-weight: 600; }
+.rep-about a { color: var(--accent); font-size: 14px; }

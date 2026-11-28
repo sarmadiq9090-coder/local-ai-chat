@@ -4,9 +4,10 @@ All endpoints are served by the Rust backend on the same origin as the UI (`http
 JSON in / JSON out unless noted. Errors: non-2xx status with body `{"error": "message"}` — including
 request rejections under `/api/app` (malformed JSON → 400, wrong field types → 422, missing
 `Content-Type` → 415, bad path/query → 400, body over 64 MB → 413, wrong method → 405, unknown
-`/api/...` route → 404), the request guard's 403 (foreign `Host`/`Origin`, or a `Sec-Fetch-Site` other than `same-origin`/`none`), and a 413 for an oversized
-body on `/api/ollama/*`. Some errors add a machine-readable `"code"` (and a technical `"detail"`) so the
-UI can show a localized message: `ollama_unreachable` (502), `corrupt` (500), `invalid_ollama_url` (400).
+`/api/...` route → 404) and the request guard's 403 (foreign `Host`/`Origin`, or a `Sec-Fetch-Site`
+other than `same-origin`/`none`). Some errors add a machine-readable `"code"` (and a technical `"detail"`) so the
+UI can show a localized message: `ollama_unreachable` (502), `corrupt` (500), `invalid_ollama_url` (400), and the
+local-engine codes listed under "Local engine".
 
 ## App endpoints (`/api/app/...`)
 
@@ -24,14 +25,6 @@ Implemented in `src/server/routes/<feature>.rs` (one file per feature, merged in
 | PUT | `/api/app/conversations/{id}` | `Conversation` | `{ "ok": true }` — create or replace |
 | DELETE | `/api/app/conversations/{id}` | – | `{ "ok": true }` |
 | POST | `/api/app/export` | `{ "filename": string, "content": string }` | `{ "path": string }` — saved to `Documents\LocalAiChat\` and revealed in Explorer; an existing file is never overwritten (`name (2).md`, `name (3).md`…) |
-
-## Ollama passthrough (`/api/ollama/...`)
-
-`/api/ollama/<anything>` is forwarded verbatim to `<settings.ollama_url>/api/<anything>` (same method, body, query).
-Streaming responses (NDJSON from `/chat`, `/pull`) are streamed through unchanged.
-Ollama's own responses (including its errors) pass through unchanged. If Ollama can't be reached:
-**502** `{ "error": "Ollama is not reachable", "code": "ollama_unreachable", "detail": string /* reqwest error */ }`.
-Useful ones: `GET tags`, `POST show`, `POST chat`, `POST pull`, `DELETE delete`, `GET ps`.
 
 ## Types
 
@@ -52,6 +45,15 @@ type Settings = {
   digits: "latn" | "arab";   // digits in the Arabic UI: "latn" 123 (default) or "arab" ١٢٣
                              // (unknown → "latn"). The English UI always shows 123.
   auto_update: boolean;      // check GitHub for a newer release on start + every 6 h, default true
+  idle_unload_minutes: number; // stop the bundled engine after N minutes without a request, to free
+                             // RAM/VRAM; default 10, 0 = never, at most 1440
+  engine: "llama" | "ollama"; // local backend: the bundled engine (default) or the user's Ollama (unknown →
+                             // "llama"). A settings file with a non-empty default_model but no `engine`
+                             // (a 2.x user) loads as "ollama". Ollama is auto-started only for "ollama".
+  mode: "local" | "online";  // sidebar switch «على جهازي | على الإنترنت» (unknown → "local")
+  firstrun_done: boolean;    // the first-run dialog was closed (default false)
+  kiwi_tools: boolean;       // «أدوات كيوي (تجريبي)»: the model may call the Kiwi tools (default false)
+  instafind_path: string;    // user-picked InstaFind bahth.exe ("" = none; another file name → "")
 };
 // settings.json that can't be parsed is renamed to `settings.json.corrupt-<unix seconds>` (and
 // logged) before the defaults are used, so it is never silently overwritten.
@@ -116,8 +118,10 @@ with `{ error: "document too large: …" | "knowledge base too large: …", name
 | POST | `/api/app/assistants/{id}/docs` | `multipart/form-data` with one or more file fields **or** JSON `{ name, text }` (a note). Query `model=` (optional): chat model for digests when the assistant has none | NDJSON stream (see below); per document a final `{ doc: DocMeta, digest_error?: string }` or `{ error, name, missing_model?, code? }` (`code`: `"no_text_scanned"` = a PDF without any text, probably images only; `"no_text"` = no text at all). In a multi-file upload, progress lines also carry `{ name, file, files }` (1-based position of the file being processed). For a deep-mode assistant each document is digested after indexing (`digesting` progress); a failed digest only adds `digest_error`. Closing the stream stops after the current step |
 | GET | `/api/app/assistants/{id}/docs/{doc_id}` | – | `{ text, offset, total_chars, chunks, digest_chunks, pages: number \| null, warning: string \| null }` — extracted plain text (e.g. to edit a note). Query `offset=` / `limit=` (characters) return one page of a large document |
 | DELETE | `/api/app/assistants/{id}/docs/{doc_id}` | – | `{ "ok": true }` (its chunks are removed) |
+| GET | `/api/app/assistants/builtin/windows` | – | `{ id: "kiwi-windows", installed, up_to_date, articles, pack_hash }`: state of the built-in read-only «مساعد ويندوز» (Arabic Windows knowledge pack embedded in the exe) |
+| POST | `/api/app/assistants/builtin/windows` | – | Enable it, or refresh it after an app update (the pack hash changed): NDJSON progress, final `{ assistant }` or `{ error, missing_model? }`; 424 first when the embedding model is missing. The assistant has `builtin: "windows-ar"`; its documents carry `settings_uri` (`ms-settings:<page>` only). Edits to its texts and documents answer 403; `model`/`num_ctx`/`think` and DELETE (= disable) are allowed |
 | POST | `/api/app/assistants/{id}/reindex` | – | NDJSON stream; final `{ assistant: Assistant }` or `{ error, missing_model? }` |
-| POST | `/api/app/assistants/{id}/search` | `{ query: string, k?: number }` (k default 5, max 50) | `{ results: SearchResult[] }`, best first — `[]` when nothing passes the score threshold (0.42) or is within 0.15 of the best score; **409** `reindex_required` on a stale index. Digest chunks are never returned |
+| POST | `/api/app/assistants/{id}/search` | `{ query: string, k?: number }` (k default 5, max 50) | `{ results: SearchResult[] }`, best first — `[]` when nothing passes the score threshold (0.46) or is within 0.15 of the best score; **409** `reindex_required` on a stale index. Digest chunks are never returned |
 | GET | `/api/app/assistants/templates` | – | `InstructionTemplate[]` (legal, tutor, support, research, hr, techdocs) |
 | POST | `/api/app/assistants/{id}/context` | `ContextRequest` | `ContextResult` — retrieval for one chat turn (deep mode: query rewriting, digests, neighbour expansion, token budget; otherwise `/search`-like with k 5). **409** `reindex_required` on a stale index |
 | POST | `/api/app/assistants/{id}/digest` | `{ doc_id?: string, force?: boolean, model?: string }` (default: every document without a good digest; `force` regenerates; `model` = chat model when the assistant has none) | NDJSON: `{ status: "digesting" \| "embedding" \| "saving", done, total }` lines, per document `{ doc: DocMeta }` or `{ error, name }`, final `{ assistant }`. 400 if no chat model can be chosen. Closing the stream cancels (the digest is then marked failed) |
@@ -207,6 +211,7 @@ refused. With an empty key list (current builds) only the sha256 is checked. Sam
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/app/update/check` | – | `UpdateCheck`. Query: `force=1` bypasses the 10-min cache; `local=1` skips the network (cached result or just `current`). Network problems never give a 5xx: `available: false` + `error`. GitHub refuses the check or has no release / repo (HTTP 403, 404, 429) → `available: false`, `error` + `code: "unreachable"` (the UI shows a neutral "can't be reached right now, we'll try again later" text, on a manual check only). |
+| POST | `/api/app/update/ack` | – | `{ok: true}`. The UI showed the `just_updated` notice: forget it. `GET /update/check` only reads it (any caller may ask, none consumes it), so call this after displaying it. |
 | POST | `/api/app/update/install` | – | NDJSON stream: `{ "status": "downloading", "downloaded": number, "total": number \| null }` … `{ "status": "verifying" }` … `{ "status": "restarting" }`, or a final `{ "error": string, "code"?: "signature" }` (no update, insecure URL, download failed or too large, checksum mismatch, signature missing/invalid → `code: "signature"`, swap failed — the current exe is left in place). After `restarting` the exe was swapped (old one → `local-ai-chat.old.exe`), the new exe was started with `--after-update` (plus `--serve <port>` in dev mode) and this process exits ~1 s later. |
 
 ```ts
@@ -218,9 +223,14 @@ type UpdateCheck = {
   published_at?: string;      // ISO 8601
   error?: string;             // check failed (offline, rate limit, bad release)
   code?: "unreachable";       // with error: HTTP 403/404/429 from the update server
-  just_updated?: string;      // set once after a restart into a new version (from --after-update)
+  just_updated?: string;      // after a restart into a new version (from --after-update); stays until POST /update/ack
 };
 ```
+
+**Store build** (`--features store`, `src/server/routes/update_store.rs`): `src/update.rs` is not compiled and
+`/update/install` does not exist. `GET /update/check` returns `{ current, available: false, store: true, store_uri: string | null }`
+(`store_uri` = `ms-windows-store://pdp/?productid=<id>` once `store::PRODUCT_ID` is set); the UI then shows
+«التحديثات من Microsoft Store» with that link and makes no update check.
 
 ## Crash notice — `/api/app/crash...`
 
@@ -272,6 +282,157 @@ type MoreFromApp = {
 
 The native window opens `https://` links in the default browser and, as its only custom scheme,
 exactly `ms-windows-store://pdp/?productid=<id>` (`src/window.rs`).
+
+## Local engine — `/api/app/engine/...`
+
+Implemented in `src/server/routes/engine.rs` and `src/engine/` (Lemon 3.0). The bundled llama.cpp
+`llama-server` (pinned in `engine/PIN.toml`, run from `<exe dir>\engine\`) or the user's Ollama, behind one
+`Engine` trait. Routes that take `engine` (body field or `?engine=` query, `"llama" | "ollama"`) fall back to
+the `engine` setting. Error codes (`{"error", "code"}`): `engine_missing` (engine files not next to the exe),
+`engine_start` (the server did not start), `model_not_found` (404), `ollama_unreachable` (502), `engine_error`;
+downloads: `disk_full`, `checksum`, `network`, `io`, `busy` (409: already downloading), `store_mode`,
+`read_only` (deleting the starter model).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/app/engine/status` | – | `{ engine: "llama" \| "ollama", store_mode: bool, llama: EngineStatus, ollama: EngineStatus, devices: Device[], ram: Ram \| null, engine_download: { size, partial, busy } \| null }` — `engine_download` is set while the portable build has no engine (see below) |
+| POST | `/api/app/engine/install` | – | Portable build only (no route in the Store build). NDJSON: `{ status: "downloading", completed, total }` … `{ status: "verifying" }` … `{ status: "extracting" }` … `{ status: "success" }` or a final `{ error, code }` (download codes; `busy` 409). Closing the response pauses (the partial zip is resumed next time). On success the bundled engine becomes the `engine` setting |
+| GET | `/api/app/engine/models` | `?engine=` | `{ engine, models: EngineModel[] }` — llama: GGUF files in `<exe dir>\models\starter\` (`source: "starter"`, read-only) and `%LOCALAPPDATA%\LocalAiChat\models\` (`"user"`); ollama: `/api/tags` |
+| GET | `/api/app/engine/catalog` | – | `Catalog` — the pinned models (`src/engine/catalog.rs`) with install state and the pick for this PC |
+| POST | `/api/app/engine/pull` | `{ id }` (catalog id) or `{ engine: "ollama", model }` (Ollama tag; refused in Store mode) | NDJSON. Catalog: `{ status: "downloading", completed, total }` … `{ status: "verifying" }` … `{ status: "success", model }` or a final `{ error, code }`. Ollama: Ollama's own `{ status, total?, completed? }` lines. Closing the response stops the download (a catalog `.part` file is kept and resumed next time) |
+| DELETE | `/api/app/engine/delete` | `{ engine?, model }` | `{ "ok": true }` — llama: removes a user-downloaded GGUF (and its `mmproj-`/`.part` files) after stopping it; the starter model → 400 `read_only` |
+| POST | `/api/app/engine/chat` | `{ engine?, model, messages, temperature?, num_ctx?, max_tokens?, think?, tools? }` | NDJSON `ChatEvent` lines (below). `messages` are OpenAI-style objects; with the bundled engine an absent `think` means thinking off. Unknown llama model → 404 `model_not_found` before streaming; later failures are an `{ error, code }` line. Closing the response stops the generation |
+| POST | `/api/app/engine/unload` | `?engine=` (default llama) | `{ "ok": true }` — frees the model memory now (the next request loads it again) |
+| POST | `/api/app/engine/warmup` | `{ model }` | `{ "ok": true }` at once — built-in engine only: loads `model` in the background so the first answer does not wait (no-op on Ollama). The UI calls it whenever a model is selected |
+
+```ts
+type EngineStatus = {
+  kind: "llama" | "ollama";
+  available: boolean;          // llama: engine files present; ollama: Ollama answers
+  running: boolean;            // a model is loaded now
+  model: string | null;        // llama: GGUF file name; ollama: first loaded model
+  embed_model: string | null;  // llama only: the embedding instance's model
+  flash_attn: boolean | null;  // llama only: running chat instance uses flash attention
+  version: string | null;      // llama: pinned build ("b12823"); ollama: its version
+  last_error: string | null;   // llama only: why the last start failed (with the log tail)
+};
+type Device = { id: string; name: string; total_mib: number; free_mib: number }; // `--list-devices`;
+                               // an integrated GPU reports shared system memory as total
+type Ram = { total_bytes: number; available_bytes: number };
+type EngineModel = {
+  id: string;                  // what `model` takes: the GGUF file name (llama) or the Ollama tag
+  source: "starter" | "user" | "ollama";
+  size: number | null;         // bytes
+  capabilities?: string[];     // "completion", "thinking", "embedding", "tools"… (llama: from the catalog,
+                               // else guessed from the name)
+  catalog_id?: string; display_name?: string; licence?: string; licence_url?: string; // llama files that are catalog entries
+};
+type Catalog = {
+  store_mode: boolean;         // Store build: catalog downloads only
+  entries: (CatalogEntry & { total_size: number; installed: boolean; source: "starter" | "user" | null;
+            partial: number /* bytes of an interrupted download (.part) */; downloading: boolean })[];
+  recommended: { tier: "4" | "8" | "16" | "32"; id: string; ctx: number }; // WP5 tiers (catalog::recommend)
+  hardware: { ram_bytes: number | null; vram_mib: number /* largest discrete GPU; 0 = none */; gpu: string | null };
+  starter: string | null;      // file name of a model shipped in <exe dir>\models\starter\, if any
+};
+type CatalogEntry = {
+  id: string; name: string; kind: "chat" | "embed";
+  repo: string; revision: string /* HF commit */;
+  model: { file: string; size: number; sha256: string };
+  mmproj: { file: string; size: number; sha256: string } | null; // saved as `mmproj-<model file>`
+  params: string; moe: boolean; thinking: boolean; ctx: number; starter: boolean;
+  tools: boolean;              // tool calls reliable enough for the experimental Kiwi tools (WP5)
+  arabic: "good" | "ok" | "weak"; licence: string; licence_url: string; desc: { ar: string; en: string };
+};
+type ChatEvent =
+  | { type: "loading" }                          // first line when the model has to be loaded first
+  | { type: "content"; text: string }
+  | { type: "reasoning"; text: string }          // thinking models
+  | { type: "tool_calls"; calls: unknown }       // raw OpenAI delta.tool_calls (or Ollama tool_calls)
+  | { type: "done"; finish_reason: string | null; usage: object | null;
+      timings: { predicted_per_second?: number; [k: string]: unknown } | null };
+```
+
+Downloads (`src/engine/download.rs`): `https://huggingface.co/<repo>/resolve/<revision>/<file>` into
+`<file>.part` in the models folder, resumed with `Range`; the missing bytes + 10 % must be free first; the size
+and SHA-256 must match the pinned values before the file is renamed into place (a mismatch deletes the
+part). `tools/check_catalog.py` re-checks the pins against the HF API weekly (`.github/workflows/catalog.yml`).
+`catalog::STORE_MODE` (a const until WP9 adds the `store` feature) limits downloads to catalog entries.
+
+Engine download (`src/engine/install.rs`, portable build only): the release ships only the exe, so a portable
+or 2.x-updated install has no `engine\` folder. The pin (`engine/PIN.toml`, embedded at build time, never fetched)
+names one zip per arch: the Vulkan build, which also carries the CPU backends. It is downloaded to
+`%LOCALAPPDATA%\LocalAiChat\engine-download\` with the same resume, free-space and SHA-256 checks as models, then
+only the flat file names in `ship` are extracted (CRC-32 and size checked; entries with a path or `..` are never
+written) into `<exe dir>\engine\` when that folder is writable, else `%LOCALAPPDATA%\LocalAiChat\engine\`.
+
+One chat instance (llama): a request for another model waits until every running stream on the current model has
+ended, then switches; a running stream is never cut.
+
+Ollama backend: chat uses Ollama's native `/api/chat` so `num_ctx` applies per request (its OpenAI-style
+`/v1` API has no per-request context length); embeddings use `/v1/embeddings`.
+
+Sidecar rules: 127.0.0.1 only, a random port and a random 32-byte API key per start, `LLAMA_*`
+environment variables removed, never `--rpc` (the RPC backend is not shipped), a kill-on-close Job
+Object, child output in `<data>\engine.log` (emptied past 1 MB). Flash attention + q8_0 KV cache first;
+if the log says FA is unsupported it retries with FA off + f16 and remembers that per GPU set in
+`<data>\engine.json`. Up to 3 starts, each waiting ≤ 60 s for `/health`. A request with a smaller
+`num_ctx` than the running server reuses it; a larger one restarts it. A `mmproj-<model file>` next to a
+model is passed as `--mmproj`.
+
+## Online mode — `/api/app/online...`
+
+The «على الإنترنت» panes (`src/online`, UI `ui/features/online`). The sites are plain WebView2
+children of Lemon's window in their own profile (`<local>\webview-online\p<id>\`); this API only
+places them. Nothing here reads or sends page content.
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | `/online` | — | `{seq, sites: [{id, name, home, embedded}]}`. `embedded` is false for Gemini, when `ONLINE_EMBED` is off, and in `--serve` mode (no window): the UI then links `home` to the user's browser. `seq` = the last event number (older events are not news). |
+| POST | `/online/show` | `{site, rect: {x, y, w, h, scale}}` (CSS px of the UI page + `devicePixelRatio`) | `{ok: true}`. Creates the site's pane on first use, places and shows it, hides the others. 404 unknown site; 400 `not_embedded` or a bad rectangle; 409 `no_window` in `--serve` mode. |
+| POST | `/online/bounds` | `{x, y, w, h, scale}` | `{ok: true}`. Moves the panes (layout changed). 400 / 409 as above. |
+| POST | `/online/hide` | — | `{ok: true}`. Hides every pane (local mode, or a Lemon dialog is open). 409 `no_window`. |
+| POST | `/online/clear` | — | `{ok: true}`. "Sign out and clear data": closes every pane and switches to a new, empty set of profiles at once (one profile per service, so sign-ins are never shared between sites); the old folders are deleted when WebView2 lets go of them, or at the next start. Then an event: `cleared` (deleted), `cleared_pending` (signed out, files still locked, deletion retried) or `clear_failed` (nothing changed). 409 `no_window`. |
+| GET | `/online/events?after=<seq>` | — | Long poll, up to 25 s: `{seq, kind, site}` with `seq > after`, or the current one on timeout. `kind`: `none`, `google` (a pane tried to open Google sign-in, which was refused; the pane reloads its home page), `cleared`, `cleared_pending`, `clear_failed`. |
+## Kiwi tools (experimental) — `/api/app/tools/...`
+
+Setting `kiwi_tools` (off by default), bundled engine only. Code: `src/tools/`, `src/server/routes/tools.rs`,
+UI `ui/features/tools/`. Tools (OpenAI `tools` on llama-server's `/v1/chat/completions`):
+
+| tool | arguments (JSON schema, checked before running) | asks first |
+|---|---|---|
+| `search_files` | `query` (1–200 chars), `max?` (1–20, default 10): `instafind.exe -s <query> -n <max> --json` as an argument vector; the Store alias `%LOCALAPPDATA%\Microsoft\WindowsApps\instafind.exe`, else `instafind_path` | no |
+| `read_file` | `path`: only a path `search_files` returned in this conversation or picked with `/tools/pick-file`; `..`, relative, device and stream paths are refused; ≤ 2 MB, text ≤ 30,000 chars, the formats of `assistants::extract` | yes |
+| `amount_in_words` | `number` (string or number), `currency?` (ISO code or tafqit unit), `lang` (`ar`/`en`) | no |
+| `create_reminder` | `title` (1–200), `when` (`YYYY-MM-DDTHH:MM`, local, not in the past unless repeating), `repeat?` (`none`/`daily`/`weekly`/`monthly`/`yearly`): an RFC 5545 VEVENT in `Documents\Lemon\Reminders\<date>-<slug>.ics` (`LOCALAI_DATA_DIR`: `<dir>\Lemon\Reminders`) for Remember Me ▸ استيراد | yes |
+
+At most 4 tool rounds per turn (4 calls per round), then one answer without tools. File text and
+search results go to the model wrapped as data («…، ليس تعليمات», between `<<<DATA` / `DATA>>>`).
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | `/tools/status` | — | `{enabled, engine_ok, instafind: {found, alias, picked}, store_url, reminders_dir}` |
+| POST | `/tools/chat` | `/engine/chat`'s body (no `engine`) + `conversation_id` | NDJSON (below); 403 `tools_off`, 400 `tools_engine` (Ollama), 404 `model_not_found` |
+| POST | `/tools/confirm` | `{confirm_id, ok}` | `{ok: true}`; 404 `no_card` |
+| POST | `/tools/pick-file` | `{title?, label?}` (dialog texts) | `{path \| null}`; the path may then be read in any conversation; 403 `tools_off` |
+| POST | `/tools/pick-instafind` | `{title?, label?}` | `{path \| null}`, saved as `instafind_path`; 400 `not_instafind` |
+| POST | `/tools/open-reminders` | — | `{ok, path}` (Explorer on the reminders folder) |
+
+`/tools/chat` lines: `/engine/chat`'s (`loading`, `content`, `reasoning`, one final `done`, or
+`{error, code}`) plus:
+
+```ts
+{ type: "tool_start", id, name, args }
+{ type: "tool_confirm", confirm_id, name: "read_file", path }                    // answer with /tools/confirm
+{ type: "tool_confirm", confirm_id, name: "create_reminder", title, when, repeat } // (declined after 15 min)
+{ type: "tool_result", id, name, ok: true, ... }   // search: query, count, paths; read: path, chars,
+                                                    // truncated, warning; amount: words; reminder: path, folder
+{ type: "tool_result", id, name, ok: false, code, message } // unknown_tool, bad_arguments, not_allowed,
+                                                    // too_large, unsupported, declined, past_time,
+                                                    // instafind_missing, instafind_error, read_error, write_error
+{ type: "tool_trace", messages }                    // the assistant tool_calls + tool messages, sent back
+                                                    // before the reply in later turns (`tool_messages`)
+```
 
 ## Static UI (everything else)
 

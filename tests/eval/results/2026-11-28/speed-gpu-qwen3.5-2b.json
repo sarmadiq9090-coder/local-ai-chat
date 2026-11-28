@@ -1,0 +1,55 @@
+{
+ "label": "speed-gpu-qwen3.5-2b",
+ "model": "Qwen3.5-2B-Q4_K_M.gguf",
+ "ctx": 8192,
+ "cpu": false,
+ "n_cpu_moe": null,
+ "engine_args": [
+  "--no-webui",
+  "-c",
+  "8192",
+  "-ngl",
+  "auto",
+  "--parallel",
+  "1",
+  "--jinja",
+  "--flash-attn",
+  "on",
+  "--cache-type-k",
+  "q8_0",
+  "--cache-type-v",
+  "q8_0"
+ ],
+ "load_s": 2.6,
+ "seed": 42,
+ "temperature": 0.7,
+ "think": false,
+ "set_version": "2026-11-28.1",
+ "vram": {
+  "peak_mib": 1430,
+  "baseline_mib": 58,
+  "used_mib": 1372
+ },
+ "ram_peak_ws_mib": 1964,
+ "ram_peak_commit_mib": 2367,
+ "speed": {
+  "2048": {
+   "prompt_tokens": 2083,
+   "prompt_tps": 4300.1,
+   "gen_tps": 145.5,
+   "ttft_ms": 491,
+   "wall_s": 1.36,
+   "error": null
+  },
+  "7168": {
+   "prompt_tokens": 6865,
+   "prompt_tps": 5958.2,
+   "gen_tps": 129.9,
+   "ttft_ms": 1160,
+   "wall_s": 2.15,
+   "error": null
+  }
+ },
+ "items": {},
+ "date": "2026-11-28"
+}

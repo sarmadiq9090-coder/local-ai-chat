@@ -1,0 +1,132 @@
+name: store
+
+# Builds the Microsoft Store package (WP9): one MSIX per CPU (x64, arm64), each
+# with the `store` build of the exe, the pinned llama.cpp engine and the starter
+# + embedding models read from src/engine/catalog.rs, bundled by makeappx into
+# Lemon_<version>.msixbundle, unsigned (the Store signs it). Artifact
+# `store-package` is what goes to Partner Center. The identity comes from
+# packaging/msix/identity.json; while it has a TODO, the TEST identity is used
+# and the run says so (the Store would refuse that package).
+# Run by hand (Actions > store > Run workflow), or by a pull request touching the package.
+# The listing screenshots (`store-screenshots`) are not produced here yet.
+
+on:
+  workflow_dispatch:
+  # Also on pull requests that touch the package, so the install test runs on a clean
+  # runner (it needs admin to trust the test certificate) before a release.
+  pull_request:
+    paths:
+      - 'packaging/msix/**'
+      - '.github/workflows/store.yml'
+      - 'src/store.rs'
+      - 'src/engine/catalog.rs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build the Store exe
+        run: cargo build --release --locked --features store --target ${{ matrix.target }}
+      - name: Check the exe imports only Windows system DLLs
+        run: python tools/check_imports.py target/${{ matrix.target }}/release/local-ai-chat.exe
+      - name: Fetch the pinned engine (size + SHA-256 checked)
+        run: python -I tools/fetch_engine.py --arch ${{ matrix.arch }} --out engines/${{ matrix.arch }}
+      - name: Collect
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force exes | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/local-ai-chat.exe exes/local-ai-chat-${{ matrix.arch }}.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-build-${{ matrix.arch }}
+          path: |
+            exes/
+            engines/
+          if-no-files-found: error
+          retention-days: 3
+
+  package:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: store-build-*
+          merge-multiple: true
+          path: .
+      - name: Download the pinned models (size + SHA-256 checked against catalog.rs)
+        run: python -I packaging/msix/fetch_models.py --out models
+      - name: Packaging path checks
+        run: python -I packaging/msix/test_make_layout.py
+      - name: Lay out the packages (identity.json -> AppxManifest.xml)
+        shell: pwsh
+        run: |
+          python packaging/msix/make_layout.py --exes exes --engines engines --models models --out msix --require-all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content msix/identity.txt | ForEach-Object { "STORE_$_" } | Add-Content $env:GITHUB_ENV -Encoding utf8
+      - name: makepri, makeappx pack and bundle
+        shell: pwsh
+        run: ./packaging/msix/pack.ps1 -Layouts msix -Out store-package
+      - name: Install a test-signed copy and check Store mode (x64)
+        shell: powershell
+        run: |
+          $bundle = Get-ChildItem store-package -Filter *.msixbundle | Select-Object -First 1
+          ./packaging/msix/test-install.ps1 -Bundle $bundle.FullName -Name $env:STORE_name -Publisher $env:STORE_publisher
+      - name: Size report
+        shell: pwsh
+        run: |
+          $lines = @("## Microsoft Store package", "")
+          $bundle = Get-ChildItem store-package -Filter *.msixbundle | Select-Object -First 1
+          $hash = (Get-FileHash $bundle.FullName -Algorithm SHA256).Hash.ToLower()
+          $lines += "- Bundle: ``$($bundle.Name)``, $([math]::Round($bundle.Length / 1MB, 1)) MB, SHA-256 ``$hash``"
+          $lines += "- Version: $env:STORE_version, CPUs: $env:STORE_archs, models: $env:STORE_models"
+          $lines += "- Identity: ``$env:STORE_name`` / ``$env:STORE_publisher``", "", "| Package | MB |", "|---|---|"
+          # pack.ps1 deletes its temp parts folder; the bundle is a zip, so read the per-CPU packages from it.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead($bundle.FullName)
+          try {
+            $zip.Entries | Where-Object { $_.Name -like '*.msix' } | ForEach-Object {
+              $lines += "| $($_.Name) | $([math]::Round($_.Length / 1MB, 1)) |"
+            }
+          } finally { $zip.Dispose() }
+          $lines += "", "Check the current Store package size limit in Partner Center before uploading; if it is exceeded, make the embedding model a first-run download (council plan, WP9)."
+          if ($env:STORE_test -eq 'true') {
+            $lines += "", "> [!WARNING]", "> TEST identity: packaging/msix/identity.json still has a TODO. The Store will refuse this package; it is for testing only."
+            Write-Host "::warning::TEST identity used (identity.json has a TODO); not for upload."
+          }
+          $lines | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-package
+          path: store-package/
+          if-no-files-found: error
+          retention-days: 7

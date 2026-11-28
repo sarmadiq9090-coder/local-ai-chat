@@ -2,9 +2,10 @@
 // language (no RTL flash for English users) and the last theme (no dark flash for
 // light-theme users; "system" follows prefers-color-scheme). features/settings keeps
 // localStorage "ui.theme" in sync. External file so the CSP needs no inline script.
-// First run (no "ui.lang" yet): English unless the WebView language (= Windows display language) is Arabic.
+// First run (no "ui.lang" yet): Arabic (the page's own lang/dir), so nothing changes here;
+// settings.js later switches to English only when both Windows and the WebView languages are non-Arabic.
 try {
-  var bootLang = localStorage.getItem("ui.lang") || (/^ar\b/i.test(navigator.language || "") ? "ar" : "en");
+  var bootLang = localStorage.getItem("ui.lang");
   if (bootLang === "en") { document.documentElement.lang = "en"; document.documentElement.dir = "ltr"; document.title = "Lemon"; }
 } catch (e) {}
 try {

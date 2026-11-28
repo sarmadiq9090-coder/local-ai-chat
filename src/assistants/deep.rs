@@ -25,8 +25,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::types::{Assistant, Index};
-use super::{AssistantStore, NotFound, ReindexRequired, embed, index, is_stale, llm, same_model};
+use super::types::Assistant;
+use super::{
+    AssistantStore, Backend, NotFound, ReindexRequired, embed, index, is_stale, llm, same_model,
+};
 
 /// `num_ctx` of a deep-mode assistant unless it sets its own.
 pub const DEEP_NUM_CTX: u32 = 16384;
@@ -703,25 +705,6 @@ pub fn effective_options(a: &Assistant, app: &AppDefaults) -> (u32, bool) {
     (num_ctx, think)
 }
 
-/// Combined score per chunk for several queries: max over queries of
-/// cosine + keyword boost.
-fn score_multi(idx: &Index, qvecs: &[Vec<f32>], queries: &[String]) -> Vec<(usize, f32)> {
-    let kws: Vec<HashSet<String>> = queries.iter().map(|q| index::keywords(q)).collect();
-    idx.chunks
-        .iter()
-        .enumerate()
-        .filter_map(|(i, c)| {
-            let best = qvecs
-                .iter()
-                .zip(&kws)
-                .filter(|(q, _)| q.len() == c.vec.len())
-                .map(|(q, kw)| index::dot(&c.vec, q) + index::keyword_boost(kw, &c.text))
-                .fold(f32::MIN, f32::max);
-            (best > f32::MIN).then_some((i, best))
-        })
-        .collect()
-}
-
 impl AssistantStore {
     fn rewrite_cache_get(&self, key: &str) -> Option<String> {
         let c = self
@@ -750,7 +733,7 @@ impl AssistantStore {
     /// query). `Err(ReindexRequired)` on a stale index.
     pub async fn context(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         id: &str,
         req: ContextRequest,
         app: &AppDefaults,
@@ -811,7 +794,7 @@ impl AssistantStore {
                     temperature: 0.1,
                     timeout: Duration::from_secs(60),
                 };
-                match llm::chat(&self.inner.http, ollama_url, &call, &|| false).await {
+                match llm::chat(be, &call, &|| false).await {
                     Ok(reply) => match clean_rewrite(&reply) {
                         Some(q) => {
                             self.rewrite_cache_put(key, q.clone());
@@ -855,16 +838,21 @@ impl AssistantStore {
 
         // 2. Search.
         let t1 = Instant::now();
-        let qvecs = embed::embed(&self.inner.http, ollama_url, &idx.embed_model, &queries).await?;
-        let mut scored = score_multi(&idx, &qvecs, &queries);
-        if !a.deep {
-            scored.retain(|&(i, _)| idx.chunks[i].kind.is_none());
-        }
+        let qvecs = embed::embed(be, &idx.embed_model, &queries).await?;
+        let bm = self.bm25_for(id, &idx);
+        let deep = a.deep;
+        let cands = index::hybrid(
+            &idx.chunks,
+            &bm,
+            &|c| deep || c.kind.is_none(),
+            &qvecs,
+            &queries,
+        );
         let k = req
             .k
             .unwrap_or(if a.deep { DEEP_K } else { index::DEFAULT_K })
             .clamp(1, 50);
-        let top = index::top_k_from(scored, k, index::MIN_SCORE);
+        let top = index::select(cands, k, index::MIN_SCORE);
         res.timings.search_ms = t1.elapsed().as_millis() as u64;
         res.queries = queries;
 

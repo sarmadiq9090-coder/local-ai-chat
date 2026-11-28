@@ -38,7 +38,8 @@ through Claude sessions, with no fixed computer.
 - Commit trailer: `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`
   and `Claude-Session: https://claude.ai/code/session_01H59LCK6b45r38j6yGz7oef`.
 
-Windows desktop chat client for local models via [Ollama](https://ollama.com). One `.exe`:
+Windows desktop chat client for local AI models: the bundled llama.cpp `llama-server` (pinned in
+`engine/PIN.toml`, shipped in `<exe dir>\engine\`) or the user's [Ollama](https://ollama.com). One `.exe`:
 a Rust (axum) server on `127.0.0.1:<random port>` serves the UI (vanilla ES modules, embedded
 with rust-embed) and a JSON API; a native window (tao + WebView2/wry) shows it. Arabic-first
 (RTL) UI. API contract: `docs/API.md`. Plans: `ROADMAP.md`. User docs (Arabic): `README.md`.
@@ -87,22 +88,44 @@ cargo check && cargo test
   never touched or shown.
 - Data: `%APPDATA%\LocalAiChat\` (settings.json, conversations\*.json, assistants\{id}\ with
   assistant.json, docs\*.txt, index.json). Exports: `Documents\LocalAiChat\`.
+- Models (bundled engine): downloads in `%LOCALAPPDATA%\LocalAiChat\models\` (`<file>.part` while
+  downloading); the shipped starter model in `<exe dir>\models\starter\` (read-only). For a local test of
+  the Store layout put a copy of the exe next to `engine\` and `models\starter\<model>.gguf`.
 
 ## Folder map
 
 ```
 src/
-  main.rs  config.rs  error.rs  single_instance.rs  window.rs  ollama.rs  storage.rs  system.rs
+  main.rs  config.rs  error.rs  single_instance.rs  window.rs  storage.rs  system.rs
+  engine/             Engine trait + backends: llama.rs (llama-server sidecar), ollama.rs (Ollama:
+                      native /api/chat, /v1 embeddings), job.rs (kill-on-close Job Object), devices.rs,
+                      sse.rs, tests.rs; catalog.rs (pinned HF models, tiers, STORE_MODE),
+                      download.rs (Range resume, free-space check, SHA-256 before rename)
   update.rs           auto-update from GitHub Releases (check, download + sha256 verify, exe swap)
-  assistants/         custom assistants + knowledge base (RAG): extract, chunk, embed, index, types
+                      (compiled out under the `store` feature; routes/update_store.rs answers instead)
+  store.rs            Microsoft Store build: STORE_BUILD, is_packaged(), PRODUCT_ID, store.log; tests keep
+                      packaging/msix/AppxManifest.xml in step with the code
+  assistants/         custom assistants + knowledge base (RAG): extract, chunk, embed + llm (via the Engine
+                      trait, Backend = active engine), bm25 + index (hybrid retrieval, RRF), types;
+                      normalize.rs = InstaFind's normaliser, vendored in vendor/fk-normalize (see SOURCE)
+  online/             online mode: mod.rs (sites, per-site host allowlists, decide(), ONLINE_EMBED kill
+                      switch, Cmd channel to the window, events), host.rs (WebView2 child panes, profile
+                      switch on clear), tests.rs
   server/
-    mod.rs            AppState + router assembly (/api/app, /api/ollama, static UI)
+    mod.rs            AppState + router assembly (/api/app, static UI)
     assets.rs         embedded ui/ files
     guard.rs          rejects requests whose Host/Origin isn't this server (CSRF / DNS rebinding)
-    ollama_proxy.rs   /api/ollama/* streaming passthrough to Ollama
     routes/
       mod.rs          merges one router per feature (one `mod` + one `.merge` line each)
       status.rs settings.rs conversations.rs export.rs system.rs assistants.rs update.rs
+      engine.rs       /api/app/engine/{status,models,catalog,pull,delete,chat,unload} (llama or Ollama)
+      online.rs       /api/app/online{,/show,/bounds,/hide,/clear,/events} (online mode panes)
+packaging/msix/     Store package: AppxManifest.xml, identity.json (TODO = TEST identity), make_layout.py
+                      (models read from catalog.rs), fetch_models.py, pack.ps1, test-install.ps1; .github/workflows/store.yml
+vendor/fk-<name>/      files copied from other FastKiwi apps, each with SOURCE (origin commit + sha256)
+engine/PIN.toml       pinned llama.cpp build (URLs, sizes, SHA-256, shipped files); fetched at build
+                      time by tools/fetch_engine.py, never at run time
+tools/check_catalog.py read-only weekly check of the model catalog pins against the HF API
 ui/
   index.html          markup shell + <link> per feature stylesheet
   main.js             bootstrap: translateDom, icons, then init()/start() of every feature, Esc chain
@@ -111,6 +134,9 @@ ui/
   features/
     index.js          the ONLY list of features (order = init order and Esc priority)
     chat/ sidebar/ models/ settings/ preview/ status/ exporter/ code/ assistants/ update/
+    mode/ (on my device | online switch) firstrun/ (welcome dialog, export-chats note)
+    report/ (report-this-response mailto dialog, AI disclosure line, About section)
+    online/ (online panel: site tabs, notices, clear data; places the native panes)
                       each: <name>.js (default export = feature object), <name>.css, strings.js
   vendor/             highlight.min.js + license (do not edit)
 ```
@@ -154,6 +180,21 @@ New shared state goes on `AppState` in `server/mod.rs`; new settings fields go i
   use `t("key", {vars})` in JS and `data-i18n`, `data-i18n-title`, `data-i18n-placeholder` in markup.
 - Commit only your own files (`git add <paths>`, not `git add -A`) — others may have work in progress.
 - Behavior/visual changes outside your feature need explicit approval.
+
+## Online mode rules (council plan 2026-11-28, WP6)
+
+The online panes (`src/online`) are plain browsers for the user's own accounts. Never add to them:
+an initialization script, an IPC handler, a custom protocol, a changed user agent, `evaluate_script`,
+or anything that reads page content, cookies or forwards local chats (`tests.rs` checks `host.rs`). The only handlers are navigation/new-window filters and the
+frame policy (`frame_allowed`, hosts in `FRAME_HOSTS`); each service has its own profile folder
+(`profiles.rs`).
+DevTools only in debug builds. Navigation stays inside each site's allowlist (`SITES` in
+`online/mod.rs`); other links and every pop-up open in the user's browser; `accounts.google.com`
+is refused with an explanation (Google blocks embedded sign-in; never spoof the user agent).
+Gemini always opens in the browser. Service names are text only: no logos or favicons in Lemon's
+UI. If Store certification objects, build without the `online-embed` feature (`--no-default-features --features store`:
+every site opens in the browser).
+To add a domain a sign-in flow needs, check it live first and add it to that site's `hosts` only.
 
 ## Arabic / RTL rules
 

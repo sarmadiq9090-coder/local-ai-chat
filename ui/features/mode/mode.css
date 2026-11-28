@@ -1,0 +1,17 @@
+/* mode.css — the «على جهازي | على الإنترنت» switch at the top of the sidebar and
+   showing #onlinePanel (styled by features/online) in online mode. */
+
+.mode-switch {
+  display: flex; margin: 0 12px 10px; padding: 3px; gap: 2px; border-radius: 10px;
+  background: var(--panel-2); border: 1px solid var(--line);
+}
+.mode-btn {
+  flex: 1; border: 0; background: none; padding: 6px 8px; border-radius: 8px;
+  font-size: 13px; color: var(--muted); white-space: nowrap;
+}
+.mode-btn:hover { color: var(--text); }
+.mode-btn[aria-checked="true"] { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.mode-btn:focus-visible { outline: 2px solid var(--accent); }
+
+body.mode-online #main > :not(#onlinePanel) { display: none !important; }
+body:not(.mode-online) #onlinePanel { display: none; }

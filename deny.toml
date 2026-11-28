@@ -31,6 +31,8 @@ ignore = true
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+# vendor/fk-* are path deps of private (publish = false) crates: allowed, crates.io wildcards still denied.
+allow-wildcard-paths = true
 # TLS is rustls only (reqwest "rustls" feature).
 deny = [{ name = "openssl" }, { name = "openssl-sys" }, { name = "native-tls" }]
 

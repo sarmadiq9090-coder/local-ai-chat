@@ -1,0 +1,13 @@
+# Vendored from InstaConvert crates/tafqit; see SOURCE. Path dependencies only.
+[package]
+name = "tafqit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+model = { path = "../fk-model" }
+numparse = { path = "../fk-numparse" }

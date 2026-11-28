@@ -1,0 +1,12 @@
+fk-model: vendored from InstaConvert (same owner, FastKiwi). Crate name kept: `model`.
+
+origin repo   : InstaConvert (E:\fast kiwi pro neq\instaconvert, sarmadiq9090-coder/instaconvert)
+origin file   : crates/model/src/money.rs
+origin commit : 20fa2718bd51bbd78e3042a82d2ca54bb552e8b8 (HEAD when copied, 2026-11-28)
+last change   : 0f5aeef7ed691ce4919c34091f99b48582b0f105
+sha256        : e2ebb19aced5fbbd5c80e446d1b0929da710908537ebd9c79cfc43b5e22bc0fa  src/money.rs
+                (LF, byte-identical copy)
+licence       : proprietary, same owner; no third-party code.
+local changes : only money.rs is copied (tafqit's `money_words` uses `Money`). src/lib.rs and
+                Cargo.toml are new.
+update        : re-copy the file, recompute the sha256 above, update the commit lines.

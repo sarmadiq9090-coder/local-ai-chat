@@ -1,0 +1,72 @@
+// mode.js — the top-level mode switch «على جهازي | على الإنترنت» at the top of the
+// sidebar, remembered in settings (`mode`: "local" | "online"). "Online" shows the
+// online panel (#onlinePanel, filled by features/online) in place of the chat
+// (body.mode-online) and emits "mode" ("local" | "online") on every change. Opening a
+// conversation or starting a new chat switches back to "On my device".
+// Cross-feature deps: settings (saveSettings, settingsLoaded).
+
+import { state, emit } from "../../core/state.js";
+import { $, el } from "../../core/dom.js";
+import { t, registerStrings } from "../../core/i18n.js";
+import { saveSettings, settingsLoaded } from "../settings/settings.js";
+import strings from "./strings.js";
+
+registerStrings("mode", strings);
+
+const MODES = ["local", "online"];
+let buttons = [];
+
+/** The current mode: "local" or "online". */
+export const currentMode = () => (document.body.classList.contains("mode-online") ? "online" : "local");
+
+function apply(mode) {
+  const online = mode === "online";
+  const changed = online !== document.body.classList.contains("mode-online");
+  document.body.classList.toggle("mode-online", online);
+  for (const b of buttons) {
+    const on = b.dataset.mode === mode;
+    b.setAttribute("aria-checked", String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  if (changed) emit("mode", mode);
+}
+
+/** Switch to `mode` and remember it. */
+export function setMode(mode) {
+  if (!MODES.includes(mode) || mode === currentMode()) return;
+  apply(mode);
+  if (state.settings?.mode !== mode) saveSettings({ mode }).catch(() => {});
+}
+
+function init() {
+  buttons = MODES.map(mode => el("button", {
+    type: "button", class: "mode-btn", role: "radio", "aria-checked": "false", dataset: { mode },
+    "data-i18n": `mode_${mode}`, onclick: () => setMode(mode),
+  }, t(`mode_${mode}`)));
+  const group = el("div", { class: "mode-switch", role: "radiogroup", "aria-label": t("mode_label"), "data-i18n-aria-label": "mode_label" }, ...buttons);
+  // Arrow keys move between the two options (radio group pattern).
+  group.addEventListener("keydown", e => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    const next = currentMode() === "local" ? "online" : "local";
+    setMode(next);
+    buttons.find(b => b.dataset.mode === next)?.focus();
+  });
+  $("#side .side-head").after(group);
+
+  // Filled by features/online (tab bar, notices, the site panes).
+  $("#main").append(el("section", { id: "onlinePanel", "aria-label": t("mode_onlineTitle"), "data-i18n-aria-label": "mode_onlineTitle" }));
+  apply("local");
+
+  // The user opens a conversation or starts a new chat: back to the local chat.
+  for (const sel of ["#convs .conv", "#newChat", "#newChatTop"]) {
+    document.addEventListener("click", e => { if (e.target.closest(sel)) setMode("local"); }, true);
+  }
+}
+
+async function start() {
+  await settingsLoaded;
+  apply(state.settings?.mode === "online" ? "online" : "local");
+}
+
+export default { name: "mode", init, start };

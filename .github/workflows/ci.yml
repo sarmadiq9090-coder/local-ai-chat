@@ -28,7 +28,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
           components: rustfmt
-      - run: cargo fmt --all -- --check
+      # Lemon's own crate only: vendor/fk-* are byte-identical copies (SOURCE sha256), never reformatted.
+      - run: cargo fmt -p local-ai-chat -- --check
 
   clippy:
     name: clippy
@@ -55,6 +56,19 @@ jobs:
       - name: Check THIRD-PARTY-NOTICES.txt (and that every licence is allowed)
         run: python3 tools/make_notices.py --check
 
+  pack-overlap:
+    name: knowledge pack has no copied 8-word runs
+    # tools/check_pack_overlap.py: self-test, then knowledge/windows-ar against the reference
+    # excerpts CI may hold (tests/fixtures/pack-overlap-refs, absent = nothing to compare).
+    # The full check against the cited Microsoft pages needs network: run it locally with
+    # --fetch-cited <cache dir>.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I tools/check_pack_overlap.py --self-test --refs tests/fixtures/pack-overlap-refs
+
   cargo-deny:
     name: cargo-deny (licences, bans, sources, advisories)
     # deny.toml limits the graph to the Windows MSVC targets, without dev-dependencies.
@@ -66,6 +80,17 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check licenses bans sources advisories
+
+  engine-pin:
+    name: pinned llama.cpp engine (engine/PIN.toml)
+    # Downloads both pinned zips, checks size + SHA-256 and that every shipped file exists.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch and verify
+        run: python3 -I tools/fetch_engine.py --list --cache "$RUNNER_TEMP/engine"
 
   zizmor:
     name: zizmor (workflow security)

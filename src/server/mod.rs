@@ -1,13 +1,12 @@
-//! Local HTTP server: embedded UI + JSON API + Ollama passthrough.
+//! Local HTTP server: embedded UI + JSON API.
 //!
 //! Routes:
-//! - `/api/app/*`    app endpoints, one file per feature in `routes/` (merged in `routes/mod.rs`)
-//! - `/api/ollama/*` forwarded to Ollama (see `ollama_proxy`)
+//! - `/api/app/*`    app endpoints, one file per feature in `routes/` (merged in `routes/mod.rs`);
+//!   models and chat for both local backends are under `/api/app/engine/*`
 //! - everything else: embedded static UI files (see `assets`)
 
 mod assets;
 mod guard;
-mod ollama_proxy;
 mod routes;
 
 use std::sync::{Arc, mpsc};
@@ -17,7 +16,8 @@ use tokio::sync::{OnceCell, RwLock};
 
 use crate::assistants::AssistantStore;
 use crate::config::{Paths, Settings};
-use crate::ollama::Ollama;
+use crate::engine::ollama::{Ollama, OllamaEngine};
+use crate::engine::{Engines, llama::LlamaConfig, llama::LlamaEngine};
 use crate::storage::ConversationStore;
 use crate::system::SystemInfo;
 
@@ -32,11 +32,23 @@ pub struct AppState {
     pub system: Arc<OnceCell<SystemInfo>>,
     /// Custom assistants + knowledge bases (RAG).
     pub assistants: AssistantStore,
+    /// Local inference engines (bundled llama-server, or the user's Ollama).
+    pub engines: Engines,
 }
 
 impl AppState {
     pub async fn ollama_url(&self) -> String {
         self.settings.read().await.ollama_url.clone()
+    }
+
+    /// The engine assistants embed and chat with: the `engine` setting
+    /// (bundled llama-server unless it is `"ollama"`).
+    pub async fn assistant_backend(&self) -> crate::assistants::Backend {
+        let kind = match self.settings.read().await.engine.as_str() {
+            "ollama" => crate::engine::EngineKind::Ollama,
+            _ => crate::engine::EngineKind::Llama,
+        };
+        crate::assistants::Backend(self.engines.get(kind))
     }
 
     /// Hardware summary; the (slow, blocking) probe runs only once.
@@ -55,17 +67,27 @@ impl AppState {
 /// Run the server on `port` (0 = any free port); the bound port is sent on `port_tx`.
 pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow::Result<()> {
     let ollama = Ollama::new();
+    let llama_cfg = LlamaConfig::for_app(&paths);
+    let settings = Settings::load(&paths.settings_file)
+        .without_bundled_engine(llama_cfg.server_exe().is_file());
+    let settings = Arc::new(RwLock::new(settings));
+    let engines = Engines {
+        llama: LlamaEngine::new(llama_cfg, settings.clone(), ollama.http().clone()),
+        ollama: OllamaEngine::new(ollama.clone(), settings.clone()),
+    };
     let state = AppState {
-        settings: Arc::new(RwLock::new(Settings::load(&paths.settings_file))),
+        settings,
         store: ConversationStore::new(&paths.conversations_dir),
-        assistants: AssistantStore::new(paths.assistants_dir.clone(), ollama.http().clone()),
+        assistants: AssistantStore::new(paths.assistants_dir.clone()),
+        engines,
         ollama,
         system: Arc::new(OnceCell::new()),
         paths,
     };
 
-    // Start Ollama in the background so it is usually ready by the time the UI asks.
-    {
+    // Ollama users: start Ollama in the background so it is usually ready by the
+    // time the UI asks. The bundled engine starts on the first chat instead.
+    if state.settings.read().await.engine == "ollama" {
         let state = state.clone();
         tokio::spawn(async move {
             let url = state.ollama_url().await;
@@ -77,6 +99,8 @@ pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow:
         let state = state.clone();
         tokio::spawn(async move {
             state.system_info().await;
+            // GPUs as the engine sees them (first-run screen, catalog tiers).
+            state.engines.llama.devices().await;
         });
     }
 
@@ -90,7 +114,6 @@ pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow:
             // Extractor rejections (bad JSON, 413…) → `{"error"}` (see error.rs).
             routes::router().layer(middleware::from_fn(crate::error::json_errors)),
         )
-        .nest("/api/ollama", ollama_proxy::router())
         .fallback(assets::serve)
         // Chats resend attachments with the whole history; the 2 MB default is too small.
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))

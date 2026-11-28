@@ -1,0 +1,22 @@
+/* firstrun.css — the first-run welcome dialog and the "your chats and data" note
+   (also shown in Settings). Sentences follow the UI direction (no plaintext bidi):
+   some start with "Lemon". */
+
+.modal.firstrun { width: min(620px, calc(100vw - 32px)); }
+.fr-intro { margin: 0; line-height: 1.8; text-align: start; }
+.fr-ready {
+  display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, var(--panel));
+}
+.fr-ready.none { border-color: var(--line); background: var(--panel-2); }
+.fr-ready p { margin: 0; line-height: 1.7; text-align: start; }
+.fr-ready .fr-ok { color: var(--ok); font-weight: 700; }
+.fr-ready .fr-note { font-size: 13px; color: var(--muted); }
+.fr-data { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.fr-data p { margin: 0; font-size: 13px; line-height: 1.7; color: var(--muted); text-align: start; }
+.fr-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* First-run language choice: two big buttons, each in its own script. */
+.lang-picks { display: flex; gap: 12px; justify-content: center; padding: 12px 0 4px; flex-wrap: wrap; }
+.lang-pick { min-width: 160px; padding: 14px 24px; font-size: 1.15rem; justify-content: center; text-align: center; }

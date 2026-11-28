@@ -1,6 +1,6 @@
 [package]
 name = "local-ai-chat"
-version = "2.3.0"
+version = "3.0.0"
 description = "Windows desktop chat client for local AI models (Ollama)"
 edition = "2024"
 license-file = "LICENSE"
@@ -16,7 +16,9 @@ categories = ["gui"]
 anyhow = "1.0.104"
 axum = { version = "0.8.9", features = ["multipart"] }
 dirs = "7.0.0"
+flate2 = "1.1.10"
 futures-util = "0.3.34"
+getrandom = "0.4.3"
 mime_guess = "2.0.5"
 minisign-verify = "0.3.0"
 pdf-extract = "0.12.1"
@@ -25,6 +27,7 @@ rust-embed = "8.13.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
+tafqit = { path = "vendor/fk-tafqit" }
 tao = "0.37.2"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "fs", "time", "process"] }
 unicode-normalization = "0.1.26"
@@ -32,6 +35,15 @@ uuid = { version = "1.29.0", features = ["v4"] }
 wry = "0.57.1"
 
 [features]
+# The Microsoft Store (MSIX) build (WP9): no self-updater (src/update.rs is not
+# compiled; updates come from the Store), models only from the pinned catalog,
+# and packaging/msix/ builds the package. `cargo build --release --features store`.
+store = []
+# Online mode embeds the AI chat sites in Lemon's window (src/online). Default on.
+# `--no-default-features` (with `--features store`) is the certification fallback:
+# every site then opens in the user's browser instead (council plan, risk table).
+online-embed = []
+default = ["online-embed"]
 # Debug builds only (a release build refuses to compile with it): trust the
 # TEST-ONLY minisign key from tests/fixtures/update-signing instead of the
 # production keys, for local end-to-end runs of the updater. See src/update.rs.
@@ -44,7 +56,9 @@ codegen-units = 1
 strip = true
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+webview2-com = "0.39.1"
+windows-core = "0.62.2"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 winresource = "0.1.34"

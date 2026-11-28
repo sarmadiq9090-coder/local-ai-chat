@@ -5,8 +5,10 @@
 //! - `docs/{doc_id}.txt` — extracted plain text of each document/note
 //! - `index.json` — embedded chunks ([`Index`]), loaded lazily and cached
 //!
-//! Pipeline: [`extract`] → [`chunk`] → [`embed`] (Ollama `/api/embed`, batches
-//! of 32, unit vectors) → [`index`] (cosine top-k + keyword boost).
+//! Pipeline: [`extract`] → [`chunk`] → [`embed`] (the active engine, bundled
+//! llama-server or Ollama; batches of 32, unit vectors) → [`index`] (hybrid:
+//! cosine + BM25 ([`bm25`]) fused with RRF, words normalised by InstaFind's
+//! normaliser).
 //!
 //! Deep understanding (v2.2, per-assistant `deep`): [`digest`] writes a
 //! structured digest per document with the chat model (`docs/{doc_id}.digest.md`,
@@ -16,6 +18,7 @@
 //! Mutations of one assistant are serialized by a per-assistant async lock;
 //! searches read the cached index without taking it.
 
+pub mod bm25;
 pub mod chunk;
 pub mod deep;
 pub mod digest;
@@ -23,8 +26,15 @@ pub mod embed;
 pub mod extract;
 pub mod index;
 pub mod llm;
+// InstaFind's normaliser, vendored whole (see vendor/fk-normalize/SOURCE); its
+// file-name helpers are not used here.
+#[allow(dead_code, clippy::all)]
+#[rustfmt::skip]
+#[path = "../../vendor/fk-normalize/normalize.rs"]
+pub mod normalize;
 pub mod templates;
 pub mod types;
+pub mod winkb;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -36,7 +46,7 @@ use tokio::sync::{Mutex, RwLock};
 use crate::config::write_atomic;
 use crate::storage::ConversationStore;
 
-pub use embed::ModelMissing;
+pub use embed::{Backend, ModelMissing};
 pub use types::*;
 
 /// The assistant (or document) doesn't exist, or its id is invalid.
@@ -147,11 +157,16 @@ pub struct AssistantStore {
     inner: Arc<Inner>,
 }
 
+/// An index and the BM25 statistics built from it.
+type CachedBm25 = (Arc<Index>, Arc<bm25::Bm25>);
+
 struct Inner {
     dir: PathBuf,
-    http: reqwest::Client,
     /// Loaded indexes by assistant id.
     cache: RwLock<HashMap<String, Arc<Index>>>,
+    /// BM25 statistics of a loaded index (built on first search; the index
+    /// is kept alongside so a replaced index is noticed by pointer).
+    bm25: std::sync::Mutex<HashMap<String, CachedBm25>>,
     /// Per-assistant write locks.
     locks: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// Query rewrites by conversation tail (deep mode), see [`deep`].
@@ -159,14 +174,13 @@ struct Inner {
 }
 
 impl AssistantStore {
-    /// `dir` is `Paths::assistants_dir`; `http` is used for `/api/embed`
-    /// (e.g. `Ollama::http().clone()`).
-    pub fn new(dir: impl Into<PathBuf>, http: reqwest::Client) -> Self {
+    /// `dir` is `Paths::assistants_dir`.
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 dir: dir.into(),
-                http,
                 cache: RwLock::new(HashMap::new()),
+                bm25: std::sync::Mutex::new(HashMap::new()),
                 locks: std::sync::Mutex::new(HashMap::new()),
                 rewrites: std::sync::Mutex::new(HashMap::new()),
             }),
@@ -300,7 +314,21 @@ impl AssistantStore {
     pub async fn update(&self, id: &str, patch: AssistantPatch) -> anyhow::Result<Assistant> {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
-        let mut a = self.require(id)?;
+        let a = self.require(id)?;
+        if winkb::is_builtin(&a) {
+            // Read-only: only the model choices may change.
+            let keep = AssistantPatch {
+                model: patch.model,
+                num_ctx: patch.num_ctx,
+                think: patch.think,
+                ..Default::default()
+            };
+            return self.update_fields(a, keep);
+        }
+        self.update_fields(a, patch)
+    }
+
+    fn update_fields(&self, mut a: Assistant, patch: AssistantPatch) -> anyhow::Result<Assistant> {
         if let Some(name) = patch.name {
             let name = name.trim();
             if name.is_empty() {
@@ -388,6 +416,19 @@ impl AssistantStore {
         Ok(())
     }
 
+    /// BM25 statistics of `idx` (all chunks), cached per assistant.
+    pub(crate) fn bm25_for(&self, id: &str, idx: &Arc<Index>) -> Arc<bm25::Bm25> {
+        let mut g = self.inner.bm25.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((i, b)) = g.get(id)
+            && Arc::ptr_eq(i, idx)
+        {
+            return b.clone();
+        }
+        let b = Arc::new(bm25::Bm25::new(idx.chunks.iter().map(|c| c.text.as_str())));
+        g.insert(id.to_string(), (idx.clone(), b.clone()));
+        b
+    }
+
     /// Index summary for the editor (chunk count, model, stale flag).
     pub async fn index_status(&self, id: &str) -> anyhow::Result<IndexStatus> {
         let a = self.require(id)?;
@@ -409,9 +450,9 @@ impl AssistantStore {
     /// model is definitely not installed (checked before streaming an upload
     /// or re-index, so the API can answer 424). `None` when it is installed or
     /// when that can't be determined (the stream then reports it).
-    pub async fn missing_embed_model(&self, ollama_url: &str, id: &str) -> Option<String> {
+    pub async fn missing_embed_model(&self, be: &Backend, id: &str) -> Option<String> {
         let a = self.get(id).ok()??;
-        match embed::is_installed(&self.inner.http, ollama_url, &a.embed_model).await {
+        match embed::is_installed(be, &a.embed_model).await {
             Some(false) => Some(a.embed_model),
             _ => None,
         }
@@ -420,7 +461,7 @@ impl AssistantStore {
     /// Embed `texts` in batches, reporting `embedding` progress offset by `done`.
     async fn embed_all(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         model: &str,
         texts: &[String],
         progress: &mut (impl FnMut(Progress) + Send),
@@ -433,7 +474,7 @@ impl AssistantStore {
             total,
         });
         for batch in texts.chunks(embed::BATCH_SIZE) {
-            out.extend(embed::embed(&self.inner.http, ollama_url, model, batch).await?);
+            out.extend(embed::embed(be, model, batch).await?);
             progress(Progress {
                 status: "embedding",
                 done: out.len(),
@@ -462,7 +503,7 @@ impl AssistantStore {
     /// base is re-indexed along with the new doc. On failure nothing changes.
     pub async fn add_document(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         id: &str,
         name: &str,
         input: DocInput,
@@ -471,6 +512,9 @@ impl AssistantStore {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
         let mut a = self.require(id)?;
+        if winkb::is_builtin(&a) {
+            return Err(winkb::ReadOnly("documents").into());
+        }
         let name = name.trim();
         if name.is_empty() {
             bail!("document name is required");
@@ -533,7 +577,7 @@ impl AssistantStore {
         write_atomic(&doc_path, text.as_bytes())?;
 
         let result = self
-            .index_new_doc(ollama_url, &mut a, doc, &text, &mut progress)
+            .index_new_doc(be, &mut a, doc, &text, &mut progress)
             .await;
         if result.is_err() {
             let _ = std::fs::remove_file(&doc_path);
@@ -543,7 +587,7 @@ impl AssistantStore {
 
     async fn index_new_doc(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         a: &mut Assistant,
         mut doc: DocMeta,
         text: &str,
@@ -553,7 +597,7 @@ impl AssistantStore {
         if is_stale(a, &idx) {
             let saved = a.clone();
             a.docs.push(doc.clone());
-            if let Err(e) = self.reindex_locked(ollama_url, a, progress).await {
+            if let Err(e) = self.reindex_locked(be, a, progress).await {
                 *a = saved;
                 return Err(e);
             }
@@ -563,7 +607,7 @@ impl AssistantStore {
         let pieces = chunk::chunk(text);
         check_chunk_total(idx.chunks.len() + pieces.len())?;
         let vecs = self
-            .embed_all(ollama_url, &a.embed_model, &pieces, progress)
+            .embed_all(be, &a.embed_model, &pieces, progress)
             .await?;
         progress(Progress {
             status: "saving",
@@ -619,6 +663,9 @@ impl AssistantStore {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
         let mut a = self.require(id)?;
+        if winkb::is_builtin(&a) {
+            return Err(winkb::ReadOnly("documents").into());
+        }
         let Some(pos) = a.docs.iter().position(|d| d.id == doc_id) else {
             return Err(NotFound("document").into());
         };
@@ -655,21 +702,20 @@ impl AssistantStore {
     /// embed model. Returns the updated assistant (fresh chunk counts).
     pub async fn reindex(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         id: &str,
         mut progress: impl FnMut(Progress) + Send,
     ) -> anyhow::Result<Assistant> {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
         let mut a = self.require(id)?;
-        self.reindex_locked(ollama_url, &mut a, &mut progress)
-            .await?;
+        self.reindex_locked(be, &mut a, &mut progress).await?;
         Ok(a)
     }
 
     async fn reindex_locked(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         a: &mut Assistant,
         progress: &mut (impl FnMut(Progress) + Send),
     ) -> anyhow::Result<()> {
@@ -697,9 +743,7 @@ impl AssistantStore {
             }
         }
         check_chunk_total(texts.len())?;
-        let vecs = self
-            .embed_all(ollama_url, &a.embed_model, &texts, progress)
-            .await?;
+        let vecs = self.embed_all(be, &a.embed_model, &texts, progress).await?;
         progress(Progress {
             status: "saving",
             done: 0,
@@ -773,7 +817,7 @@ impl AssistantStore {
     /// the knowledge base is empty. `Err(ReindexRequired)` on a stale index.
     pub async fn search(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         id: &str,
         query: &str,
         k: Option<usize>,
@@ -799,55 +843,39 @@ impl AssistantStore {
             .into());
         }
         let k = k.unwrap_or(index::DEFAULT_K).clamp(1, 50);
+        let qvec = embed::embed(be, &idx.embed_model, &[query.to_string()])
+            .await?
+            .pop()
+            .unwrap_or_default();
         // Digest chunks (deep mode, see `context`) are left out here: score
         // only document chunks so `/search` behaves as before.
-        let text_only;
-        let idx: &Index = if idx.chunks.iter().any(|c| c.kind.is_some()) {
-            text_only = Index {
-                version: idx.version,
-                embed_model: idx.embed_model.clone(),
-                dim: idx.dim,
-                chunks: idx
-                    .chunks
-                    .iter()
-                    .filter(|c| c.kind.is_none())
-                    .cloned()
-                    .collect(),
-            };
-            &text_only
-        } else {
-            &idx
-        };
-        let qvec = embed::embed(
-            &self.inner.http,
-            ollama_url,
-            &idx.embed_model,
+        let bm = self.bm25_for(id, &idx);
+        let cands = index::hybrid(
+            &idx.chunks,
+            &bm,
+            &|c| c.kind.is_none(),
+            &[qvec],
             &[query.to_string()],
-        )
-        .await?
-        .pop()
-        .unwrap_or_default();
+        );
         let names: HashMap<&str, &str> = a
             .docs
             .iter()
             .map(|d| (d.id.as_str(), d.name.as_str()))
             .collect();
-        Ok(
-            index::top_k(idx, &qvec, query, usize::MAX, index::MIN_SCORE)
-                .into_iter()
-                .filter_map(|(i, score)| {
-                    let c = &idx.chunks[i];
-                    let doc_name = names.get(c.doc_id.as_str())?; // skip orphaned chunks
-                    Some(SearchResult {
-                        doc_id: c.doc_id.clone(),
-                        doc_name: doc_name.to_string(),
-                        text: c.text.clone(),
-                        score,
-                    })
+        Ok(index::select(cands, usize::MAX, index::MIN_SCORE)
+            .into_iter()
+            .filter_map(|(i, score)| {
+                let c = &idx.chunks[i];
+                let doc_name = names.get(c.doc_id.as_str())?; // skip orphaned chunks
+                Some(SearchResult {
+                    doc_id: c.doc_id.clone(),
+                    doc_name: doc_name.to_string(),
+                    text: c.text.clone(),
+                    score,
                 })
-                .take(k)
-                .collect(),
-        )
+            })
+            .take(k)
+            .collect())
     }
 }
 
@@ -880,13 +908,22 @@ fn is_stale(a: &Assistant, idx: &Index) -> bool {
     })
 }
 
-/// Same Ollama model name: `"bge-m3"` and `"bge-m3:latest"` are one model.
+/// Same embedding model: `"bge-m3"`, `"bge-m3:latest"` and a bundled-engine
+/// file of it (`"bge-m3-Q8_0.gguf"`, `"bge-m3.gguf"`) are one model, so the
+/// index survives switching between Ollama and the bundled engine. (Other
+/// quantisations differ by a hair in score, which the margins absorb.)
 pub(crate) fn same_model(a: &str, b: &str) -> bool {
     let key = |m: &str| {
-        m.trim()
-            .strip_suffix(":latest")
-            .unwrap_or(m.trim())
-            .to_string()
+        let m = m.trim().to_ascii_lowercase();
+        let m = m.strip_suffix(":latest").unwrap_or(&m);
+        let m = m.strip_suffix(".gguf").unwrap_or(m);
+        // Quantisation suffix of a GGUF file name: -q8_0, -f16, -fp16, -q4_k_m …
+        let cut = ["-q", "-f1", "-fp1", "-f3", "-bf1"]
+            .iter()
+            .filter_map(|p| m.rfind(p))
+            .filter(|&i| m[i + 1..].chars().any(|c| c.is_ascii_digit()))
+            .min();
+        m[..cut.unwrap_or(m.len())].to_string()
     };
     key(a) == key(b)
 }

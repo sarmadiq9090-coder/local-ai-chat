@@ -59,7 +59,7 @@ src/
     mod.rs             إنشاء الخادم والحالة المشتركة (AppState) وتجميع المسارات
     routes/            /api/app/*   ملف لكل ميزة: status, settings, conversations, export, system
       mod.rs           يدمج موجّهات الميزات (سطر واحد لكل ميزة)
-    ollama_proxy.rs    /api/ollama/* تمرير مباشر (مع البث) إلى Ollama
+    routes/engine.rs   /api/app/engine/* المحرك المحلي أو Ollama: الحالة، الموديلات، الكتالوج، التنزيل، الحذف، المحادثة
     assets.rs          ملفات الواجهة المضمّنة
 ui/
   index.html           هيكل الصفحة + رابط CSS لكل ميزة
@@ -90,4 +90,4 @@ ROADMAP.md             قائمة التحسينات المنجزة والقاد
 - **حقل جديد في المحادثة/الرسالة**: من الواجهة فقط؛ الخادم يحفظ أي حقول إضافية كما هي.
 - **إعداد جديد**: أضف الحقل في `Settings` (`src/config.rs`) مع قيمته الافتراضية، ثم في `ui/features/settings/settings.js`.
 - **نص جديد في الواجهة**: في ملف `strings.js` الخاص بالميزة (العربية `ar` والإنجليزية `en`)؛ لا تكتب النصوص مباشرة في الكود.
-- **استدعاء Ollama جديد**: متاح مباشرة عبر `/api/ollama/<endpoint>` من `ui/core/api.js`.
+- **استدعاء جديد للمحرك أو Ollama**: أضفه إلى `src/server/routes/engine.rs` (عبر `Engine` في `src/engine/`) ثم إلى `ui/core/api.js`.

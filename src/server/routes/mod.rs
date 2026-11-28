@@ -11,12 +11,19 @@ use super::AppState;
 mod assistants;
 mod conversations;
 mod crash;
+mod engine;
 mod export;
 mod more_from;
 mod notices;
+mod online;
 mod settings;
 mod status;
 mod system;
+mod tools;
+#[cfg(not(feature = "store"))]
+mod update;
+#[cfg(feature = "store")]
+#[path = "update_store.rs"]
 mod update;
 
 pub fn router() -> Router<AppState> {
@@ -31,4 +38,7 @@ pub fn router() -> Router<AppState> {
         .merge(crash::router())
         .merge(notices::router())
         .merge(more_from::router())
+        .merge(engine::router())
+        .merge(online::router())
+        .merge(tools::router())
 }

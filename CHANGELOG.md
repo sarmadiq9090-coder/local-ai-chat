@@ -4,6 +4,34 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.0.0] — 2026-11-28
+
+### العربية
+- 🍋 **محرك مدمج بلا Ollama:** يأتي Lemon بمحرك llama.cpp (Vulkan) يعمل على كرت الشاشة أو المعالج، ويبقى Ollama خيارًا لمن يريده. في النسخة المحمولة يُنزَّل المحرك (نحو 40 ميغابايت) من «الموديلات» عند أول تشغيل ويُتحقَّق من سلامته.
+- 🧠 **نموذج جديد افتراضي: Gemma 4 E2B** — اختير بعد اختبار سبعة نماذج على 120 سؤالًا عربيًا: أفضل عربية بلا خلط لغات، ويجيب بالإنجليزية عن السؤال الإنجليزي. ونماذج أكبر في «الموديلات» حسب ذاكرة جهازك وكرت شاشته (مثل Gemma 4 26B-A4B للأجهزة القوية)، بتنزيل يمكن إيقافه واستئنافه.
+- ⚡ **أسرع:** يُحمَّل النموذج في الخلفية بمجرد فتح البرنامج أو اختياره، فلا ينتظر أول رد؛ و«التفكير» يعمل فقط حين تفعّل «تفكير عميق» (ردود أسرع بنحو مرتين ونصف)؛ واستهلاك أقل للذاكرة.
+- 🌐 **وضع «على الإنترنت»:** افتح ChatGPT وClaude وDeepSeek وCopilot داخل Lemon بحسابك أنت، ولكل موقع بيانات منفصلة يمكنك مسحها.
+- 🥝 **أدوات كيوي (تجريبية):** يستطيع Lemon البحث في ملفاتك عبر «بحث سريع» وقراءة ملف تختاره وتلخيصه — بعد موافقتك على كل خطوة.
+- 🪟 **«مساعد ويندوز»:** مساعد مدمج فيه نحو 120 مقالة عربية قصيرة عن مشاكل ويندوز 10/11 الشائعة، يجيب منها ويعرض زر «فتح هذا الإعداد».
+- 🗣️ **اختيار اللغة عند أول تشغيل:** العربية أو English، ويمكن تغييرها لاحقًا من الإعدادات.
+- ➗ **الرياضيات تظهر نصًا نظيفًا** (3 × 12) بدل رموز LaTeX، وأسماء النماذج مفهومة (Gemma 4 E2B بدل اسم الملف).
+- 🚩 **زر «إبلاغ»** تحت كل رد، وقسم «حول» يوضّح الخصوصية واستعمال الذكاء الاصطناعي.
+- 🧯 رسالة واضحة إن غاب مكوّن WebView2 من ويندوز 10، مع رابط تنزيله المجاني.
+- 🛡️ إصلاحات أمان: تحديث مكتبتين خارجيتين (cookie وurl)، وروابط تُفتح بأمان، وحدود أدق لما يُسمح بفتحه.
+
+### English
+- 🍋 **Built-in engine, no Ollama needed:** Lemon ships llama.cpp (Vulkan) on the GPU or CPU; Ollama stays an option. The portable build downloads the engine (~40 MB) from "Models" on first run and verifies it.
+- 🧠 **New default model, Gemma 4 E2B**, picked after testing seven models on 120 Arabic questions: best Arabic with no mixed scripts, and English answers to English questions. Bigger models in "Models" match your RAM and GPU (e.g. Gemma 4 26B-A4B on strong PCs), with resumable downloads.
+- ⚡ **Faster:** the selected model loads in the background as soon as Lemon opens, so the first answer doesn't wait; thinking runs only with "Deep thinking" on (about 2.5× faster answers); lower memory use.
+- 🌐 **Online mode:** ChatGPT, Claude, DeepSeek and Copilot inside Lemon with your own account, each with separate data you can clear.
+- 🥝 **Kiwi tools (experimental):** Lemon can search your files through InstaFind and read and summarise a file you pick — after you approve each step.
+- 🪟 **"Windows Helper":** a built-in assistant with ~120 short Arabic articles on common Windows 10/11 problems, with an "Open this setting" button.
+- 🗣️ **Pick the language on first run:** Arabic or English; change it later in Settings.
+- ➗ **Math shows as clean text** (3 × 12) instead of LaTeX, and models show friendly names.
+- 🚩 **Report button** under every answer, and an About section on privacy and AI use.
+- 🧯 A clear message when Windows 10 lacks the WebView2 Runtime, with the free download link.
+- 🛡️ Security: updated cookie and url crates, safer link opening, tighter rules on what may be opened.
+
 ## [2.3.0] — 2026-11-18
 
 > ملاحظة صريحة: هذا الإصدار مُختبَر آليًا في CI ولم يُجرَّب بعد على جهاز ويندوز حقيقي.

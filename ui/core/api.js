@@ -1,5 +1,5 @@
 // api.js — every network call the UI makes, in one place.
-// App endpoints live under /api/app/..., Ollama is proxied under /api/ollama/...
+// Every endpoint lives under /api/app/... (local engine and Ollama: /api/app/engine/...)
 // (see docs/API.md). Errors are thrown as Error(message) where message is the
 // backend's {"error": "..."} text when available. Streaming endpoints (chat,
 // pull) are exposed as async generators yielding parsed NDJSON objects.
@@ -12,7 +12,7 @@ async function httpError(res) {
   try {
     const j = await res.json();
     if (j && j.error) message = j.error;
-    if (j && j.code) code = j.code; // e.g. "ollama_unreachable", "corrupt", "reindex_required"
+    if (j && j.code) code = j.code; // e.g. "ollama_unreachable", "disk_full", "corrupt", "reindex_required"
   } catch { /* body was not JSON */ }
   const err = new Error(message);
   err.status = res.status;
@@ -76,20 +76,31 @@ export const saveConversation = conv => request("PUT", `/api/app/conversations/$
 export const deleteConversation = id => request("DELETE", `/api/app/conversations/${enc(id)}`);
 export const exportMarkdown = (filename, content) => request("POST", "/api/app/export", { filename, content });
 
-// ---------- ollama ----------
-export const listModels = () => request("GET", "/api/ollama/tags");
-export const showModel = model => request("POST", "/api/ollama/show", { model });
-export const deleteModel = model => request("DELETE", "/api/ollama/delete", { model });
+// ---------- local engine: bundled llama-server or the user's Ollama (models, chat, firstrun) ----------
+// `engine` ("llama" | "ollama") is optional everywhere: the backend uses the `engine` setting.
+export const getEngineStatus = () => request("GET", "/api/app/engine/status");
+export const listModels = engine => request("GET", `/api/app/engine/models${engine ? `?engine=${enc(engine)}` : ""}`);
+export const getCatalog = () => request("GET", "/api/app/engine/catalog");
+export const warmModel = model => request("POST", "/api/app/engine/warmup", { model });
+export const deleteModel = model => request("DELETE", "/api/app/engine/delete", { model });
 
-/** Stream a chat completion. Yields Ollama chat chunks. */
-export const chatStream = (payload, signal) => streamPost("/api/ollama/chat", { ...payload, stream: true }, signal);
+/** Stream a chat completion. Yields ChatEvent objects ({type: "loading" | "content" | "reasoning" | "tool_calls" | "done", ...}). */
+export const chatStream = (payload, signal) => streamPost("/api/app/engine/chat", payload, signal);
 
-/** Stream a model download. Yields {status, digest?, total?, completed?}. */
-export const pullModel = (model, signal) => streamPost("/api/ollama/pull", { model, stream: true }, signal);
+/** Download a catalog model (bundled engine). Yields {status: "downloading", completed, total} | {status: "verifying"} | {status: "success", model}. */
+export const pullCatalog = (id, signal) => streamPost("/api/app/engine/pull", { id }, signal);
+
+/** Pull an Ollama model by tag. Yields Ollama's {status, digest?, total?, completed?}. */
+export const pullModel = (model, signal) => streamPost("/api/app/engine/pull", { engine: "ollama", model }, signal);
+
+/** Download the bundled engine (portable build only). Yields {status: "downloading", completed, total} | {status: "verifying"} | {status: "extracting"} | {status: "success"}. */
+export const installEngine = signal => streamPost("/api/app/engine/install", {}, signal);
 
 // ---------- update (features/update) ----------
 /** Update check. params: {force:1} skips the 10-min cache, {local:1} skips the network. */
 export const getUpdateInfo = (params = {}) => request("GET", `/api/app/update/check?${new URLSearchParams(params)}`);
+/** The "updated to ..." notice was shown: the backend forgets it (GET /update/check never does). */
+export const ackUpdateNotice = () => request("POST", "/api/app/update/ack", {});
 /** Install the available update. Yields {status:"downloading", downloaded, total} | {status:"verifying"} | {status:"restarting"}. */
 export const installUpdate = signal => streamPost("/api/app/update/install", {}, signal);
 
@@ -110,3 +121,26 @@ export async function getNotices() {
 // ---------- more from FastKiwi (features/morefrom) ----------
 /** The other FastKiwi apps (vendored apps.json compiled into the exe; no internet request). */
 export const getMoreFrom = () => request("GET", "/api/app/more-from");
+
+// ---------- online mode (features/online) ----------
+/** The sites ({sites: [{id, name, home, embedded}]}); embedded is false without a window. */
+export const getOnline = () => request("GET", "/api/app/online");
+/** rect = {x, y, w, h, scale} in CSS pixels of this page. */
+export const showOnline = (site, rect) => request("POST", "/api/app/online/show", { site, rect });
+export const moveOnline = rect => request("POST", "/api/app/online/bounds", rect);
+export const hideOnline = () => request("POST", "/api/app/online/hide");
+export const clearOnline = () => request("POST", "/api/app/online/clear");
+/** Long poll (up to 25 s): the first event with seq > after ({seq, kind, site}). */
+export const onlineEvents = (after, signal) => request("GET", `/api/app/online/events?after=${after}`, undefined, signal);
+// ---------- Kiwi tools (features/tools) ----------
+/** {enabled, engine_ok, instafind: {found, alias, picked}, store_url, reminders_dir}. */
+export const getToolsStatus = () => request("GET", "/api/app/tools/status");
+/** Chat turn with tools: chatStream's events plus tool_start | tool_result | tool_confirm | tool_trace. */
+export const toolsChatStream = (payload, signal) => streamPost("/api/app/tools/chat", payload, signal);
+/** Answer a confirmation card (tool_confirm.confirm_id). */
+export const confirmTool = (confirmId, ok) => request("POST", "/api/app/tools/confirm", { confirm_id: confirmId, ok });
+/** Native Open dialog: a file Lemon may read. → {path | null}. */
+export const pickToolFile = (title, label) => request("POST", "/api/app/tools/pick-file", { title, label });
+/** Native Open dialog for InstaFind's bahth.exe (saved in settings). → {path | null}. */
+export const pickInstaFind = (title, label) => request("POST", "/api/app/tools/pick-instafind", { title, label });
+export const openReminders = () => request("POST", "/api/app/tools/open-reminders");

@@ -24,6 +24,8 @@ pub struct Paths {
     pub webview_dir: PathBuf,
     /// `Documents\LocalAiChat` (exports)
     pub export_dir: PathBuf,
+    /// `%LOCALAPPDATA%\LocalAiChat\models` (downloaded GGUF models; created on first download)
+    pub models_dir: PathBuf,
 }
 
 impl Paths {
@@ -48,6 +50,7 @@ impl Paths {
             assistants_dir: data_dir.join("assistants"),
             settings_file: data_dir.join("settings.json"),
             webview_dir: local_dir.join("webview"),
+            models_dir: local_dir.join("models"),
             export_dir,
             data_dir,
         };
@@ -87,11 +90,32 @@ pub struct Settings {
     pub digits: String,
     /// Check GitHub for a newer release on start and every 6 h (default on).
     pub auto_update: bool,
+    /// Stop the local engine after this many minutes without a request, to free
+    /// RAM/VRAM (default 10; 0 = never).
+    pub idle_unload_minutes: u32,
+    /// Local backend: "llama" (the bundled engine, default) or "ollama" (the
+    /// user's Ollama). Unknown values become "llama". A 2.x settings file with a
+    /// chosen model but no `engine` field is an Ollama user: "ollama" (`load`).
+    pub engine: String,
+    /// Top-level mode: "local" (on this device, default) or "online" (web tabs).
+    pub mode: String,
+    /// The first-run screen was shown and closed.
+    pub firstrun_done: bool,
+    /// «أدوات كيوي (تجريبي)»: let the model call the Kiwi tools (file search with
+    /// InstaFind, read a found file, amount in words, create a reminder). Off by default.
+    pub kiwi_tools: bool,
+    /// InstaFind's `bahth.exe`, picked once by the user (used when the Store alias
+    /// `instafind.exe` is missing). Empty = not picked; any other file name is cleared.
+    pub instafind_path: String,
     /// Not stored: true while settings.json holds no `language` (the first-run
     /// default is in use). GET /settings reports it so the UI can keep the language
     /// an existing user already had; any save stores `language` and clears it.
     #[serde(skip)]
     pub language_unsaved: bool,
+    /// Not stored: true while settings.json holds no `engine` (nothing chosen
+    /// yet; see [`Settings::without_bundled_engine`]).
+    #[serde(skip)]
+    pub engine_unsaved: bool,
 }
 
 /// Default system prompts per UI language. A prompt still equal to one of these
@@ -112,7 +136,14 @@ impl Default for Settings {
             language: "ar".into(),
             digits: "latn".into(),
             auto_update: true,
+            idle_unload_minutes: 10,
+            engine: "llama".into(),
+            mode: "local".into(),
+            firstrun_done: false,
+            kiwi_tools: false,
+            instafind_path: String::new(),
             language_unsaved: false,
+            engine_unsaved: false,
         }
     }
 }
@@ -170,6 +201,7 @@ impl Settings {
         Self {
             language: language.into(),
             language_unsaved: true,
+            engine_unsaved: true,
             ..Self::default()
         }
         .sanitized()
@@ -190,7 +222,7 @@ impl Settings {
         let Ok(bytes) = std::fs::read(path) else {
             return defaults;
         };
-        let obj = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        let obj = match serde_json::from_slice::<serde_json::Value>(strip_bom(&bytes)) {
             Ok(serde_json::Value::Object(obj)) => obj,
             Ok(_) | Err(_) => {
                 let backup = corrupt_backup_path(path);
@@ -209,8 +241,18 @@ impl Settings {
             }
         };
         let language_unsaved = !obj.contains_key("language");
+        // Before 3.0 every model came from Ollama: keep such users on it.
+        let obj_has_engine = obj.contains_key("engine");
+        let ollama_user = !obj_has_engine
+            && obj
+                .get("default_model")
+                .is_some_and(|m| m.as_str().is_some_and(|s| !s.is_empty()));
         let (mut settings, dropped) = defaults.merged_lenient(obj);
         settings.language_unsaved = language_unsaved;
+        settings.engine_unsaved = !obj_has_engine;
+        if ollama_user {
+            settings.engine = "ollama".into();
+        }
         if !dropped.is_empty() {
             let backup = corrupt_backup_path(path);
             let _ = std::fs::copy(path, &backup);
@@ -219,7 +261,9 @@ impl Settings {
                 backup.display()
             );
         }
-        settings
+        // Same ranges as a save: an old or hand-edited file may hold e.g.
+        // `num_ctx: 0` or a trailing `/` on `ollama_url`.
+        settings.sanitized()
     }
 
     /// `self` with every valid field of `obj` applied; returns the names of the
@@ -255,6 +299,16 @@ impl Settings {
         Ok(serde_json::from_value(base)?)
     }
 
+    /// The portable exe updated in place from 2.x (or copied alone) has no
+    /// `engine\` folder: while no backend was ever chosen, use Ollama then
+    /// instead of a bundled engine that cannot start. Not saved by itself.
+    pub fn without_bundled_engine(mut self, engine_present: bool) -> Self {
+        if self.engine_unsaved && !engine_present {
+            self.engine = "ollama".into();
+        }
+        self
+    }
+
     /// `ollama_url` (empty = default) must be an absolute http(s) URL with a host.
     pub fn validate(&self) -> Result<(), &'static str> {
         let url = self.ollama_url.trim();
@@ -275,6 +329,7 @@ impl Settings {
     pub fn sanitized(mut self) -> Self {
         self.temperature = self.temperature.clamp(0.0, 2.0);
         self.num_ctx = self.num_ctx.clamp(512, 131_072);
+        self.idle_unload_minutes = self.idle_unload_minutes.min(24 * 60);
         self.ollama_url = self.ollama_url.trim().trim_end_matches('/').to_string();
         if self.ollama_url.is_empty() {
             self.ollama_url = Settings::default().ollama_url;
@@ -284,6 +339,15 @@ impl Settings {
         }
         if self.digits != "arab" {
             self.digits = "latn".into();
+        }
+        if self.engine != "ollama" {
+            self.engine = "llama".into();
+        }
+        if self.mode != "online" {
+            self.mode = "local".into();
+        }
+        if !crate::tools::instafind::is_instafind_exe(&self.instafind_path) {
+            self.instafind_path.clear();
         }
         // Keep the built-in prompt in the UI language; never touch a custom one.
         let (own, other) = if self.language == "en" {
@@ -318,6 +382,12 @@ fn corrupt_backup_path(path: &Path) -> PathBuf {
         .expect("a free backup name")
 }
 
+/// `bytes` without a leading UTF-8 BOM (Notepad and some editors add one; JSON
+/// readers would call the file corrupt).
+pub fn strip_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
 /// Write via a temp file + rename so a crash never leaves a half-written file.
 /// Each call uses its own temp name, so concurrent writes never collide.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
@@ -335,6 +405,25 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod language_tests {
     use super::*;
+
+    #[test]
+    fn a_bom_is_not_corruption() {
+        assert_eq!(strip_bom(b"\xEF\xBB\xBF{}"), b"{}");
+        assert_eq!(strip_bom(b"{}"), b"{}");
+        let dir = std::env::temp_dir().join(format!("lac-bom-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(
+            &file,
+            b"\xEF\xBB\xBF{\"language\":\"en\",\"theme\":\"light\"}",
+        )
+        .unwrap();
+        let s = Settings::load(&file);
+        assert_eq!((s.language.as_str(), s.theme), ("en", Theme::Light));
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(names.len(), 1, "no .corrupt backup");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn language_defaults_and_sanitizes() {
@@ -407,6 +496,70 @@ mod language_tests {
             Settings::load_with(&file, Settings::first_run_in("ar")).language,
             "en"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn engine_and_mode_defaults() {
+        let s = Settings::default().sanitized();
+        assert_eq!((s.engine.as_str(), s.mode.as_str()), ("llama", "local"));
+        assert!(!s.firstrun_done);
+        let s: Settings = serde_json::from_str(r#"{"engine":"x","mode":"y"}"#).unwrap();
+        let s = s.sanitized();
+        assert_eq!((s.engine.as_str(), s.mode.as_str()), ("llama", "local"));
+        let dir = std::env::temp_dir().join(format!("lac-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        // A 2.x Ollama user (a chosen model, no engine field) stays on Ollama.
+        std::fs::write(&file, br#"{"language":"ar","default_model":"qwen3:8b"}"#).unwrap();
+        assert_eq!(Settings::load(&file).engine, "ollama");
+        std::fs::write(&file, br#"{"language":"ar","default_model":null}"#).unwrap();
+        assert_eq!(Settings::load(&file).engine, "llama");
+        std::fs::write(&file, br#"{"default_model":"m.gguf","engine":"llama"}"#).unwrap();
+        assert_eq!(Settings::load(&file).engine, "llama");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_bundled_engine_means_ollama_until_chosen() {
+        let dir = std::env::temp_dir().join(format!("lac-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        // First run of a lone exe, and a 2.x file without a chosen model.
+        let fresh = Settings::load_with(&file, Settings::first_run_in("ar"));
+        assert_eq!(fresh.clone().without_bundled_engine(false).engine, "ollama");
+        assert_eq!(fresh.without_bundled_engine(true).engine, "llama");
+        std::fs::write(&file, br#"{"language":"ar","default_model":null}"#).unwrap();
+        let old = Settings::load(&file);
+        assert_eq!(old.clone().without_bundled_engine(false).engine, "ollama");
+        assert_eq!(old.without_bundled_engine(true).engine, "llama");
+        // A stored choice is kept, engine or not.
+        std::fs::write(&file, br#"{"language":"ar","engine":"llama"}"#).unwrap();
+        let chosen = Settings::load(&file);
+        assert_eq!(chosen.without_bundled_engine(false).engine, "llama");
+        // Any save stores the engine, so the flag does not survive a merge.
+        let m = Settings::load(&file).merged(serde_json::json!({})).unwrap();
+        assert!(!m.engine_unsaved);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn loaded_settings_are_sanitized() {
+        let dir = std::env::temp_dir().join(format!("lac-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        // Values an older version (or a hand edit) may have stored.
+        std::fs::write(
+            &file,
+            br#"{"language":"ar","num_ctx":0,"temperature":9,"ollama_url":"http://127.0.0.1:11434/","idle_unload_minutes":99999,"engine":"OLLAMA","mode":"x"}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&file);
+        assert_eq!(s.num_ctx, 512);
+        assert_eq!(s.temperature, 2.0);
+        assert_eq!(s.ollama_url, "http://127.0.0.1:11434");
+        assert_eq!(s.idle_unload_minutes, 24 * 60);
+        assert_eq!((s.engine.as_str(), s.mode.as_str()), ("llama", "local"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

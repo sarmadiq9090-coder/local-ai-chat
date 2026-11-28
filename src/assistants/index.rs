@@ -1,48 +1,64 @@
-//! Vector index scoring: cosine similarity (dot product of unit vectors) plus a
-//! cheap keyword-overlap boost, then top-k above a minimum score.
+//! Hybrid retrieval over the indexed chunks: cosine similarity (dot product of
+//! unit vectors) and BM25 ([`super::bm25`]) fused with reciprocal rank
+//! fusion (RRF, k = 60) for the order, and a calibrated score for admission.
 //!
-//! The keyword boost lets exact names, codes and numbers match even when the
-//! embedding similarity is mediocre. Arabic text is lightly normalized for the
-//! keyword comparison (diacritics removed, alef/ya/ta-marbuta forms unified).
+//! - **Order**: each query contributes a cosine ranking and a BM25 ranking;
+//!   a chunk's RRF is the sum of `1 / (60 + rank)` over those lists.
+//! - **Score** (what the API and UI show, and what [`MIN_SCORE`] and
+//!   [`RELATIVE_WINDOW`] apply to): `cosine + KEYWORD_BOOST * coverage`, where
+//!   coverage is the idf-weighted share of the query's (normalised, stemmed)
+//!   words the chunk contains. With several queries (deep mode) the best
+//!   query counts. Exact names, codes and numbers therefore pass even when
+//!   the embedding similarity is mediocre, and the lexical side understands
+//!   Arabic spelling variants (InstaFind's normaliser).
 
+#[cfg(test)]
 use std::collections::HashSet;
 
+use super::bm25::{Bm25, query_terms};
+#[cfg(test)]
 use super::types::Index;
+use super::types::IndexedChunk;
 
 /// Version of the chunking/index format. Bump it when [`super::chunk`] or the
 /// scoring changes in a way that needs new chunks: older indexes report
-/// `stale` and are rebuilt. 2 = structural chunker (v2.1.1).
-pub const INDEX_VERSION: u32 = 2;
+/// `stale` and are rebuilt. 2 = structural chunker (v2.1.1); 3 = hybrid
+/// retrieval with InstaFind's normaliser (Lemon 3.0): the index is rebuilt once
+/// so the stored chunks and the BM25 words are in step with the new scoring.
+pub const INDEX_VERSION: u32 = 3;
 
 /// Default number of passages returned.
 pub const DEFAULT_K: usize = 5;
-/// Default minimum combined score (cosine + keyword boost).
+/// Default minimum score (`cosine + KEYWORD_BOOST * coverage`).
 ///
-/// Tuned on `bge-m3` with `tests::retrieval_eval_live` (AR/EN questions vs an
-/// Arabic FAQ, an English handbook, a dense 550-char Arabic policy paragraph
-/// and an off-topic recipe, chunked by [`super::chunk`]). Best scores:
+/// Tuned on `bge-m3` with `tests::retrieval_eval_live` (and `_llama`: AR/EN
+/// questions vs an Arabic FAQ, an English handbook, a dense 550-char Arabic
+/// policy paragraph and an off-topic recipe, chunked by [`super::chunk`]; plus
+/// a lexical corpus with order codes and hamza spellings). Best scores, same
+/// for the Ollama F16 and the bundled Q8_0 model within ±0.01:
 ///
-/// | question → knowledge                         | relevant | best other |
-/// |----------------------------------------------|----------|------------|
-/// | AR → AR FAQ («ما هي سياسة الإرجاع؟»)          | 0.71–0.81 | ≤ 0.56    |
-/// | EN → AR FAQ ("What is the return policy?")   | 0.65–0.67 | ≤ 0.54    |
-/// | AR → EN handbook («كم بدل النقل الشهري؟»)     | 0.61–0.69 | ≤ 0.67    |
-/// | EN → EN handbook                             | 0.80–0.82 | ≤ 0.57    |
-/// | EN → dense AR paragraph ("overtime rate?")   | 0.50–0.60 | ≤ 0.64    |
-/// | unrelated (capital of France, World Cup, poem)| –        | 0.27–0.38 |
-/// | near-miss (chocolate cake, dollar rate)       | –        | 0.43–0.45 |
+/// | question → knowledge                         | relevant  | best other |
+/// |----------------------------------------------|-----------|------------|
+/// | AR → AR FAQ («ما هي سياسة الإرجاع؟»)          | 0.71–0.82 | ≤ 0.56     |
+/// | EN → AR FAQ ("What is the return policy?")   | 0.65–0.67 | ≤ 0.54     |
+/// | AR → EN handbook («كم بدل النقل الشهري؟»)     | 0.61–0.69 | ≤ 0.70     |
+/// | EN → EN handbook                             | 0.80–0.87 | ≤ 0.57     |
+/// | EN → dense AR paragraph ("overtime rate?")   | 0.50–0.72 | ≤ 0.64     |
+/// | code / spelling variant (ZX-4471, مسئول)      | 0.58–0.83 | ≤ 0.37     |
+/// | unrelated (capital of France, World Cup, poem)| –        | 0.27–0.38  |
+/// | near-miss (chocolate cake, dollar rate)       | –        | 0.43–0.44  |
 ///
-/// The old single-chunk-per-file index scored the same questions 0.43–0.49,
-/// which the former 0.5 threshold rejected. 0.42 keeps every relevant hit
-/// with margin and drops clearly unrelated questions; near-misses may pass,
-/// and in strict mode the model then answers "not in knowledge".
-pub const MIN_SCORE: f32 = 0.42;
+/// 0.42 (cosine + word overlap, before 3.0) let the two near-misses through;
+/// 0.46 drops them and still keeps the weakest relevant hit (0.50) with a
+/// margin. Anything that still passes is answered "not in knowledge" in
+/// strict mode.
+pub const MIN_SCORE: f32 = 0.46;
 /// Results scoring more than this below the best result are dropped, so a
 /// clear hit isn't padded with loosely related chunks (same size as the
 /// maximum keyword boost, so a boosted hit can't push out a semantic one).
 pub const RELATIVE_WINDOW: f32 = 0.15;
-/// Score added when every query keyword appears in the chunk (scaled by the
-/// fraction of keywords found).
+/// Score added when the chunk contains every (idf-weighted) query word; scaled
+/// by the share of them it has ([`super::bm25::Lexical::coverage`]).
 pub const KEYWORD_BOOST: f32 = 0.15;
 
 /// Dot product (= cosine similarity for unit vectors).
@@ -50,8 +66,88 @@ pub fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
+/// Constant of reciprocal rank fusion: `rrf = Σ 1 / (RRF_K + rank)`.
+pub const RRF_K: f32 = 60.0;
+
+/// One chunk that has a score for the query.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cand {
+    /// Index into the chunk list.
+    pub i: usize,
+    /// `cosine + KEYWORD_BOOST * coverage` (best over the queries).
+    pub score: f32,
+    /// Reciprocal rank fusion of the cosine and BM25 rankings (all queries).
+    pub rrf: f32,
+}
+
+/// Add `1 / (RRF_K + rank)` to `rrf` for the chunks in `ranked` (best first).
+fn add_rrf(rrf: &mut [f32], ranked: &[usize]) {
+    for (r, &i) in ranked.iter().enumerate() {
+        rrf[i] += 1.0 / (RRF_K + r as f32 + 1.0);
+    }
+}
+
+/// Score every chunk accepted by `include` for `queries` (`qvecs[q]` is the
+/// unit embedding of `queries[q]`). Chunks whose vector size differs from the
+/// query vector's are skipped, like in the cosine-only search before.
+pub fn hybrid(
+    chunks: &[IndexedChunk],
+    bm25: &Bm25,
+    include: &dyn Fn(&IndexedChunk) -> bool,
+    qvecs: &[Vec<f32>],
+    queries: &[String],
+) -> Vec<Cand> {
+    let n = chunks.len();
+    let mut score = vec![f32::MIN; n];
+    let mut rrf = vec![0.0f32; n];
+    let usable = |i: usize| bm25.chunks() == n && include(&chunks[i]);
+    for (qv, q) in qvecs.iter().zip(queries) {
+        let lex = bm25.score(&query_terms(q));
+        let mut cos_rank: Vec<(usize, f32)> = Vec::new();
+        for (i, c) in chunks.iter().enumerate() {
+            if !usable(i) || c.vec.len() != qv.len() {
+                continue;
+            }
+            let cos = dot(&c.vec, qv);
+            let s = cos + KEYWORD_BOOST * lex.coverage.get(i).copied().unwrap_or(0.0);
+            score[i] = score[i].max(s);
+            cos_rank.push((i, cos));
+        }
+        cos_rank.sort_by(|a, b| b.1.total_cmp(&a.1));
+        add_rrf(&mut rrf, &cos_rank.iter().map(|x| x.0).collect::<Vec<_>>());
+        let mut lex_rank: Vec<(usize, f32)> = cos_rank
+            .iter()
+            .map(|&(i, _)| (i, lex.bm25.get(i).copied().unwrap_or(0.0)))
+            .filter(|x| x.1 > 0.0)
+            .collect();
+        lex_rank.sort_by(|a, b| b.1.total_cmp(&a.1));
+        add_rrf(&mut rrf, &lex_rank.iter().map(|x| x.0).collect::<Vec<_>>());
+    }
+    (0..n)
+        .filter(|&i| score[i] > f32::MIN)
+        .map(|i| Cand {
+            i,
+            score: score[i],
+            rrf: rrf[i],
+        })
+        .collect()
+}
+
+/// Keep the candidates with `score >= min_score` and within
+/// [`RELATIVE_WINDOW`] of the best score, best RRF first, at most `k`.
+/// Returns `(chunk index, score)`.
+pub fn select(mut cands: Vec<Cand>, k: usize, min_score: f32) -> Vec<(usize, f32)> {
+    cands.retain(|c| c.score >= min_score);
+    let best = cands.iter().map(|c| c.score).fold(f32::MIN, f32::max);
+    cands.retain(|c| c.score >= best - RELATIVE_WINDOW);
+    cands.sort_by(|a, b| b.rrf.total_cmp(&a.rrf).then(b.score.total_cmp(&a.score)));
+    cands.truncate(k);
+    cands.into_iter().map(|c| (c.i, c.score)).collect()
+}
+
 /// Fold a char for keyword matching: lowercase, unify Arabic letter variants;
 /// `None` drops it (Arabic diacritics and tatweel).
+#[cfg(test)]
 fn fold(c: char) -> Option<char> {
     match c {
         '\u{064B}'..='\u{0652}' | '\u{0670}' | '\u{0640}' => None,
@@ -69,6 +165,7 @@ fn fold(c: char) -> Option<char> {
 
 /// Keywords of a text: alphanumeric words, folded; words shorter than 2 chars
 /// are skipped unless they contain a digit.
+#[cfg(test)]
 pub fn keywords(text: &str) -> HashSet<String> {
     let mut out = HashSet::new();
     let mut word = String::new();
@@ -95,6 +192,7 @@ pub fn keywords(text: &str) -> HashSet<String> {
 }
 
 /// Boost in `[0, KEYWORD_BOOST]`: the fraction of query keywords present in the chunk.
+#[cfg(test)]
 pub fn keyword_boost(query_kw: &HashSet<String>, chunk_text: &str) -> f32 {
     if query_kw.is_empty() {
         return 0.0;
@@ -106,6 +204,7 @@ pub fn keyword_boost(query_kw: &HashSet<String>, chunk_text: &str) -> f32 {
 
 /// Indices into `index.chunks` with their combined score, best first:
 /// `score = cosine + keyword_boost`, keeping at most `k` with `score >= min_score`.
+#[cfg(test)]
 pub fn top_k(
     index: &Index,
     query_vec: &[f32],
@@ -126,6 +225,7 @@ pub fn top_k(
 
 /// Best first; keep at most `k` with `score >= min_score` and within
 /// [`RELATIVE_WINDOW`] of the best score.
+#[cfg(test)]
 pub fn top_k_from(mut scored: Vec<(usize, f32)>, k: usize, min_score: f32) -> Vec<(usize, f32)> {
     scored.retain(|&(_, s)| s >= min_score);
     scored.sort_by(|a, b| b.1.total_cmp(&a.1));

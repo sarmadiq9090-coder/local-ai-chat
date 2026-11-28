@@ -1,0 +1,15 @@
+fk-normalize: vendored from InstaFind (same owner, FastKiwi).
+
+origin repo   : InstaFind (E:\fast kiwi pro neq\instafind, sarmadiq9090-coder/instafind)
+origin file   : src/normalize.rs
+origin commit : 6950f87e88bd824af4cca3a396742f6639bdf892 (HEAD when copied, 2026-11-28)
+last change   : 4529d602614be735d3a2e76642a674d6c2094fde (last commit touching the file)
+tree sha256   : 8329ddc7cd61553a6ca7f24ca1153c15de29fdd8f979c6c6de7b0a8822512059  normalize.rs
+                (sha256sum over the single file; the copy is byte-identical)
+licence       : proprietary, same owner; no third-party code.
+local changes : none. Kept whole (not trimmed) so the copy can be verified against the origin
+                and so InstaFind's own Arabic/Latin/Indic tests run unchanged here. Lemon uses
+                normalize, query_forms and document_forms; the file-name helpers (name_key, ...)
+                are unused here and the module is allowed dead code (assistants/mod.rs).
+update        : re-copy the file, recompute the sha256 above, update the commit lines.
+line endings : the sha256 is of the copy as checked out on Windows (CRLF); compare after normalising line endings (git stores LF).

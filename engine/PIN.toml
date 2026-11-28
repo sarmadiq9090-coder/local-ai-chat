@@ -1,0 +1,48 @@
+# Pinned llama.cpp engine bundled with Lemon 3.0 (the `llama-server` sidecar).
+#
+# CI and the packaging scripts fetch these zips at BUILD time with
+# `python -I tools/fetch_engine.py --arch x64 --out <layout>\engine`, which
+# checks size + SHA-256, lists the zip, and extracts only the files in `ship`.
+# Lemon never downloads the engine at run time in the Store build.
+#
+# To upgrade: change `build`/`commit`, the URLs, sizes and digests (compute the
+# digests from the real downloads and cross-check GitHub's asset digest),
+# keep `PINNED_BUILD` in src/engine/llama.rs in step, and re-run the engine
+# integration tests (src/engine/tests.rs).
+
+build = "b12823"
+commit = "3ab385146cad1a374dadc40e042dcc50edceb046"
+published = "2026-11-28"
+licence = "MIT (llama.cpp / ggml); libomp: Apache-2.0 WITH LLVM-exception (LICENSE-LLVM-OpenMP)"
+
+[arch.x64]
+url = "https://github.com/ggml-org/llama.cpp/releases/download/b12823/llama-b12823-bin-win-vulkan-x64.zip"
+size = 39353699
+sha256 = "57f0d96e28222142112cd47e49b6c3519b0df692caa837e2f7239456f1781110"
+# The Vulkan zip already carries every CPU variant (ggml-cpu-*.dll, the
+# no-GPU fallback); they are byte-identical to the -cpu-x64 zip's, so that
+# zip is not needed.
+ship = [
+  "llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll",
+  "ggml.dll", "ggml-base.dll", "ggml-vulkan.dll", "libomp.dll", "LICENSE-LLVM-OpenMP",
+  "ggml-cpu-x64.dll", "ggml-cpu-sse42.dll", "ggml-cpu-sandybridge.dll", "ggml-cpu-ivybridge.dll",
+  "ggml-cpu-piledriver.dll", "ggml-cpu-haswell.dll", "ggml-cpu-skylakex.dll",
+  "ggml-cpu-cannonlake.dll", "ggml-cpu-cascadelake.dll", "ggml-cpu-cooperlake.dll",
+  "ggml-cpu-icelake.dll", "ggml-cpu-alderlake.dll", "ggml-cpu-sapphirerapids.dll",
+  "ggml-cpu-zen4.dll",
+]
+
+[arch.arm64]
+url = "https://github.com/ggml-org/llama.cpp/releases/download/b12823/llama-b12823-bin-win-vulkan-arm64.zip"
+size = 26935253
+sha256 = "af8e93b8c2ba7de7e4fefd766a7afd91002c8c8e7c0f36a655b2b6e6b3ebd980"
+# arm64 has a single CPU backend, ggml-cpu.dll, included in the Vulkan zip.
+ship = [
+  "llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll",
+  "ggml.dll", "ggml-base.dll", "ggml-vulkan.dll", "ggml-cpu.dll", "libomp.dll",
+  "LICENSE-LLVM-OpenMP",
+]
+
+# Never shipped (left in the zip): ggml-rpc.dll and ggml-rpc-server.exe (no
+# RPC backend, so `--rpc` cannot work even if passed), llama-connect.exe (the
+# peer-to-peer tunnel), and the other CLI tools.

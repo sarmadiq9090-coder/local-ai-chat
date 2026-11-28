@@ -11,6 +11,65 @@ import { icon } from "./icons.js";
 
 const PH = "\u0000"; // placeholder delimiter for inline code spans, link tags, table cells
 
+// ---------- simple LaTeX → plain text ----------
+// Small models often answer math in LaTeX ("$3 \times 12 = 36$"), which shows as raw
+// markup and garbles inside Arabic text. Simple inline math becomes plain Unicode text.
+// `$…$` counts as math only by TeX/pandoc rules (no space just inside either `$`, no digit
+// right after the closing one) and only with a TeX command or `=`, `^`, `_`, `{`, so
+// prices such as "$5 and $10" or "$5-$10" stay as written.
+
+const TEX_SYMBOLS = {
+  times: "×", div: "÷", cdot: "·", pm: "±", mp: "∓", le: "≤", leq: "≤", ge: "≥", geq: "≥",
+  ne: "≠", neq: "≠", approx: "≈", equiv: "≡", infty: "∞", pi: "π", alpha: "α", beta: "β",
+  theta: "θ", lambda: "λ", mu: "μ", sigma: "σ", Delta: "Δ", to: "→", rightarrow: "→",
+  Rightarrow: "⇒", leftarrow: "←", degree: "°", circ: "°", ldots: "…", cdots: "⋯", dots: "…",
+  quad: " ", qquad: " ", "%": "%", "$": "$", "{": "{", "}": "}", ",": " ", ";": " ", ":": " ", "!": "",
+};
+const SUPERSCRIPT = { 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹" };
+const BRACED = "\\{([^{}]*)\\}"; // one {group} without nested braces
+const wrap = x => (/^[\w.]+$/u.test(x.trim()) ? x.trim() : `(${x.trim()})`);
+
+/** TeX commands → text: \frac{a}{b} → a/b, \sqrt{x} → √x, \text{…} → …, \times → ×. Pure. */
+export function texCommands(s) {
+  let prev;
+  do { // innermost first, so \frac{\sqrt{2}}{2} works
+    prev = s;
+    s = s.replace(new RegExp(`\\\\[dt]?frac\\s*${BRACED}\\s*${BRACED}`, "g"), (_, a, b) => `${wrap(a)}/${wrap(b)}`)
+      .replace(new RegExp(`\\\\sqrt\\s*${BRACED}`, "g"), (_, a) => `√${wrap(a)}`)
+      .replace(new RegExp(`\\\\(?:text|mathrm|mathbf|mathit|textbf|operatorname|boxed)\\s*${BRACED}`, "g"), "$1");
+  } while (s !== prev);
+  return s
+    .replace(/\\(?:left|right)\s*(?=[()[\]|.])/g, "").replace(/\\(?:left|right)\\?\./g, "")
+    .replace(/\\([A-Za-z]+|[%${},;:!])/g, (all, name) => TEX_SYMBOLS[name] ?? all);
+}
+
+/** One math expression (the inside of $…$) → plain text. Pure. */
+function texToText(m) {
+  return texCommands(m)
+    .replace(/\^(?:\{(\d+)\}|(\d))/g, (_, a, b) => [...(a || b)].map(d => SUPERSCRIPT[d]).join(""))
+    .replace(/\^\{([^{}]*)\}/g, "^($1)")
+    .replace(/_\{([^{}]*)\}/g, "_$1")
+    .replace(/[{}]/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+const LOOKS_TEX = /\\[A-Za-z]|[=^_{]/;
+
+/** Inline LaTeX in a line of text → plain text (see above). Pure. */
+export function plainMath(s) {
+  return String(s)
+    .replace(/\$\$([^$]+)\$\$/g, (_, m) => texToText(m))
+    .replace(/\\\((.+?)\\\)/g, (_, m) => texToText(m))
+    .replace(/\\\[(.+?)\\\]/g, (_, m) => texToText(m))
+    .replace(/\$(?=[^\s$])([^$\n]*?[^\s$\\])\$(?!\d)/g, (all, m) => (LOOKS_TEX.test(m) ? texToText(m) : all))
+    .replace(/\\(?:[dt]?frac|sqrt|text|times|div|cdot|pm|le|leq|ge|geq|ne|neq|approx|infty|to|rightarrow|Rightarrow|ldots|cdots)(?![A-Za-z])[^$\n]*/g,
+      m => texCommands(m));
+}
+
+/** A display-math fence line on its own ("$$", "\[", "\]"): dropped from paragraphs. */
+const MATH_FENCE = /^\s*(\$\$|\\\[|\\\])\s*$/;
+
 /**
  * Inline formatting: `code`, **bold**, *italic*, ~~strike~~, [link](http…).
  * Code spans and link tags are swapped for placeholders first, so `*`/`_` inside them
@@ -26,7 +85,7 @@ export function renderInline(src) {
     .replace(/`([^`]+)`/g, (_, c) => hold(`<code>${esc(c)}</code>`))
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, text, url) =>
       hold(`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">`) + text + hold("</a>"));
-  s = esc(s)
+  s = esc(plainMath(s))
     .replace(/\*\*(?=[^\s*])([^*]*[^\s*])\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^\p{L}\p{N}_])__(?=[^\s_])([^_]*[^\s_])__(?![\p{L}\p{N}_])/gu, "$1<strong>$2</strong>")
     .replace(/(^|[^\p{L}\p{N}_*(,])\*(?=[^\s*])([^*]*[^\s*])\*(?![\p{L}\p{N}_*])/gu, "$1<em>$2</em>")
@@ -180,7 +239,13 @@ export function renderMarkdown(src) {
     const buf = [];
     while (i < lines.length && !RE.blank.test(lines[i]) && !RE.blockStart.test(lines[i])) buf.push(lines[i++]);
     if (!buf.length) buf.push(lines[i++]);
-    out += `<p dir="auto">${buf.map(renderInline).join("<br>")}</p>`;
+    const text = [];
+    let inMath = false; // lines between "$$" / "\[" … "\]" fence lines are display math
+    for (const x of buf) {
+      if (MATH_FENCE.test(x)) inMath = !inMath;
+      else text.push(inMath ? texToText(x) : x);
+    }
+    if (text.length) out += `<p dir="auto">${text.map(renderInline).join("<br>")}</p>`;
   }
   return out;
 }
