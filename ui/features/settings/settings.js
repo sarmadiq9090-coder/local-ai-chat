@@ -2,6 +2,8 @@
 // language and digit application, and the settings modal (language, digits in the
 // Arabic UI, system prompt, temperature, context length, theme, Ollama URL). Emits "settings" after every change and "ollama-url-changed"
 // when the Ollama address is edited. Owns the sidebar "settings" button.
+// The dialog has sections (appearance, chat, tools, voice, privacy & internet, advanced, about);
+// what other features append on "settings-open" is moved into its section afterwards (placeContributed).
 // Other features wait for `settingsLoaded` before using state.settings at startup.
 // "settings-open" payload: { form, draft, contribute(fn) } — a feature may append a section to
 // `form`, read its initial values from `draft`, and register fn() → partial settings patch that is
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS = {
   system_prompt: DEFAULT_PROMPTS[getLanguage()] ?? DEFAULT_PROMPTS.ar,
   temperature: 0.7,
   num_ctx: 8192,
+  num_ctx_auto: true,      // «تلقائي»: the backend picks num_ctx from the PC's RAM (config.rs auto_num_ctx)
   theme: "dark",
   default_model: null,
   think: false,
@@ -47,9 +50,9 @@ export const DEFAULT_SETTINGS = {
   engine: "llama",         // local backend: "llama" (built-in) or "ollama"
   mode: "local",           // "local" (on this device) or "online" (features/mode)
   firstrun_done: false,    // the first-run screen was closed (features/firstrun)
-  kiwi_tools: false,       // «أدوات كيوي (تجريبي)» (features/tools)
+  kiwi_tools: true,        // «أدوات كيوي» (features/tools); every change still asks on a card
   instafind_path: "",      // user-picked bahth.exe (features/tools)
-  kiwi_pc_tools: false,    // «التحكم بالملفات» (features/tools)
+  kiwi_pc_tools: true,     // «التحكم بالملفات» (features/tools): looking needs no card, changes do
   kiwi_allowed_folders: [], // folders read without a card (features/tools)
   kiwi_screen_tools: false, // «التحكم بالشاشة (تجريبي)» (features/screen)
   memory_enabled: true,    // «ذاكرة ليمون» (features/memory)
@@ -63,10 +66,28 @@ export const DEFAULT_SETTINGS = {
 const CTX_OPTIONS = [2048, 4096, 8192, 16384, 32768];
 const darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
 
-/** Resolve "system" to dark/light and set <html data-theme>. */
+/**
+ * The themes in picker order (config.rs `Theme`). `base` is the dark/light token set the
+ * theme starts from (data-theme); a named theme adds data-palette="<id>" (core/base.css).
+ * core/boot.js has the same id → base table for the first paint.
+ */
+export const THEMES = [
+  { id: "system", label: "themeSystem" },
+  { id: "dark", base: "dark", label: "themeDark" },
+  { id: "light", base: "light", label: "themeLight" },
+  { id: "lemon", base: "dark", palette: true, label: "themeLemon" },
+  { id: "navy", base: "dark", palette: true, label: "themeNavy" },
+  { id: "sage", base: "light", palette: true, label: "themeSage" },
+  { id: "contrast", base: "dark", palette: true, label: "themeContrast" },
+];
+
+/** Resolve "system" to dark/light and set <html data-theme> (and data-palette for a named theme). */
 export function applyTheme(theme) {
-  const resolved = theme === "system" ? (darkQuery?.matches ? "dark" : "light") : (theme === "light" ? "light" : "dark");
-  document.documentElement.dataset.theme = resolved;
+  const root = document.documentElement;
+  const th = THEMES.find(x => x.id === theme) ?? THEMES[1];
+  root.dataset.theme = th.id === "system" ? (darkQuery?.matches ? "dark" : "light") : th.base;
+  if (th.palette) root.dataset.palette = th.id;
+  else delete root.dataset.palette;
 }
 
 const THEME_KEY = "ui.theme"; // read by core/boot.js before first paint
@@ -158,11 +179,62 @@ export async function saveSettings(patch) {
 
 let fieldSeq = 0;
 /** Labelled form row; the label is tied to `control` (or its first form control) via for/id. */
-const field = (label, control, extra) => {
+const field = (label, control, hintKey) => {
   const target = control.matches("input, select, textarea") ? control : control.querySelector("input, select, textarea");
   if (target && !target.id) target.id = `set-field-${++fieldSeq}`;
-  return el("div", { class: "field" }, el("label", { class: "field-label", for: target?.id }, label, extra), control);
+  const hint = hintKey ? el("p", { class: "set-hint", id: `${target?.id}-hint`, dir: "auto" }, t(hintKey)) : null;
+  if (hint && target) target.setAttribute("aria-describedby", hint.id);
+  return el("div", { class: "field" }, el("label", { class: "field-label", for: target?.id }, label), control, hint);
 };
+
+/** A titled section of the dialog; `collapsible` = a closed <details> (the advanced one). */
+function section(key, children, { collapsible = false } = {}) {
+  const body = el("div", { class: "set-body" }, children);
+  if (collapsible) {
+    return el("details", { class: "set-section set-adv", "data-sec": key },
+      el("summary", { class: "set-title" }, t(`set_sec_${key}`), el("span", { class: "set-sub" }, t(`set_sec_${key}_hint`))),
+      body);
+  }
+  return el("section", { class: "set-section", "data-sec": key },
+    el("h3", { class: "set-title" }, t(`set_sec_${key}`)), body);
+}
+
+/** Section of a block another feature appended on "settings-open" (by its switches/classes). */
+function sectionFor(node) {
+  if (node.querySelector?.("#kt-enabled, #sc-enabled, #cr-enabled")) return "tools";
+  if (node.querySelector?.("#mem-enabled, #web-enabled")) return "privacy";
+  if (node.classList?.contains("voice-settings")) return "voice";
+  return "about"; // updates, About, support, more from FastKiwi, data note, anything new
+}
+
+/** Move what other features appended to `form` into its section; hide sections left empty. */
+function placeContributed(form) {
+  const sections = new Map([...form.querySelectorAll(":scope > .set-section")].map(sec => [sec.dataset.sec, sec]));
+  for (const node of [...form.children]) {
+    if (node.classList.contains("set-section")) continue;
+    sections.get(sectionFor(node))?.querySelector(".set-body").append(node);
+  }
+  for (const sec of sections.values()) sec.hidden = !sec.querySelector(".set-body").children.length;
+}
+
+/** Theme picker: one radio per theme with a small preview drawn in that theme's own tokens. */
+function themePicker(current, onPick) {
+  const name = `set-theme-${++fieldSeq}`;
+  const part = (base, palette) => el("span", { class: "sw-part", "data-theme": base, "data-palette": palette || null },
+    el("span", { class: "sw-side" }),
+    el("span", { class: "sw-main" }, el("span", { class: "sw-line" }), el("span", { class: "sw-bubble" }), el("span", { class: "sw-accent" })));
+  const swatch = th => el("span", { class: "sw", "aria-hidden": "true" },
+    th.id === "system" ? [part("light"), part("dark")] : part(th.base, th.palette ? th.id : null));
+  const group = el("div", { class: "theme-grid", role: "radiogroup" },
+    THEMES.map(th => {
+      const radio = el("input", { type: "radio", name, value: th.id, class: "theme-radio" });
+      radio.checked = th.id === current;
+      radio.addEventListener("change", () => { if (radio.checked) onPick(th.id); });
+      return el("label", { class: "theme-opt" }, radio, swatch(th), el("span", { class: "theme-name" }, t(th.label)));
+    }));
+  if (!group.querySelector(":checked")) group.querySelector(`[value="dark"]`).checked = true;
+  return { el: group, value: () => group.querySelector(":checked")?.value || "dark" };
+}
 
 /**
  * Open the settings dialog. `draft` (unsaved field values) is used when the
@@ -181,16 +253,20 @@ export function openSettings(draft) {
   temp.value = String(s.temperature);
   temp.addEventListener("input", () => { tempOut.textContent = oneDecimal(temp.value); });
 
-  const ctx = el("select", { class: "input", dir: "ltr" },
-    CTX_OPTIONS.map(n => el("option", { value: String(n) }, formatNumber(n))));
-  ctx.value = String(CTX_OPTIONS.includes(Number(s.num_ctx)) ? s.num_ctx : 8192);
+  // «تلقائي» shows the value the backend picked for this PC (GET num_ctx_auto_value); a manual
+  // value outside the list gets its own option so saving never changes it.
+  const autoValue = Number(s.num_ctx_auto_value) || 0;
+  const manual = Number(s.num_ctx) || 8192;
+  const ctxValues = CTX_OPTIONS.includes(manual) ? CTX_OPTIONS : [...CTX_OPTIONS, manual].sort((a, b) => a - b);
+  const ctx = el("select", { class: "input" },
+    el("option", { value: "auto" }, autoValue ? t("ctxAuto", { n: formatNumber(autoValue) }) : t("ctxAutoPlain")),
+    ctxValues.map(n => el("option", { value: String(n), dir: "ltr" }, formatNumber(n))));
+  ctx.value = s.num_ctx_auto !== false ? "auto" : String(manual);
+  const ctxPatch = () => ctx.value === "auto"
+    ? { num_ctx_auto: true, num_ctx: manual }
+    : { num_ctx_auto: false, num_ctx: Number(ctx.value) };
 
-  const theme = el("select", { class: "input" },
-    el("option", { value: "dark" }, t("themeDark")),
-    el("option", { value: "light" }, t("themeLight")),
-    el("option", { value: "system" }, t("themeSystem")));
-  theme.value = s.theme || "dark";
-  theme.addEventListener("change", () => applyTheme(theme.value)); // live preview
+  const theme = themePicker(s.theme || "dark", applyTheme); // live preview
 
   const url = el("input", { type: "url", class: "input", dir: "ltr", spellcheck: false });
   url.value = s.ollama_url || DEFAULT_SETTINGS.ollama_url;
@@ -215,8 +291,8 @@ export function openSettings(draft) {
       ...contributed(),
       system_prompt: promptForLanguage(prompt.value, next),
       temperature: Number(temp.value),
-      num_ctx: Number(ctx.value),
-      theme: theme.value,
+      ...ctxPatch(),
+      theme: theme.value(),
       ollama_url: url.value,
       digits: digits.value,
     };
@@ -239,8 +315,8 @@ export function openSettings(draft) {
         ...contributed(),
         system_prompt: prompt.value,
         temperature: Number(temp.value),
-        num_ctx: Number(ctx.value),
-        theme: theme.value,
+        ...ctxPatch(),
+        theme: theme.value(),
         language: language.value,
         digits: digits.value,
         ollama_url: url.value.trim() || DEFAULT_SETTINGS.ollama_url,
@@ -261,14 +337,24 @@ export function openSettings(draft) {
     title: t("settingsTitle"),
     className: "settings",
     body: el("div", { class: "form" },
-      field(t("language"), language),
-      getLanguage() === "ar" ? field(t("digits"), digits) : null,
-      field(t("systemPrompt"), prompt),
-      field(t("temperature"), el("div", { class: "range-row" }, temp, tempOut)),
-      el("div", { class: "field-row" },
-        field(t("contextLength"), ctx),
-        field(t("theme"), theme)),
-      field(t("ollamaUrl"), url)),
+      section("appearance", [
+        field(t("language"), language, "languageHint"),
+        getLanguage() === "ar" ? field(t("digits"), digits, "digitsHint") : null,
+        el("div", { class: "field" },
+          el("span", { class: "field-label", id: "set-theme-label" }, t("themeColors")),
+          theme.el,
+          el("p", { class: "set-hint", dir: "auto" }, t("themeHint"))),
+      ]),
+      section("chat", [field(t("systemPrompt"), prompt, "systemPromptHint")]),
+      section("tools", []),
+      section("voice", []),
+      section("privacy", []),
+      section("advanced", [
+        field(t("temperature"), el("div", { class: "range-row" }, temp, tempOut), "temperatureHint"),
+        field(t("contextLength"), ctx, "contextLengthHint"),
+        field(t("ollamaUrl"), url, "ollamaUrlHint"),
+      ], { collapsible: true }),
+      section("about", [])),
     actions: [cancelBtn, saveBtn],
     onClose: () => { // undo live previews
       if (rebuilding) return; // reopened right away in the new language
@@ -279,7 +365,10 @@ export function openSettings(draft) {
     },
   });
   // Other features may append a section to the form (e.g. update) and add to the draft.
-  emit("settings-open", { form: m.body.firstChild, draft: s, contribute: fn => contributors.push(fn) });
+  const form = m.body.firstChild;
+  form.querySelector(".theme-grid").setAttribute("aria-labelledby", "set-theme-label");
+  emit("settings-open", { form, draft: s, contribute: fn => contributors.push(fn) });
+  placeContributed(form);
 }
 
 export default {

@@ -33,8 +33,15 @@ type Settings = {
   ollama_url: string;        // default "http://127.0.0.1:11434"
   system_prompt: string;     // default Arabic "answer in user's language" prompt
   temperature: number;       // 0..2, default 0.7
-  num_ctx: number;           // context length, default 8192
-  theme: "dark" | "light" | "system"; // default "dark"
+  num_ctx: number;           // context length 512..131072. While num_ctx_auto is on it is the value
+                             // picked for this PC, re-picked on every load and save
+  num_ctx_auto: boolean;     // «تلقائي» (default true): num_ctx by RAM: < 14 GiB 8192, < 28 GiB 16384,
+                             // else 32768. A file from before this field is auto unless it stores a
+                             // num_ctx other than the old default 8192; a PUT with num_ctx but no
+                             // num_ctx_auto sets it false (that exact value is kept)
+  theme: "dark" | "light" | "system" | "lemon" | "navy" | "sage" | "contrast"; // default "dark";
+                             // unknown → "dark". lemon/navy/contrast are dark-based, sage light-based
+                             // (<html data-theme> = base, data-palette = name; ui/core/base.css)
   default_model: string | null;
   think: boolean;            // default false
   language: "ar" | "en";     // UI language (unknown → "ar"). With no saved choice (no settings.json,
@@ -52,9 +59,11 @@ type Settings = {
                              // (a 2.x user) loads as "ollama". Ollama is auto-started only for "ollama".
   mode: "local" | "online";  // sidebar switch «على جهازي | على الإنترنت» (unknown → "local")
   firstrun_done: boolean;    // the first-run dialog was closed (default false)
-  kiwi_tools: boolean;       // «أدوات كيوي (تجريبي)»: the model may call the Kiwi tools (default false)
+  kiwi_tools: boolean;       // «أدوات كيوي»: the model may call the Kiwi tools (default true; a stored
+                             // value is kept, so older installs keep what they had)
   instafind_path: string;    // user-picked InstaFind bahth.exe ("" = none; another file name → "")
-  kiwi_pc_tools: boolean;    // «التحكم بالملفات»: with kiwi_tools, also the PC tools (default false)
+  kiwi_pc_tools: boolean;    // «التحكم بالملفات»: with kiwi_tools, also the PC, document and writing
+                             // tools (default true; looking needs no card, every change asks on one)
   kiwi_allowed_folders: string[]; // folders read_file reads without a card (≤ 20; drive roots and
                              // protected folders are dropped on save)
   kiwi_screen_tools: boolean; // «التحكم بالشاشة (تجريبي)»: with kiwi_tools, also the screen tools (default false)
@@ -63,6 +72,7 @@ type Settings = {
   kiwi_code_tools: boolean;  // «البرمجة»: with kiwi_pc_tools, also the coding tools (default false)
   kiwi_code_no_ask: boolean; // «تنفيذ بدون سؤال»: run_powershell/run_code without a card while nothing untrusted is in the chat (default false)
 };
+// GET also returns `num_ctx_auto_value` (not stored): what «تلقائي» picks on this PC.
 // settings.json that can't be parsed is renamed to `settings.json.corrupt-<unix seconds>` (and
 // logged) before the defaults are used, so it is never silently overwritten.
 
@@ -419,7 +429,7 @@ places them. Nothing here reads or sends page content.
 | GET | `/online/events?after=<seq>` | — | Long poll, up to 25 s: `{seq, kind, site}` with `seq > after`, or the current one on timeout. `kind`: `none`, `google` (a pane tried to open Google sign-in, which was refused; the pane reloads its home page), `cleared`, `cleared_pending`, `clear_failed`. |
 ## Kiwi tools (experimental) — `/api/app/tools/...`
 
-Setting `kiwi_tools` (off by default), bundled engine only. Code: `src/tools/`, `src/server/routes/tools.rs`,
+Setting `kiwi_tools` (on by default), bundled engine only. Code: `src/tools/`, `src/server/routes/tools.rs`,
 UI `ui/features/tools/`. Tools (OpenAI `tools` on llama-server's `/v1/chat/completions`):
 
 | tool | arguments (JSON schema, checked before running) | asks first |
