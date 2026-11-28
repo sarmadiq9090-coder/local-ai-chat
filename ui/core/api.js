@@ -170,3 +170,8 @@ export const unloadEngine = () => request("POST", "/api/app/engine/unload");
 export const getWritingTemplates = () => request("GET", "/api/app/writing/templates");
 /** Save the whole list of the user's templates → the saved list. */
 export const saveWritingTemplates = templates => request("PUT", "/api/app/writing/templates", { templates });
+// Background tasks «المهام» (features/tasks; src/tasks).
+export const listTasks = () => request("GET", "/api/app/tasks");
+export const startTask = (goal, model) => request("POST", "/api/app/tasks", { goal, model });
+export const getTask = id => request("GET", `/api/app/tasks/${enc(id)}`);
+export const taskAction = (id, action) => request("POST", `/api/app/tasks/${enc(id)}/${enc(action)}`);

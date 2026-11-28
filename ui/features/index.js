@@ -34,6 +34,8 @@ import report from "./report/report.js";
 import voice from "./voice/voice.js";
 import writing from "./writing/writing.js";
 import screen from "./screen/screen.js";
+import codeRun from "./code-run/code-run.js";
+import tasks from "./tasks/tasks.js";
 
 export default [
   models,        // Esc 1: model dropdown
@@ -58,4 +60,6 @@ export default [
   voice,         // Esc: stop voice chat (after chat's "stop generation")
   writing,
   screen,        // «التحكم بالشاشة»: settings switch (after tools), stop banner
+  codeRun,       // «البرمجة»: cards and results of the coding tools, settings switches
+  tasks,         // «المهام»: background tasks (sidebar button, list, log)
 ];
