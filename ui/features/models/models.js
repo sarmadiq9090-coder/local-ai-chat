@@ -288,7 +288,8 @@ export function catalogDownloader(entry, onDone) {
  * Returns { node, busy(), abort() }; `onDone()` runs after the engine is installed and active.
  */
 export function engineDownloadCard(info, onDone) {
-  const mb = localizeDigits(String(Math.max(1, Math.round(info.size / 1e7)) * 10));
+  // The same MB as fmtSize (1024²), rounded to tens: "about 40 MB".
+  const mb = localizeDigits(String(Math.max(1, Math.round(info.size / 1024 ** 2 / 10)) * 10));
   const bar = el("div", { class: "progress-bar" });
   const progress = el("div", { class: "progress", hidden: true }, bar);
   const status = el("div", { class: "pull-status muted", dir: "auto" });
