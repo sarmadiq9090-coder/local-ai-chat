@@ -253,7 +253,9 @@ impl Settings {
                 backup.display()
             );
         }
-        settings
+        // Same ranges as a save: an old or hand-edited file may hold e.g.
+        // `num_ctx: 0` or a trailing `/` on `ollama_url`.
+        settings.sanitized()
     }
 
     /// `self` with every valid field of `obj` applied; returns the names of the
@@ -472,6 +474,26 @@ mod language_tests {
         assert_eq!(Settings::load(&file).engine, "llama");
         std::fs::write(&file, br#"{"default_model":"m.gguf","engine":"llama"}"#).unwrap();
         assert_eq!(Settings::load(&file).engine, "llama");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn loaded_settings_are_sanitized() {
+        let dir = std::env::temp_dir().join(format!("lac-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        // Values an older version (or a hand edit) may have stored.
+        std::fs::write(
+            &file,
+            br#"{"language":"ar","num_ctx":0,"temperature":9,"ollama_url":"http://127.0.0.1:11434/","idle_unload_minutes":99999,"engine":"OLLAMA","mode":"x"}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&file);
+        assert_eq!(s.num_ctx, 512);
+        assert_eq!(s.temperature, 2.0);
+        assert_eq!(s.ollama_url, "http://127.0.0.1:11434");
+        assert_eq!(s.idle_unload_minutes, 24 * 60);
+        assert_eq!((s.engine.as_str(), s.mode.as_str()), ("llama", "local"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
