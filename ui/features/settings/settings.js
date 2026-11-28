@@ -49,6 +49,8 @@ export const DEFAULT_SETTINGS = {
   firstrun_done: false,    // the first-run screen was closed (features/firstrun)
   kiwi_tools: false,       // «أدوات كيوي (تجريبي)» (features/tools)
   instafind_path: "",      // user-picked bahth.exe (features/tools)
+  kiwi_pc_tools: false,    // «التحكم بالملفات» (features/tools)
+  kiwi_allowed_folders: [], // folders read without a card (features/tools)
 };
 
 const CTX_OPTIONS = [2048, 4096, 8192, 16384, 32768];

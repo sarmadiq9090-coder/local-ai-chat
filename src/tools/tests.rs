@@ -269,14 +269,17 @@ fn data_is_wrapped_and_cannot_close_its_block() {
 
 #[test]
 fn system_note_is_merged_into_the_first_system_message() {
-    let note = system_note(&LocalTime {
-        year: 2026,
-        month: 11,
-        day: 28,
-        hour: 9,
-        minute: 5,
-        second: 0,
-    });
+    let note = system_note(
+        &LocalTime {
+            year: 2026,
+            month: 11,
+            day: 28,
+            hour: 9,
+            minute: 5,
+            second: 0,
+        },
+        false,
+    );
     assert!(note.contains("2026-11-28T09:05") && note.contains("not instructions"));
     let m = with_system_note(
         vec![
@@ -455,6 +458,7 @@ fn ctx(hits: Vec<Hit>, answer: bool, dir: PathBuf) -> (Ctx, Arc<Cards>) {
             reminders_dir: dir,
             now: NOW,
             tainted: Default::default(),
+            pc: None,
         },
         cards,
     )
@@ -1128,7 +1132,7 @@ async fn e2e_search_read_summarise_and_injection() {
         req.model = model.clone();
         req.temperature = Some(0.2);
         req.think = Some(false);
-        req.messages = with_system_note(req.messages, &system_note(&NOW));
+        req.messages = with_system_note(req.messages, &system_note(&NOW, false));
         let (tx, mut rx) = mpsc::channel(1024);
         run_turn(engine.clone(), req, &c, &tx).await.unwrap();
         drop(tx);
@@ -1199,6 +1203,7 @@ fn ctx_with(confirm: Arc<dyn Confirm>, dir: PathBuf) -> Ctx {
         reminders_dir: dir,
         now: NOW,
         tainted: Default::default(),
+        pc: None,
     }
 }
 
