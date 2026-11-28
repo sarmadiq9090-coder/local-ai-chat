@@ -2,12 +2,15 @@
    inputs, forms, modals, toasts). Feature styles live next to each feature in
    features/<name>/<name>.css and are linked from index.html after this file.
    Theme tokens live on :root (dark) and are overridden by [data-theme="light"];
-   features may add their own tokens the same way. Layout uses logical properties
+   features may add their own tokens the same way. The named themes (settings.js THEMES)
+   keep data-theme as their dark/light base and add data-palette="<name>", whose blocks
+   below override the core tokens (and the code colours of features/code for "contrast"). Layout uses logical properties
    so RTL works naturally. Bidi rule of thumb: every text block gets dir="auto" +
    unicode-bidi: plaintext so Arabic and English paragraphs each render in
    their own direction; code is always LTR. */
 
-:root {
+:root,
+[data-theme="dark"] { /* also on an element: the theme previews in Settings */
   --bg: #1f1e1d;
   --side: #171615;
   --panel: #2a2927;
@@ -16,14 +19,15 @@
   --line: #3a3835;
   --line-strong: #4a4743;
   --text: #ece9e3;
-  --muted: #9c978e;
+  --muted: #a39e95;   /* ≥4.5:1 on --panel-2 and --user too */
   --accent: #d97757;
   --accent-hover: #e08767;
-  --on-accent: #fff;
+  --on-accent: #1a1210; /* white on the orange was 3.1:1; this is 5.9:1 */
   --user: #34322f;
   --code: #141312;
   --code-bar: #232220;
-  --danger: #e5675f;
+  --danger: #e8706a;
+  --on-danger: #1a1110;
   --ok: #7cbf7c;
   --shadow: 0 10px 30px rgba(0, 0, 0, .35);
   --font: "Segoe UI", Tahoma, "Noto Sans Arabic", Arial, sans-serif;
@@ -43,15 +47,115 @@
   --line-strong: #cfc9bb;
   --text: #2b2924;
   --muted: #6b675f;   /* ≥4.5:1 on --code-bar, --side, --bg (was #77736a) */
-  --accent: #c96442;
-  --accent-hover: #b75a3a;
+  --accent: #b0502e;   /* white on it and it on --bg ≥4.9:1 (was #c96442, 3.7:1) */
+  --accent-hover: #9a4426;
+  --on-accent: #fff;
   --user: #efece4;
   --code: #f7f6f2;
   --code-bar: #eeebe3;
   --danger: #c8443c;
-  --ok: #3d8b3d;
+  --on-danger: #fff;
+  --ok: #347834;
   --shadow: 0 10px 30px rgba(0, 0, 0, .12);
   color-scheme: light;
+}
+
+/* «ليموني»: Lemon's own colours, warm olive night with a lemon-lime accent. */
+[data-theme="dark"][data-palette="lemon"] {
+  --bg: #1b1c14;
+  --side: #14150e;
+  --panel: #25271c;
+  --panel-2: #2e3123;
+  --hover: rgba(255, 250, 190, .07);
+  --line: #3a3d2c;
+  --line-strong: #565b3f;
+  --text: #f4f2e1;
+  --muted: #b3b096;
+  --accent: #d4dc3c;
+  --accent-hover: #e2e962;
+  --on-accent: #1b1c0c;
+  --user: #31341f;
+  --code: #111209;
+  --code-bar: #212318;
+  --danger: #f07c6c;
+  --on-danger: #1b1009;
+  --ok: #a3d36c;
+}
+
+/* «أزرق ليلي»: deep navy with a soft blue accent. */
+[data-theme="dark"][data-palette="navy"] {
+  --bg: #0f1726;
+  --side: #0b111d;
+  --panel: #172136;
+  --panel-2: #1e2a42;
+  --hover: rgba(180, 205, 255, .07);
+  --line: #2a3752;
+  --line-strong: #3e4e70;
+  --text: #e6ecf7;
+  --muted: #9eabc4;
+  --accent: #6ea8ff;
+  --accent-hover: #8dbbff;
+  --on-accent: #0a1220;
+  --user: #1f2c46;
+  --code: #0a101b;
+  --code-bar: #141d2f;
+  --danger: #ff7b72;
+  --on-danger: #1d0b0a;
+  --ok: #7ad9a0;
+}
+
+/* «أخضر هادئ»: light sage, easy on the eyes. */
+[data-theme="light"][data-palette="sage"] {
+  --bg: #f3f6f1;
+  --side: #e7ede3;
+  --panel: #ffffff;
+  --panel-2: #ecf1e8;
+  --hover: rgba(20, 60, 30, .06);
+  --line: #d3ddcd;
+  --line-strong: #b0c1a8;
+  --text: #1e2a21;
+  --muted: #55645a;
+  --accent: #2c7650;
+  --accent-hover: #245f41;
+  --on-accent: #fff;
+  --user: #e1eadc;
+  --code: #f8faf6;
+  --code-bar: #e5ece1;
+  --danger: #b3392f;
+  --on-danger: #fff;
+  --ok: #2d7438;
+}
+
+/* «تباين عالٍ»: black and white with a yellow accent; text ≥ 7:1 (WCAG AAA). */
+[data-theme="dark"][data-palette="contrast"] {
+  --bg: #000000;
+  --side: #000000;
+  --panel: #0d0d0d;
+  --panel-2: #1c1c1c;
+  --hover: rgba(255, 255, 255, .14);
+  --line: #9a9a9a;
+  --line-strong: #ffffff;
+  --text: #ffffff;
+  --muted: #dcdcdc;
+  --accent: #ffd60a;
+  --accent-hover: #ffe45c;
+  --on-accent: #000000;
+  --user: #1c1c1c;
+  --code: #000000;
+  --code-bar: #1c1c1c;
+  --danger: #ff8a80;
+  --on-danger: #000000;
+  --ok: #7dff9a;
+  --shadow: 0 0 0 1px #ffffff;
+  --hl-keyword: #e3b6ff;
+  --hl-string: #b8f5a0;
+  --hl-number: #ffb38f;
+  --hl-comment: #cfcfcf;
+  --hl-function: #a9c9ff;
+  --hl-type: #ffe08a;
+  --hl-attr: #ff9ea6;
+  --hl-tag: #9ae9ff;
+  --hl-meta: #9ae9ff;
 }
 
 * { box-sizing: border-box; }
@@ -94,7 +198,7 @@ button:disabled { cursor: default; }
 .btn:hover:not(:disabled) { border-color: var(--line-strong); background: var(--panel-2); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
-.btn.danger { background: var(--danger); border-color: var(--danger); }
+.btn.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
 .btn:disabled { opacity: .5; }
 .link-btn { border: 0; background: none; color: var(--accent); padding: 0 4px; font-size: 13px; }
 .link-btn:hover { text-decoration: underline; }
