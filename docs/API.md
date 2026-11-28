@@ -561,6 +561,62 @@ New error codes: `unsupported`, `too_long`, `model_error`, `unreadable`, `not_fi
 
 The built-in templates are `ui/features/writing/templates.json` (`[{id, title: {ar, en}, text: {ar, en}}]`).
 
+## Coding «البرمجة» — Kiwi tools (`src/tools/code/`)
+
+With `kiwi_pc_tools` and `kiwi_code_tools` on, `/tools/chat` also offers these tools (the system
+note then says that commands can be run). Paths go through the PC tools' rules (`resolve`, protected
+folders, Lemon's own data).
+
+| Tool | Arguments | Notes |
+|---|---|---|
+| `code_search` | `folder`, `query` (1–200, literal, case-insensitive), `mode?`: `"content"` (default) \| `"name"`, `max?` (1–100, default 40) | no card inside an allowed folder, a card elsewhere; skips `.git`, `node_modules`, `target`, `dist`, `build`, `obj`, venvs, binary files and files > 1 MB; ≤ 12 levels, 30,000 entries, 5 s; result `path:line: text` as data |
+| `apply_patch` | `path`, `diff` (unified diff for one file, ≤ 200,000) | always a card with the diff; hunks matched by context (line numbers are hints), CRLF/BOM/final newline kept; files ≤ 2 MB, UTF-8; one hunk `@@ -0,0 +1,N @@` of `+` lines creates a new file (journal `copy`); a change is backed up in `<data dir>\code-backups\<id>-<sha16>.bak` and journalled as `{op: "patch", path, to: <backup>}`; undo restores it only while the file is still what the patch wrote (`changed_since`) |
+| `run_powershell` | `command` (≤ 8,000), `cwd?` (default the home folder), `timeout_s?` (1–600, default 60) | Windows PowerShell `-NoProfile -NonInteractive -EncodedCommand`, UTF-8 output, no window, no stdin; Job Object: the whole tree is killed on timeout, stop, cancel, and when the command ends |
+| `run_code` | `language`: `python` \| `node` \| `powershell`, `code` (≤ 20,000), `timeout_s?` (1–300, default 30) | a new `%TEMP%\lemon-run-<id>` folder (removed after), Job Object with a 1 GB memory limit; python `-I -X utf8`; **not** isolated from the network or the user's files |
+
+Approval of `run_powershell` / `run_code`: a card `{type: "tool_confirm", name, command | language +
+code, cwd, timeout_s, why?}` unless `kiwi_code_no_ask` is on. Even then a card (with `why`:
+`"untrusted_text"` or `"risky"`) when the turn already holds text from a file, a web page, the screen
+or a command's output (`Ctx.tainted`, set by these tools' own results too), when the history holds
+such text (`<<<DATA` blocks or images), or when the command looks encoded or downloads (`-enc`, `iex`,
+`iwr`, `curl`, `FromBase64String`, `DownloadString`…). Refused without a card: control or bidi
+characters (`hidden_characters`), Lemon's folders, exe, process names (`lemon_itself`), shutdown or
+Lemon's PID (`closes_lemon`). Every run is written to `<data dir>\code-journal.jsonl` before
+(`{id, phase: "start", tool, command|code, cwd, conversation, approval: "card"|"no_ask", ts}`) and after
+(`{id, phase: "end", exit_code, timed_out, ms}`); a run that cannot be journalled does not run.
+Result (UI): `{command|language+code, cwd, exit_code, timed_out, truncated, output (≤ 2,000 chars),
+approval}`; for the model the output (≤ 12,000 chars) as data. New error codes: `bad_patch`,
+`patch_mismatch`, `not_text`, `too_big`, `changed_since`, `missing_interpreter`, `run_error`,
+`hidden_characters`, `lemon_itself`, `closes_lemon`, `journal_error`.
+
+## Background tasks «المهام» — `/api/app/tasks...` (`src/tasks/`)
+
+A task is a goal the chat model works on step by step with the Kiwi tools of the settings (each step
+= one tool turn; a step without a tool call is the final answer; ≤ 12 steps). One task runs at a
+time, the rest are queued; between steps a task waits while a chat reply runs (`/engine/chat`,
+`/tools/chat`). Saved in `<data dir>\tasks\<id>.json`. On start, tasks left queued/running/waiting are
+`paused`. Cards of a task are the usual `tool_confirm` objects, kept in `pending` (status `waiting`,
+up to 24 h) and answered with `POST /tools/confirm`. A task started from a turn with untrusted text
+(`tainted`) always gets command cards.
+
+`Task` (list): `{id, goal, model, status: "queued"|"running"|"waiting"|"paused"|"done"|"failed"|"cancelled",
+created, updated, step, max_steps, result, error, pending, seen, attention, last}`; `GET /tasks/{id}`
+adds `steps: [{ts, kind: "tool"|"text"|"note", name?, ok?, text, ui?}]`.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/tasks` | — | `{tasks: [Task], attention: n}` (`attention`: a card is open, or finished and not seen) |
+| POST | `/tasks` | `{goal (1–4000), model}` | `Task` (queued); 403 `pc_tools_off`, 404 `model_not_found`, 400 `bad_goal` |
+| GET | `/tasks/{id}` | — | `Task` + `steps`; 404 `not_found` |
+| POST | `/tasks/{id}/pause` | — | `{ok, status}`: `paused`, or `running` (pauses after the running step) |
+| POST | `/tasks/{id}/resume` | — | `{ok, status: "queued"}` (paused or failed tasks) |
+| POST | `/tasks/{id}/cancel` | — | `{ok, status: "cancelled"}` (the running step stops at once; its processes are killed) |
+| POST | `/tasks/{id}/seen` | — | `{ok, status}` (clears the badge) |
+
+Chat tools (with the PC tools, not inside a task): `start_task(goal)` (card `{name: "start_task",
+goal}`; the turn's model; result `{task_id, status}`) and `task_status(id)` (status, last steps,
+result as data).
+
 ## Static UI (everything else)
 
 Embedded `ui/` files. Every response has `X-Content-Type-Options: nosniff`. `/` (`index.html`) also

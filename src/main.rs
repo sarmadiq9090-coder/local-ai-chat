@@ -28,6 +28,7 @@ mod storage;
 #[cfg_attr(not(feature = "store"), allow(dead_code))]
 mod store;
 mod system;
+mod tasks;
 mod tools;
 #[cfg(not(feature = "store"))]
 mod update;

@@ -32,8 +32,18 @@ pub fn router() -> Router<AppState> {
 }
 
 /// The PC tools' rules, with Lemon's own data folders protected.
-fn pc_rules(s: &AppState) -> pc::safety::Rules {
+pub(super) fn pc_rules(s: &AppState) -> pc::safety::Rules {
     pc::safety::Rules::system(&[
+        s.paths.data_dir.clone(),
+        s.paths.webview_dir.clone(),
+        s.paths.models_dir.clone(),
+        s.paths.export_dir.clone(),
+    ])
+}
+
+/// Lemon's folders, exe and processes, which commands may not name (`tools::code::refuse`).
+pub(super) fn lemon_markers(s: &AppState) -> Vec<String> {
+    tools::code::lemon_markers(&[
         s.paths.data_dir.clone(),
         s.paths.webview_dir.clone(),
         s.paths.models_dir.clone(),
@@ -91,6 +101,11 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         )
     };
     let screen_on = cfg!(windows) && s.settings.read().await.kiwi_screen_tools;
+    let (code_on, code_no_ask) = {
+        let st = s.settings.read().await;
+        (pc_on && st.kiwi_code_tools, st.kiwi_code_no_ask)
+    };
+    super::tasks::ensure(&s);
     if !enabled {
         return Err(
             ApiError::new(StatusCode::FORBIDDEN, "Kiwi tools are off").with_code("tools_off")
@@ -128,6 +143,12 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         note.push(' ');
         note.push_str(tools::screen::SYSTEM_NOTE);
     }
+    if code_on {
+        note.push(' ');
+        note.push_str(tools::code::NOTE);
+    }
+    // Before the note is merged in: untrusted text from earlier turns (see tools::code).
+    let history_tainted = tools::code::history_tainted(&req.messages);
     req.messages = tools::with_system_note(req.messages, &note);
     // Screen control for this turn; it ends when the turn's task ends (guard dropped).
     #[cfg(windows)]
@@ -169,6 +190,18 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         None
     };
 
+    // The coding tools for this turn; they end with the turn's task (guard dropped).
+    let code_guard = code_on.then(|| {
+        tools::code::begin(
+            &conversation_id,
+            tools::code::Session {
+                bypass: code_no_ask,
+                history_tainted,
+                data_dir: s.paths.data_dir.clone(),
+                lemon: lemon_markers(&s),
+            },
+        )
+    });
     let (tx, rx) = mpsc::channel::<Value>(64);
     let ctx = tools::Ctx {
         conversation_id,
@@ -182,6 +215,9 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
     tokio::spawn(async move {
         #[cfg(windows)]
         let _screen = screen_guard;
+        let _code = code_guard;
+        // Background tasks wait between steps while this reply runs.
+        let _busy = crate::tasks::chat_busy();
         if !loaded && tx.send(json!({ "type": "loading" })).await.is_err() {
             return;
         }

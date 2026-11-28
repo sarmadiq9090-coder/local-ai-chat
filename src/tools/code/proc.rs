@@ -63,8 +63,8 @@ mod job {
                 }
                 let job = Job(h);
                 let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                info.BasicLimitInformation.LimitFlags =
-                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                    | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
                 if let Some(m) = memory {
                     info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
                     info.JobMemoryLimit = m;
@@ -145,8 +145,14 @@ pub async fn run(mut cmd: tokio::process::Command, limits: Limits) -> std::io::R
         let _ = child.kill().await;
         return Err(e);
     }
-    let out = child.stdout.take().map(|s| tokio::spawn(read_capped(s, limits.max_out)));
-    let err = child.stderr.take().map(|s| tokio::spawn(read_capped(s, limits.max_out)));
+    let out = child
+        .stdout
+        .take()
+        .map(|s| tokio::spawn(read_capped(s, limits.max_out)));
+    let err = child
+        .stderr
+        .take()
+        .map(|s| tokio::spawn(read_capped(s, limits.max_out)));
     let waited = tokio::time::timeout(limits.timeout, child.wait()).await;
     // First the job (kills the tree, closes every copy of the pipes), then the readers:
     // reading to the end first would hang on a grandchild that holds the pipe open.
@@ -192,16 +198,26 @@ pub fn base64(data: &[u8]) -> String {
             | u32::from(*c.get(2).unwrap_or(&0));
         out.push(T[(n >> 18) as usize & 63] as char);
         out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
 
 /// Windows PowerShell (always present on Windows 10/11).
 pub fn powershell_exe() -> std::path::PathBuf {
-    let windows = std::env::var_os("SystemRoot")
-        .map_or_else(|| std::path::PathBuf::from(r"C:\Windows"), std::path::PathBuf::from);
+    let windows = std::env::var_os("SystemRoot").map_or_else(
+        || std::path::PathBuf::from(r"C:\Windows"),
+        std::path::PathBuf::from,
+    );
     windows.join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
 }
 

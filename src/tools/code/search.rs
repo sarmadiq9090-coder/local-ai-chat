@@ -104,7 +104,8 @@ pub fn search(root: &Path, query: &str, names: bool, max: usize, rules: &Rules) 
                         f.files += 1;
                     }
                     let shown = super::proc::cap(line.trim(), LINE_CHARS);
-                    f.hits.push(format!("{}:{}: {}", path.display(), n + 1, shown));
+                    f.hits
+                        .push(format!("{}:{}: {}", path.display(), n + 1, shown));
                     if f.hits.len() >= max {
                         f.cut = true;
                         break 'walk;

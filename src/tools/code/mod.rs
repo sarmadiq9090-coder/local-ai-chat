@@ -346,9 +346,16 @@ pub fn risky(text: &str) -> bool {
         "set-executionpolicy",
     ];
     w.iter().any(|x| WORDS.contains(&x.as_str()))
-        || ["frombase64string", "downloadstring", "downloadfile", "net.webclient", "scriptblock]::create", "&("]
-            .iter()
-            .any(|m| low.contains(m))
+        || [
+            "frombase64string",
+            "downloadstring",
+            "downloadfile",
+            "net.webclient",
+            "scriptblock]::create",
+            "&(",
+        ]
+        .iter()
+        .any(|m| low.contains(m))
 }
 
 /// The card is needed unless the user turned the bypass on and nothing
@@ -448,7 +455,9 @@ async fn code_search(ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, ToolError
         found.hits.join("\n")
     };
     if found.cut {
-        body.push_str("\n[the search stopped at its limit; search a smaller folder or a narrower query]");
+        body.push_str(
+            "\n[the search stopped at its limit; search a smaller folder or a narrower query]",
+        );
     }
     Ok(Done {
         content: wrap_data("نتائج بحث في ملفات الكود", "Code search results", &body),
@@ -502,38 +511,59 @@ async fn apply_patch(ctx: &Ctx, pc: &Pc, args: &Value) -> Result<Done, ToolError
     let recorded = blocking(move || {
         if let Some(old) = old {
             // The file must still be what the card showed the diff for.
-            let again = std::fs::read(&path).map_err(|e| ToolError::new("read_error", e.to_string()))?;
+            let again =
+                std::fs::read(&path).map_err(|e| ToolError::new("read_error", e.to_string()))?;
             if again != old {
-                return Err(ToolError::new("changed_since", "the file changed while the card was open; read it again"));
+                return Err(ToolError::new(
+                    "changed_since",
+                    "the file changed while the card was open; read it again",
+                ));
             }
-            let bak = patch::backup(&journal_file, &old, &new)
-                .map_err(|e| ToolError::new("write_error", format!("cannot save a backup, nothing was changed: {e}")))?;
-            patch::replace(&path, &new).map_err(|e| ToolError::new("write_error", format!("cannot write the file: {e}")))?;
+            let bak = patch::backup(&journal_file, &old, &new).map_err(|e| {
+                ToolError::new(
+                    "write_error",
+                    format!("cannot save a backup, nothing was changed: {e}"),
+                )
+            })?;
+            patch::replace(&path, &new).map_err(|e| {
+                ToolError::new("write_error", format!("cannot write the file: {e}"))
+            })?;
             Ok(journal::record(&journal_file, "patch", &path, Some(&bak)))
         } else {
             let mut f = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&path)
-                .map_err(|e| ToolError::new("write_error", format!("cannot create the file: {e}")))?;
-            f.write_all(&new)
-                .and_then(|()| f.sync_all())
-                .map_err(|e| ToolError::new("write_error", format!("cannot write the file: {e}")))?;
+                .map_err(|e| {
+                    ToolError::new("write_error", format!("cannot create the file: {e}"))
+                })?;
+            f.write_all(&new).and_then(|()| f.sync_all()).map_err(|e| {
+                ToolError::new("write_error", format!("cannot write the file: {e}"))
+            })?;
             Ok(journal::record(&journal_file, "copy", &path, Some(&path)))
         }
     })
     .await?;
-    let mut content = json!({ "patched": t.shown(), "added": added, "removed": removed, "new_file": new_file });
+    let mut content =
+        json!({ "patched": t.shown(), "added": added, "removed": removed, "new_file": new_file });
     let mut ui = json!({ "path": t.shown(), "added": added, "removed": removed, "new_file": new_file,
                          "undoable": recorded.is_ok() });
     match recorded {
         Ok(e) => {
-            content["undo"] = json!("the user can undo this change (undo_last, or the undo button)");
+            content["undo"] =
+                json!("the user can undo this change (undo_last, or the undo button)");
             ui["journal_id"] = json!(e.id);
         }
-        Err(e) => content["warning"] = json!(format!("the change was made, but not recorded for undo: {e}")),
+        Err(e) => {
+            content["warning"] = json!(format!(
+                "the change was made, but not recorded for undo: {e}"
+            ))
+        }
     }
-    Ok(Done { content: content.to_string(), ui })
+    Ok(Done {
+        content: content.to_string(),
+        ui,
+    })
 }
 
 /// Card (or not), journal, run, journal; the result for the model and the UI.
@@ -547,7 +577,11 @@ struct Run<'a> {
     timeout: Duration,
 }
 
-async fn guarded_run(r: Run<'_>, cmd: tokio::process::Command, memory: Option<usize>) -> Result<Done, ToolError> {
+async fn guarded_run(
+    r: Run<'_>,
+    cmd: tokio::process::Command,
+    memory: Option<usize>,
+) -> Result<Done, ToolError> {
     if let Some(e) = refuse(&r.text, r.s) {
         return Err(e);
     }
@@ -573,11 +607,18 @@ async fn guarded_run(r: Run<'_>, cmd: tokio::process::Command, memory: Option<us
     line["conversation"] = json!(r.ctx.conversation_id);
     line["approval"] = json!(approval);
     journal_line(&r.s.data_dir, line).map_err(|e| {
-        ToolError::new("journal_error", format!("the run could not be journalled, so it did not run: {e}"))
+        ToolError::new(
+            "journal_error",
+            format!("the run could not be journalled, so it did not run: {e}"),
+        )
     })?;
     let out = proc::run(
         cmd,
-        proc::Limits { timeout: r.timeout, memory, max_out: MAX_OUT_BYTES },
+        proc::Limits {
+            timeout: r.timeout,
+            memory,
+            max_out: MAX_OUT_BYTES,
+        },
     )
     .await;
     let _ = journal_line(
@@ -605,7 +646,18 @@ async fn guarded_run(r: Run<'_>, cmd: tokio::process::Command, memory: Option<us
     let summary = json!({ "exit_code": out.exit_code, "timed_out": out.timed_out, "ms": out.ms,
                           "output_cut": out.truncated,
                           "note": if out.timed_out { "it was stopped at the time limit" } else { "" } });
-    let shown = proc::cap(&format!("{}{}", out.stdout, if out.stderr.is_empty() { String::new() } else { format!("\n{}", out.stderr) }), UI_OUT);
+    let shown = proc::cap(
+        &format!(
+            "{}{}",
+            out.stdout,
+            if out.stderr.is_empty() {
+                String::new()
+            } else {
+                format!("\n{}", out.stderr)
+            }
+        ),
+        UI_OUT,
+    );
     let mut ui = r.card.clone();
     ui["exit_code"] = json!(out.exit_code);
     ui["timed_out"] = json!(out.timed_out);
@@ -613,7 +665,10 @@ async fn guarded_run(r: Run<'_>, cmd: tokio::process::Command, memory: Option<us
     ui["output"] = json!(shown);
     ui["approval"] = json!(approval);
     Ok(Done {
-        content: format!("{summary}\n{}", wrap_data("ناتج التشغيل", "Run output", &body)),
+        content: format!(
+            "{summary}\n{}",
+            wrap_data("ناتج التشغيل", "Run output", &body)
+        ),
         ui,
     })
 }
@@ -635,7 +690,11 @@ async fn run_powershell(ctx: &Ctx, pc: &Pc, s: &Session, args: &Value) -> Result
     if !cwd.is_dir() {
         return Err(ToolError::new("not_folder", "`cwd` must be a folder"));
     }
-    let timeout = args.get("timeout_s").and_then(Value::as_u64).unwrap_or(60).clamp(1, 600);
+    let timeout = args
+        .get("timeout_s")
+        .and_then(Value::as_u64)
+        .unwrap_or(60)
+        .clamp(1, 600);
     let cmd = proc::powershell(&command, &cwd.path);
     guarded_run(
         Run {
@@ -664,15 +723,25 @@ impl Drop for TempDir {
 async fn run_code(ctx: &Ctx, s: &Session, args: &Value) -> Result<Done, ToolError> {
     let language = arg(args, "language").to_string();
     let code = arg(args, "code").to_string();
-    let timeout = args.get("timeout_s").and_then(Value::as_u64).unwrap_or(30).clamp(1, 300);
+    let timeout = args
+        .get("timeout_s")
+        .and_then(Value::as_u64)
+        .unwrap_or(30)
+        .clamp(1, 300);
     let missing = |what: &str| {
         ToolError::new(
             "missing_interpreter",
-            format!("{what} is not installed (or not on PATH); the user can install it, or use another language"),
+            format!(
+                "{what} is not installed (or not on PATH); the user can install it, or use another language"
+            ),
         )
     };
     let exe = match language.as_str() {
-        "python" => Some(proc::on_path("python.exe").or_else(|| proc::on_path("py.exe")).ok_or_else(|| missing("Python"))?),
+        "python" => Some(
+            proc::on_path("python.exe")
+                .or_else(|| proc::on_path("py.exe"))
+                .ok_or_else(|| missing("Python"))?,
+        ),
         "node" => Some(proc::on_path("node.exe").ok_or_else(|| missing("Node.js"))?),
         _ => None,
     };
@@ -684,13 +753,17 @@ async fn run_code(ctx: &Ctx, s: &Session, args: &Value) -> Result<Done, ToolErro
     let tmp = TempDir(dir.clone());
     let cmd = match (language.as_str(), exe) {
         ("python", Some(py)) => {
-            std::fs::write(dir.join("main.py"), &code).map_err(|e| ToolError::new("write_error", e.to_string()))?;
+            std::fs::write(dir.join("main.py"), &code)
+                .map_err(|e| ToolError::new("write_error", e.to_string()))?;
             let mut c = tokio::process::Command::new(py);
-            c.args(["-I", "-X", "utf8", "main.py"]).current_dir(&dir).env("PYTHONIOENCODING", "utf-8");
+            c.args(["-I", "-X", "utf8", "main.py"])
+                .current_dir(&dir)
+                .env("PYTHONIOENCODING", "utf-8");
             c
         }
         ("node", Some(node)) => {
-            std::fs::write(dir.join("main.js"), &code).map_err(|e| ToolError::new("write_error", e.to_string()))?;
+            std::fs::write(dir.join("main.js"), &code)
+                .map_err(|e| ToolError::new("write_error", e.to_string()))?;
             let mut c = tokio::process::Command::new(node);
             c.arg("main.js").current_dir(&dir);
             c

@@ -58,7 +58,9 @@ pub fn parse(diff: &str) -> Result<Vec<Hunk>, ToolError> {
         if line.starts_with("--- ") && lines.get(i + 1).is_some_and(|n| n.starts_with("+++ ")) {
             files += 1;
             if files > 1 {
-                return Err(bad("the diff changes more than one file; send one apply_patch per file"));
+                return Err(bad(
+                    "the diff changes more than one file; send one apply_patch per file",
+                ));
             }
             if let Some(h) = cur.take() {
                 hunks.push(h);
@@ -76,7 +78,11 @@ pub fn parse(diff: &str) -> Result<Vec<Hunk>, ToolError> {
                 .and_then(|r| r.split([',', ' ']).next())
                 .and_then(|n| n.parse::<usize>().ok())
                 .ok_or_else(|| bad("a hunk header must look like @@ -12,5 +12,6 @@"))?;
-            cur = Some(Hunk { old_start, old: Vec::new(), new: Vec::new() });
+            cur = Some(Hunk {
+                old_start,
+                old: Vec::new(),
+                new: Vec::new(),
+            });
             continue;
         }
         let Some(h) = cur.as_mut() else {
@@ -130,8 +136,12 @@ fn split(bytes: &[u8]) -> Result<Text, ToolError> {
         Some(rest) => (true, rest),
         None => (false, bytes),
     };
-    let s = std::str::from_utf8(body)
-        .map_err(|_| ToolError::new("not_text", "the file is not UTF-8 text; Lemon patches text files only"))?;
+    let s = std::str::from_utf8(body).map_err(|_| {
+        ToolError::new(
+            "not_text",
+            "the file is not UTF-8 text; Lemon patches text files only",
+        )
+    })?;
     let crlf = s.contains("\r\n");
     let final_newline = s.ends_with('\n');
     let core = s.strip_suffix('\n').unwrap_or(s);
@@ -142,7 +152,12 @@ fn split(bytes: &[u8]) -> Result<Text, ToolError> {
             .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
             .collect()
     };
-    Ok(Text { bom, crlf, final_newline, lines })
+    Ok(Text {
+        bom,
+        crlf,
+        final_newline,
+        lines,
+    })
 }
 
 fn join(t: &Text) -> Vec<u8> {
@@ -232,10 +247,7 @@ pub fn short_hash(bytes: &[u8]) -> String {
 
 /// The backup folder next to the journal (`<data dir>\code-backups`).
 pub fn backup_dir(journal: &Path) -> PathBuf {
-    journal
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(BACKUP_DIR)
+    journal.parent().unwrap_or(Path::new(".")).join(BACKUP_DIR)
 }
 
 /// Writes `bytes` over `path` through a temp file in the same folder (a failed
@@ -244,8 +256,14 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let tmp = dir.join(format!(".{name}.lemon-{}.tmp", uuid::Uuid::new_v4().simple()));
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let tmp = dir.join(format!(
+        ".{name}.lemon-{}.tmp",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
     let r = f.write_all(bytes).and_then(|()| f.sync_all());
     drop(f);
     if let Err(e) = r.and_then(|()| std::fs::rename(&tmp, path)) {
@@ -265,7 +283,10 @@ pub fn backup(journal: &Path, old: &[u8], new_bytes: &[u8]) -> std::io::Result<P
         uuid::Uuid::new_v4().simple(),
         short_hash(new_bytes)
     ));
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&p)?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&p)?;
     f.write_all(old)?;
     f.sync_all()?;
     Ok(p)
@@ -288,7 +309,10 @@ pub fn undo_patch(journal: &Path, rules: &Rules, e: &Entry) -> Result<(), ToolEr
         .and_then(|s| s.rsplit_once('-'))
         .map(|(_, h)| h.to_string());
     let (true, Some(hash)) = (in_dir, hash) else {
-        return Err(ToolError::new("journal_error", "the backup of this change is not Lemon's"));
+        return Err(ToolError::new(
+            "journal_error",
+            "the backup of this change is not Lemon's",
+        ));
     };
     let now = std::fs::read(&file.path)
         .map_err(|x| ToolError::new("undo_error", format!("cannot read the file: {x}")))?;

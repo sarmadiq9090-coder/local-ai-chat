@@ -22,6 +22,7 @@ mod screen;
 mod settings;
 mod status;
 mod system;
+mod tasks;
 mod tools;
 mod voice;
 mod writing;
@@ -51,4 +52,5 @@ pub fn router() -> Router<AppState> {
         .merge(voice::router())
         .merge(writing::router())
         .merge(screen::router())
+        .merge(tasks::router())
 }
