@@ -127,6 +127,9 @@ pub struct Settings {
     /// Voice chat's speech-to-text model: "auto" (by hardware, `voice::auto_tier`,
     /// default) or a speech catalog id. Unknown values become "auto".
     pub voice_model: String,
+    /// «إرسال تلقائي في المحادثة الصوتية»: voice chat sends the recognised text by itself
+    /// (after a short chance to cancel). Off by default: the text waits in the composer.
+    pub voice_auto_send: bool,
     /// «البرمجة»: with the PC tools, also the coding tools (code_search, apply_patch,
     /// run_powershell, run_code; `tools::code`). Off by default.
     pub kiwi_code_tools: bool,
@@ -175,6 +178,7 @@ impl Default for Settings {
             web_search: false,
             web_sources_off: Vec::new(),
             voice_model: "auto".into(),
+            voice_auto_send: false,
             kiwi_code_tools: false,
             kiwi_code_no_ask: false,
             language_unsaved: false,

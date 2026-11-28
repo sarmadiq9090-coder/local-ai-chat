@@ -1,5 +1,6 @@
 //! Voice chat, speech-to-text half: whisper.cpp's `whisper-server` as a sidecar.
-//! (Read-aloud is the UI's job: Web Speech `speechSynthesis` with Windows voices.)
+//! (Read-aloud: the local Arabic voice in [`tts`], else the UI's Web Speech
+//! `speechSynthesis` with Windows voices.)
 //!
 //! - The server is `<exe dir>\engine\whisper\whisper-server.exe` (pinned in
 //!   `engine/WHISPER_PIN.toml`, fetched at BUILD time by `tools/fetch_whisper.py`);
@@ -23,6 +24,8 @@
 //! - Language: auto-detect. With a hint (the UI language), a result in any
 //!   language other than Arabic or English is decoded again in the hint language
 //!   (short Arabic phrases are sometimes detected as Persian or Urdu).
+
+pub mod tts;
 
 use std::path::PathBuf;
 use std::sync::{LazyLock, Once};

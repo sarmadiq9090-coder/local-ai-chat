@@ -1,23 +1,29 @@
-//! Voice chat: speech-to-text with the bundled whisper.cpp (`crate::voice`). See `docs/API.md`.
+//! Voice chat: speech-to-text with the bundled whisper.cpp (`crate::voice`) and the
+//! local Arabic read-aloud voice (`crate::voice::tts`). See `docs/API.md`.
 
 use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Query, State},
-    http::StatusCode,
+    http::{StatusCode, header},
+    response::IntoResponse,
     routing::{get, post},
 };
 use serde::Deserialize;
 
 use crate::error::{ApiError, ApiResult};
 use crate::server::AppState;
+use crate::voice::tts::{self, TtsError};
 use crate::voice::{self, Hardware, Request, Status, Transcript, VoiceError};
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/voice/status", get(status)).route(
-        "/voice/transcribe",
-        post(transcribe).layer(DefaultBodyLimit::max(voice::MAX_WAV_BYTES)),
-    )
+    Router::new()
+        .route("/voice/status", get(status))
+        .route(
+            "/voice/transcribe",
+            post(transcribe).layer(DefaultBodyLimit::max(voice::MAX_WAV_BYTES)),
+        )
+        .route("/voice/speak", post(speak))
 }
 
 /// The setting and the GPUs (llama.cpp's list, cached after the first probe; not
@@ -35,9 +41,46 @@ async fn hardware(s: &AppState) -> Hardware {
     }
 }
 
-async fn status(State(s): State<AppState>) -> Json<Status> {
+#[derive(serde::Serialize)]
+struct FullStatus {
+    #[serde(flatten)]
+    stt: Status,
+    /// The local read-aloud voice.
+    tts: tts::Status,
+}
+
+async fn status(State(s): State<AppState>) -> Json<FullStatus> {
     let hw = hardware(&s).await;
-    Json(voice::status(&s.paths, &hw.setting, &hw.devices).await)
+    Json(FullStatus {
+        stt: voice::status(&s.paths, &hw.setting, &hw.devices).await,
+        tts: tts::status(&s.paths),
+    })
+}
+
+#[derive(Deserialize)]
+struct SpeakBody {
+    text: String,
+    /// "ar" (the only language of the local voice; default).
+    lang: Option<String>,
+}
+
+/// `{text, lang}` -> `audio/wav` (16 kHz mono 16-bit).
+async fn speak(
+    State(s): State<AppState>,
+    Json(b): Json<SpeakBody>,
+) -> ApiResult<impl IntoResponse> {
+    if b.lang.as_deref().is_some_and(|l| l != "ar") {
+        return Err(ApiError::bad_request("the local voice reads Arabic only").with_code("tts_lang"));
+    }
+    let wav = tts::speak(&s.paths, &b.text).await.map_err(|e| {
+        let status = match e {
+            TtsError::Empty => StatusCode::BAD_REQUEST,
+            TtsError::Failed(_) => StatusCode::BAD_GATEWAY,
+            _ => StatusCode::SERVICE_UNAVAILABLE,
+        };
+        ApiError::new(status, e.to_string()).with_code(e.code())
+    })?;
+    Ok(([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "no-store")], wav))
 }
 
 #[derive(Deserialize)]
