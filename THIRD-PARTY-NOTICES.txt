@@ -1778,12 +1778,12 @@ Pinned licence summary (engine/PIN.toml): MIT (llama.cpp / ggml); libomp: Apache
 AI models shipped in models\starter\ (downloaded from Hugging Face at build time, pinned and
 SHA-256 checked; the licence of each is its author's, not Lemon's):
 
-  Qwen3.5 2B (Qwen3.5-2B-Q4_K_M.gguf), https://huggingface.co/unsloth/Qwen3.5-2B-GGUF - Apache-2.0: text [173] below
+  Gemma 4 E2B (gemma-4-E2B-it-Q4_K_M.gguf), https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF - Apache-2.0: text [173] below
   BGE-M3 (bge-m3-Q8_0.gguf), https://huggingface.co/gpustack/bge-m3-GGUF - MIT: text [174] below
     BGE-M3 (BAAI) has no LICENSE file: its model card declares MIT, and the text is the MIT text
     of the authors' FlagEmbedding repository (vendor/licenses/SOURCE).
 
-Other catalog models (Qwen3.5 0.8B, Qwen3.5 4B, Qwen3.5 9B, Gemma 4 E2B, Gemma 4 E4B, Gemma 4 26B-A4B) are not part of the package: the user downloads
+Other catalog models (Qwen3.5 0.8B, Qwen3.5 2B, Qwen3.5 4B, Qwen3.5 9B, Gemma 4 E4B, Gemma 4 26B-A4B) are not part of the package: the user downloads
 them from Hugging Face on request, and the Models screen shows each one's licence and link.
 Qwen3.5 is by the Qwen team and Gemma 4 by Google; the catalog lists both as Apache-2.0.
 
