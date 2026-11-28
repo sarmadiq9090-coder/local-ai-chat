@@ -57,7 +57,7 @@ export function imagesOf(m) {
 }
 
 function sizeText(bytes) {
-  return `${formatNumber(bytes / 1024 ** 3, { maximumFractionDigits: 1 })} GB`;
+  return `⁦${formatNumber(bytes / 1024 ** 3, { maximumFractionDigits: 1 })} GB⁩`; // LTR isolate inside Arabic text
 }
 
 function errorText(e) {

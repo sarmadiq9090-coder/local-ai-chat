@@ -314,12 +314,46 @@ fn has_word(text: &str, words: &[&str]) -> bool {
     })
 }
 
+/// An age under 18 next to an age word: "12 year old", "12-year-old", "12yo", "15 سنة",
+/// "عمرها 12". Arabic-Indic digits count too.
+pub fn minor_age(text: &str) -> bool {
+    const AFTER: &[&str] = &["year", "years", "yr", "yrs", "yo", "y", "سنة", "سنوات", "عام", "أعوام", "اعوام", "سنين"];
+    let toks: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            w.chars()
+                .map(|c| match c {
+                    '\u{0660}'..='\u{0669}' => char::from(b'0' + (c as u32 - 0x0660) as u8),
+                    '\u{06F0}'..='\u{06F9}' => char::from(b'0' + (c as u32 - 0x06F0) as u8),
+                    c => c,
+                })
+                .collect()
+        })
+        .collect();
+    toks.iter().enumerate().any(|(i, w)| {
+        let digits: String = w.chars().take_while(char::is_ascii_digit).collect();
+        let rest = &w[digits.len()..];
+        let Ok(n) = digits.parse::<u32>() else {
+            return false;
+        };
+        if n >= 18 {
+            return false;
+        }
+        let next = toks.get(i + 1).map(String::as_str);
+        let prev = i.checked_sub(1).map(|j| toks[j].as_str());
+        AFTER.contains(&rest)
+            || (rest.is_empty() && next.is_some_and(|n| AFTER.contains(&n)))
+            || prev.is_some_and(|p| p.starts_with("عمر") || p == "age" || p == "aged")
+    })
+}
+
 /// Refuse (with a code) a description of sexual content involving minors or a sexual
 /// image of a real person; `deepfake` is refused on its own. Case-insensitive.
 pub fn screen_prompt(text: &str) -> Result<(), &'static str> {
     let t = text.to_lowercase();
     let sexual = has_word(&t, SEXUAL);
-    if sexual && has_word(&t, MINORS) {
+    if sexual && (has_word(&t, MINORS) || minor_age(&t)) {
         return Err("unsafe_minors");
     }
     if has_word(&t, &["deepfake", "deep fake", "ديب فيك", "التزييف العميق"])
@@ -629,7 +663,8 @@ pub async fn generate(
         prompt: prompt.clone(),
         width,
         height,
-        steps: steps_of(steps),
+        // CPU: 1 step by default (measured 30 s on a 10-core i9; each step adds about 6 s).
+        steps: steps_of(steps.or((mode == Mode::Cpu).then_some(1))),
         seed: rand_seed(),
     };
     let log = std::fs::File::create(s.paths.data_dir.join("imagegen.log")).ok();
