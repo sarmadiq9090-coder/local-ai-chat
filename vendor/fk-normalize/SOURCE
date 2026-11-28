@@ -12,3 +12,4 @@ local changes : none. Kept whole (not trimmed) so the copy can be verified again
                 normalize, query_forms and document_forms; the file-name helpers (name_key, ...)
                 are unused here and the module is allowed dead code (assistants/mod.rs).
 update        : re-copy the file, recompute the sha256 above, update the commit lines.
+line endings : the sha256 is of the copy as checked out on Windows (CRLF); compare after normalising line endings (git stores LF).
