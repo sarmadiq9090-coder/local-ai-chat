@@ -900,8 +900,10 @@ pub async fn run(tool: Tool, ctx: &Ctx, args: &Value) -> Result<Done, ToolError>
         if !task.vision {
             return Err(err(
                 "needs_vision",
-                "this model cannot see images: it needs its vision file (mmproj). Tell the user \
-                 to download the vision file for this model, or pick a model that can see",
+                "screen control is unavailable: this model cannot see the screen until the user \
+                 downloads its vision file (Lemon is offering the download now). Tell the user \
+                 exactly that, stop here, and do not claim or try other ways to see or control \
+                 the screen",
             ));
         }
         ensure_grant(ctx, &task, tool, false).await?;

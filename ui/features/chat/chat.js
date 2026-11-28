@@ -14,14 +14,15 @@
 // exporter (fenceFor), assistants (prepareAssistantTurn, sourcesEl: RAG turns + sources list),
 // tools (toolsEnabled, toolChat, toolsEl: Kiwi tools turns + the "tools used" list),
 // report (reportButton: «Report this response» on every answer),
-// models (currentEngine, catalogDownloader, fmtSize, loadCatalog: the vision-file download).
+// models (currentEngine, fmtSize, loadCatalog; downloads.offerVisionFile: the vision-file download).
 
 import { state, on, emit } from "../../core/state.js";
 import * as api from "../../core/api.js";
 import { $, el, iconButton, copyText, toast, openModal } from "../../core/dom.js";
 import { renderMarkdown } from "../../core/markdown.js";
 import { persistConversation, titleFrom } from "../sidebar/sidebar.js";
-import { supportsThinking, chatModels, openModelManager, currentEngine, catalogDownloader, fmtSize } from "../models/models.js";
+import { supportsThinking, chatModels, openModelManager, currentEngine, fmtSize } from "../models/models.js";
+import { offerVisionFile } from "../models/downloads.js";
 import { loadCatalog } from "../models/catalog.js";
 import { fenceFor } from "../exporter/exporter.js";
 import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
@@ -545,23 +546,10 @@ function updateVisionItem() {
   }).catch(() => {});
 }
 
-/** Download the vision file of `entry` (catalog pull: the model itself is already there and skipped). */
+/** Offer the vision file of `entry` (one small dialog; it downloads in the background, models/downloads.js). */
 function getVisionFile(entry) {
   closePlusMenu(false);
-  const dl = catalogDownloader(entry, async ok => {
-    if (!ok) return;
-    await api.unloadEngine().catch(() => {}); // the next start passes --mmproj
-    modal.close(true);
-    toast(t("attach_visionReady", { model: entry.name }), "success");
-  });
-  const modal = openModal({
-    title: t("attach_visionTitle"),
-    body: el("div", {},
-      el("p", { dir: "auto" }, t("attach_visionText", { model: entry.name, size: `⁦${fmtSize(entry.mmproj.size)}⁩` })),
-      dl.node),
-    beforeClose: () => { dl.abort(); return true; },
-  });
-  dl.start();
+  offerVisionFile(entry.model.file);
 }
 
 function setupDragAndDrop() {

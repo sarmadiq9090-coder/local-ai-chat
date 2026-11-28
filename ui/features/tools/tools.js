@@ -157,6 +157,7 @@ export async function* toolChat(payload, ai, signal) {
       const ok = await (extraTools.get(ev.name)?.confirm ?? confirmCard)(ev, signal);
       try { await api.confirmTool(ev.confirm_id, ok); } catch { /* the turn ended meanwhile */ }
     } else if (ev.type === "tool_result") {
+      if (ev.code === "needs_vision") emit("needs-vision"); // models/downloads.js offers the vision file
       log.push(keep(ev));
       ai.tools = log;
     } else if (ev.type === "tool_trace") {

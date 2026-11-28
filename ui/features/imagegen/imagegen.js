@@ -7,16 +7,16 @@
 //   carry `images: [{file, prompt}]` («ارسم») or a `generate_image` tool step (`path`). chat.js is
 //   not edited: a MutationObserver on #list adds them after each render.
 // - The Kiwi tool `generate_image`: its confirmation card and result line (tools.registerToolView).
-// Cross-feature deps: tools (registerToolView), sidebar (persistConversation, titleFrom); #input,
+// Cross-feature deps: tools (registerToolView), sidebar (persistConversation, titleFrom), models (offerDownload); #input,
 // #list and #box .box-row from index.html/chat; state.current/model/streaming/controller and the
 // "current"/"streaming" events.
 
 import { state, on, emit } from "../../core/state.js";
-import { readNdjson } from "../../core/api.js";
 import { $, el, openModal, toast } from "../../core/dom.js";
-import { t, registerStrings, formatNumber, getLanguage } from "../../core/i18n.js";
+import { t, registerStrings, formatNumber } from "../../core/i18n.js";
 import { registerToolView } from "../tools/tools.js";
 import { persistConversation, titleFrom } from "../sidebar/sidebar.js";
+import { offerDownload } from "../models/downloads.js";
 import strings from "./strings.js";
 
 registerStrings("imagegen", strings);
@@ -77,55 +77,15 @@ function showOff(reason) {
   });
 }
 
-/** Licence, size and a download button; resolves true once the model is there. */
-function downloadModel() {
-  return new Promise(resolve => {
-    const e = status.entry;
-    const bar = el("div", { class: "progress-bar" });
-    const line = el("div", { class: "ig-dl", hidden: true }, el("div", { class: "progress" }, bar), el("span", { class: "ig-dl-text", dir: "auto" }));
-    let ctl = null, done = false;
-    const go = el("button", { class: "btn primary", type: "button" }, t("ig_dl_do"));
-    const modal = openModal({
-      title: t("ig_dl_title"),
-      className: "small",
-      body: el("div", {},
-        el("p", { dir: "auto" }, t("ig_dl_text", { name: e.name, size: sizeText(e.model.size) })),
-        el("p", { dir: "auto", class: "ig-note" }, e.desc?.[getLanguage() === "en" ? "en" : "ar"] || ""),
-        el("p", {}, el("a", { class: "licence-link", href: e.licence_url, target: "_blank", rel: "noopener noreferrer" },
-          `${t("ig_dl_licence")}: `, el("bdi", {}, e.licence))),
-        el("p", { dir: "auto", class: "ig-note" }, t("ig_pause_note")),
-        line),
-      actions: [go],
-      onClose: () => { ctl?.abort(); resolve(done); },
-    });
-    go.addEventListener("click", async () => {
-      go.disabled = true;
-      line.hidden = false;
-      ctl = new AbortController();
-      try {
-        const res = await fetch(`${BASE}/pull`, { method: "POST", signal: ctl.signal });
-        if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `HTTP ${res.status}`);
-        for await (const ev of readNdjson(res)) {
-          if (ev.error) throw new Error(ev.error);
-          if (ev.status === "downloading") {
-            bar.style.width = `${(100 * ev.completed / ev.total).toFixed(1)}%`;
-            line.lastChild.textContent = `${sizeText(ev.completed)} / ${sizeText(ev.total)}`;
-          } else if (ev.status === "verifying") {
-            bar.style.width = "100%";
-            line.lastChild.textContent = t("ig_dl_verifying");
-          } else if (ev.status === "success") {
-            done = true;
-            toast(t("ig_dl_done"));
-            modal.close(true);
-            return;
-          }
-        }
-      } catch (err) {
-        if (err.name !== "AbortError") toast(err.message, "error", 6000);
-        go.disabled = false;
-      }
-    });
+/** Licence, size and «تنزيل الآن» (models/downloads.js: it downloads in the background). Resolves
+ *  false: drawing works with the next «ارسم» once the download is done. */
+async function downloadModel() {
+  const e = status.entry;
+  offerDownload({ ...e, size: e.model.size }, {
+    title: t("ig_dl_title"),
+    text: t("ig_dl_text", { name: e.name, size: sizeText(e.model.size) }),
   });
+  return false;
 }
 
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
