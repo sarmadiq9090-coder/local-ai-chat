@@ -1,0 +1,14 @@
+{
+  "_comment": "Package identity from Partner Center > Lemon > Product management > Product identity. make_layout.py puts these in AppxManifest.xml. If any value contains TODO, the whole `test` block is used instead and the build says it made a TEST package that the Store will not accept. Paste: name (Package/Identity/Name), publisher (Package/Identity/Publisher), publisherDisplayName, displayName (the reserved name), storeId (12-character Store ID; also set PRODUCT_ID in src/store.rs).",
+  "name": "TODO (proposed: FastKiwi.Lemon)",
+  "publisher": "CN=8EFD6949-D088-481F-886D-82300679C5E5",
+  "publisherDisplayName": "FastKiwi",
+  "displayName": "TODO (try Lemon; else Lemon AI Chat; else FastKiwi Lemon)",
+  "storeId": "TODO",
+  "test": {
+    "name": "FastKiwi.Lemon.Test",
+    "publisher": "CN=Lemon Test Signing",
+    "publisherDisplayName": "FastKiwi (test build)",
+    "displayName": "Lemon (test build)"
+  }
+}
