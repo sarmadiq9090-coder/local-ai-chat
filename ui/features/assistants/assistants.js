@@ -36,9 +36,11 @@ registerStrings("assistants", strings);
 
 const BASE = "/api/app/assistants";
 const WIN_ID = "kiwi-windows"; // built-in read-only «مساعد ويندوز» (src/assistants/winkb.rs)
-// The only links the "Open this setting" button may use; src/window.rs checks the same rule.
-const MS_SETTINGS = /^ms-settings:[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const isSettingsUri = u => typeof u === "string" && u.length <= 76 && MS_SETTINGS.test(u);
+// The only links the "Open this setting" button may use; the same rule as
+// `is_ms_settings_uri` in src/assistants/winkb.rs (src/window.rs checks it too): a page of
+// a-z, 0-9 and "-", 1 to 64 characters, not starting or ending with "-".
+const MS_SETTINGS = /^ms-settings:(?!-)[a-z0-9-]{1,64}(?<!-)$/;
+const isSettingsUri = u => typeof u === "string" && MS_SETTINGS.test(u);
 // Same list as the server's `extract::is_supported` (src/assistants/extract.rs).
 const FILE_EXTS = ["txt", "md", "csv", "json", "xml", "yml", "yaml", "toml", "html", "css", "js", "ts", "py",
   "rs", "go", "java", "c", "cpp", "h", "cs", "php", "rb", "sh", "ps1", "sql", "ini", "log", "pdf"];

@@ -373,6 +373,22 @@ mod tests {
         }
     }
 
+    /// The UI's check (assistants.js) must be the same rule (BH-10).
+    #[test]
+    fn the_ui_uses_the_same_ms_settings_rule() {
+        let js = include_str!("../../ui/features/assistants/assistants.js");
+        assert!(
+            js.contains(r#"const MS_SETTINGS = /^ms-settings:(?!-)[a-z0-9-]{1,64}(?<!-)$/;"#),
+            "assistants.js MS_SETTINGS differs from is_ms_settings_uri"
+        );
+        // Cases where the old UI pattern disagreed with this function.
+        assert!(is_ms_settings_uri("ms-settings:a--b"));
+        assert!(is_ms_settings_uri(&format!(
+            "ms-settings:{}",
+            "a".repeat(64)
+        )));
+    }
+
     #[test]
     fn ms_settings_validator_is_strict() {
         for ok in [
