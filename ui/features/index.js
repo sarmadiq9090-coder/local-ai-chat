@@ -30,6 +30,7 @@ import mode from "./mode/mode.js";
 import firstrun from "./firstrun/firstrun.js";
 import online from "./online/online.js";
 import tools from "./tools/tools.js";
+import report from "./report/report.js";
 
 export default [
   models,        // Esc 1: model dropdown
@@ -50,4 +51,5 @@ export default [
   firstrun,
   online,
   tools,
+  report,
 ];

@@ -129,6 +129,52 @@ fn is_app_url(app_url: &str, target: &str) -> bool {
 /// ("Open this setting" in «مساعد ويندوز», `assistants::winkb::is_ms_settings_uri`).
 const SUPPORT_MAILTO: &str = "mailto:support@fastkiwi.app";
 
+/// The «Report this response» mail (`ui/features/report`): `mailto:support@fastkiwi.app?`
+/// `subject=Lemon%20AI%20report&body=<percent-encoded text>`, nothing else. The user sees the
+/// text in a dialog first and sends it from their own mail app; Lemon sends nothing.
+const REPORT_MAILTO_PREFIX: &str = "mailto:support@fastkiwi.app?";
+const REPORT_SUBJECT: &str = "Lemon%20AI%20report";
+/// Mail clients and ShellExecute fail on very long links (the UI keeps under 1,900).
+const REPORT_MAX_LEN: usize = 2400;
+
+pub(crate) fn is_report_mailto(url: &str) -> bool {
+    let Some(query) = url.strip_prefix(REPORT_MAILTO_PREFIX) else {
+        return false;
+    };
+    if url.len() > REPORT_MAX_LEN {
+        return false;
+    }
+    let (mut subject, mut body) = (false, false);
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            return false;
+        };
+        // Only what encodeURIComponent leaves or produces: no space, quote, comma, `<`, `^`...
+        let b = value.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            match b[i] {
+                b'%' => {
+                    if !(i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit()) {
+                        return false;
+                    }
+                    i += 3;
+                    continue;
+                }
+                c if c.is_ascii_alphanumeric() || b"-_.~!*'()".contains(&c) => {}
+                _ => return false,
+            }
+            i += 1;
+        }
+        match key {
+            "subject" if !subject && value == REPORT_SUBJECT => subject = true,
+            "body" if !body => body = true,
+            _ => return false,
+        }
+    }
+    subject
+}
+
 pub(crate) fn open_external(url: &str) {
     if let Some(url) = external_target(url) {
         let _ = std::process::Command::new("explorer").arg(url).spawn();
@@ -143,6 +189,7 @@ pub(crate) fn open_external(url: &str) {
 /// its argument as switch separators (`/select,` `/root,`).
 pub(crate) fn external_target(url: &str) -> Option<String> {
     if url == SUPPORT_MAILTO
+        || is_report_mailto(url)
         || crate::more_from::is_store_uri(url)
         || crate::assistants::winkb::is_ms_settings_uri(url)
     {
@@ -199,6 +246,33 @@ mod tests {
         assert_eq!(open("https://user:pw@example.com/"), None);
         assert_eq!(open("http://"), None);
         assert_eq!(open("not a url"), None);
+    }
+
+    #[test]
+    fn report_mail_is_exactly_the_report_shape() {
+        use super::is_report_mailto as ok;
+        let base = "mailto:support@fastkiwi.app?subject=Lemon%20AI%20report";
+        assert!(ok(base));
+        assert!(ok(&format!("{base}&body=Hello%0AModel%3A%20x%2C%20y%D8%A7")));
+        assert!(ok(&format!("{base}&body=")));
+        assert_eq!(
+            super::external_target(&format!("{base}&body=a%20b")).as_deref(),
+            Some(format!("{base}&body=a%20b").as_str())
+        );
+        // Another address, another subject, extra or repeated keys, cc/bcc tricks.
+        assert!(!ok("mailto:someone@example.com?subject=Lemon%20AI%20report"));
+        assert!(!ok("mailto:support@fastkiwi.app?subject=Other"));
+        assert!(!ok(&format!("{base}&cc=a%40b.c")));
+        assert!(!ok(&format!("{base}&body=a&body=b")));
+        assert!(!ok(&format!("{base}&subject=Lemon%20AI%20report")));
+        assert!(!ok("mailto:support@fastkiwi.app?body=x"));
+        // Raw spaces, quotes, commas, a bad escape and an over-long link are refused.
+        assert!(!ok(&format!("{base}&body=a b")));
+        assert!(!ok(&format!("{base}&body=a\"b")));
+        assert!(!ok(&format!("{base}&body=a,b")));
+        assert!(!ok(&format!("{base}&body=%zz")));
+        assert!(!ok(&format!("{base}&body=%4")));
+        assert!(!ok(&format!("{base}&body={}", "a".repeat(2500))));
     }
 
     #[test]

@@ -9,7 +9,8 @@
 // (the status feature re-checks and updates the status line).
 // Cross-feature deps: sidebar (persistConversation, titleFrom), models (supportsThinking),
 // exporter (fenceFor), assistants (prepareAssistantTurn, sourcesEl: RAG turns + sources list),
-// tools (toolsEnabled, toolChat, toolsEl: Kiwi tools turns + the "tools used" list).
+// tools (toolsEnabled, toolChat, toolsEl: Kiwi tools turns + the "tools used" list),
+// report (reportButton: «Report this response» on every answer).
 
 import { state, on, emit } from "../../core/state.js";
 import * as api from "../../core/api.js";
@@ -20,6 +21,7 @@ import { supportsThinking } from "../models/models.js";
 import { fenceFor } from "../exporter/exporter.js";
 import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
 import { toolsEnabled, toolChat, toolsEl } from "../tools/tools.js";
+import { reportButton } from "../report/report.js";
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, localizeDigits } from "../../core/i18n.js";
 import strings from "./strings.js";
@@ -219,6 +221,7 @@ function messageEl(m, index, conv, streaming = false) {
     streaming ? null : toolsEl(m.tools), // tools: collapsible "Tools used" list
     streaming ? null : el("div", { class: "actions" },
       m.content ? iconButton("copy", t("copy"), e => copyWithFeedback(e.currentTarget, m.content)) : null,
+      reportButton(m),
       isLast ? iconButton("refresh", t("regenerate"), regenerate) : null,
       el("span", { class: "meta", dir: "ltr" }, [m.model, m.stats && localizeDigits(m.stats)].filter(Boolean).join(" · ")),
       m.stopped ? el("span", { class: "meta stopped" }, t("stopped")) : null));

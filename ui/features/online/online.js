@@ -163,7 +163,8 @@ function init() {
     el("p", {}, t("onl_intro")));
   view = el("div", { class: "onl-view" }, intro);
   const notice = el("p", { class: "onl-notice", "data-i18n": "onl_notice" }, t("onl_notice"));
-  panel.append(bar, notice, alertBox, view);
+  const reportNote = el("p", { class: "onl-notice", "data-i18n": "onl_report_note" }, t("onl_report_note"));
+  panel.append(bar, notice, reportNote, alertBox, view);
   buildBar();
   render();
 
