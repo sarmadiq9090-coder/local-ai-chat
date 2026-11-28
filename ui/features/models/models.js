@@ -378,7 +378,7 @@ export function openModelManager() {
             m.source === "starter" && el("span", { class: "model-tag", dir: "auto", title: t("starterHint") }, t("starterTag")),
             !isChatModel(m) && el("span", { class: "model-tag", dir: "auto", title: t("embedModelHint") }, t("embedModelTag"))),
           el("div", { class: "model-meta", dir: "ltr" }, meta,
-            m.licence_url && m.licence && el("a", { class: "licence-link", href: m.licence_url, target: "_blank", rel: "noopener noreferrer" },
+            m.licence_url && m.licence && el("a", { class: "licence-link", dir: document.documentElement.dir || "auto", href: m.licence_url, target: "_blank", rel: "noopener noreferrer" },
               `${t("licence")}: `, el("bdi", {}, m.licence)))),
         m.source === "starter" ? null : iconButton("trash", t("delete"), () => removeModel(m.name), "icon-btn danger"));
     }));
