@@ -1240,6 +1240,41 @@ mod unit {
         assert_eq!(capabilities("my-model.gguf"), ["completion"]);
     }
 
+    /// A projector next to a model (`mmproj-<file>`) adds "vision"; it is not listed itself.
+    #[tokio::test]
+    async fn projector_next_to_a_model_means_vision() {
+        let dir = std::env::temp_dir().join(format!("lemon-vis-{}", uuid::Uuid::new_v4()));
+        let models = dir.join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        for f in ["a.gguf", "mmproj-a.gguf", "b.gguf"] {
+            std::fs::write(models.join(f), b"x").unwrap();
+        }
+        let cfg = LlamaConfig {
+            engine_dir: dir.join("engine"),
+            model_dirs: vec![(ModelSource::User, models)],
+            state_file: dir.join("engine.json"),
+            log_file: dir.join("engine.log"),
+        };
+        let e = LlamaEngine::new(
+            cfg,
+            Arc::new(RwLock::new(Settings::default())),
+            reqwest::Client::new(),
+        );
+        let list = e.models().await.unwrap();
+        let caps: Vec<(&str, Vec<String>)> = list
+            .iter()
+            .map(|m| (m.id.as_str(), m.capabilities.clone().unwrap()))
+            .collect();
+        assert_eq!(
+            caps,
+            [
+                ("a.gguf", vec!["completion".into(), "vision".into()]),
+                ("b.gguf", vec!["completion".to_string()]),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A model load holds the slot for up to 3 × 60 s; status must not wait for it.
     #[tokio::test]
     async fn status_answers_while_a_model_loads() {
