@@ -155,7 +155,10 @@ pub(crate) fn is_report_mailto(url: &str) -> bool {
         while i < b.len() {
             match b[i] {
                 b'%' => {
-                    if !(i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit()) {
+                    if !(i + 2 < b.len()
+                        && b[i + 1].is_ascii_hexdigit()
+                        && b[i + 2].is_ascii_hexdigit())
+                    {
                         return false;
                     }
                     i += 3;
@@ -253,14 +256,18 @@ mod tests {
         use super::is_report_mailto as ok;
         let base = "mailto:support@fastkiwi.app?subject=Lemon%20AI%20report";
         assert!(ok(base));
-        assert!(ok(&format!("{base}&body=Hello%0AModel%3A%20x%2C%20y%D8%A7")));
+        assert!(ok(&format!(
+            "{base}&body=Hello%0AModel%3A%20x%2C%20y%D8%A7"
+        )));
         assert!(ok(&format!("{base}&body=")));
         assert_eq!(
             super::external_target(&format!("{base}&body=a%20b")).as_deref(),
             Some(format!("{base}&body=a%20b").as_str())
         );
         // Another address, another subject, extra or repeated keys, cc/bcc tricks.
-        assert!(!ok("mailto:someone@example.com?subject=Lemon%20AI%20report"));
+        assert!(!ok(
+            "mailto:someone@example.com?subject=Lemon%20AI%20report"
+        ));
         assert!(!ok("mailto:support@fastkiwi.app?subject=Other"));
         assert!(!ok(&format!("{base}&cc=a%40b.c")));
         assert!(!ok(&format!("{base}&body=a&body=b")));

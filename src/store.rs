@@ -139,7 +139,11 @@ mod win {
         // SAFETY: `module` is a valid handle and the name is NUL-terminated.
         let f = unsafe { GetProcAddress(module, c"GetCurrentPackageFullName".as_ptr().cast()) }?;
         // SAFETY: the documented signature of GetCurrentPackageFullName.
-        Some(unsafe { std::mem::transmute::<_, GetCurrentPackageFullName>(f) })
+        Some(unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, GetCurrentPackageFullName>(
+                f,
+            )
+        })
     }
 
     pub fn package_full_name() -> Option<&'static str> {
