@@ -47,6 +47,7 @@ Statically linked into `local-ai-chat.exe`.
 | anyhow | 1.0.104 | MIT OR Apache-2.0 |
 | axum | 0.8.9 | MIT |
 | dirs | 7.0.0 | MIT OR Apache-2.0 |
+| flate2 | 1.1.10 | MIT OR Apache-2.0 |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 |
 | getrandom | 0.4.3 | MIT OR Apache-2.0 |
 | mime_guess | 2.0.5 | MIT |
