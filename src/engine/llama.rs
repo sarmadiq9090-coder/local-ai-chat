@@ -803,16 +803,18 @@ impl Engine for LlamaEngine {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
             };
-            let (running, model, fa) = match self.chat.lock().await.as_mut() {
-                Some(i) => match i.alive() {
+            // A slot that is locked is being (re)started, which can take
+            // minutes: report it as not running instead of waiting.
+            let (running, model, fa) = match self.chat.try_lock().ok().as_deref_mut() {
+                Some(Some(i)) => match i.alive() {
                     true => (true, name(i), Some(i.flash_attn)),
                     false => (false, None, None),
                 },
-                None => (false, None, None),
+                _ => (false, None, None),
             };
-            let embed_model = match self.embed.lock().await.as_mut() {
-                Some(i) => i.alive().then(|| name(i)).flatten(),
-                None => None,
+            let embed_model = match self.embed.try_lock().ok().as_deref_mut() {
+                Some(Some(i)) => i.alive().then(|| name(i)).flatten(),
+                _ => None,
             };
             Ok(EngineStatus {
                 kind: Some(EngineKind::Llama),
@@ -974,6 +976,34 @@ mod unit {
         assert_eq!(capabilities("bge-m3-Q8_0.gguf"), ["embedding"]);
         assert_eq!(capabilities("bge-m3.gguf"), ["embedding"]);
         assert_eq!(capabilities("my-model.gguf"), ["completion"]);
+    }
+
+    /// A model load holds the slot for up to 3 × 60 s; status must not wait for it.
+    #[tokio::test]
+    async fn status_answers_while_a_model_loads() {
+        let dir = std::env::temp_dir().join(format!("lemon-st-{}", uuid::Uuid::new_v4()));
+        let cfg = LlamaConfig {
+            engine_dir: dir.join("engine"),
+            model_dirs: vec![(ModelSource::User, dir.join("models"))],
+            state_file: dir.join("engine.json"),
+            log_file: dir.join("engine.log"),
+        };
+        let e = LlamaEngine::new(
+            cfg,
+            Arc::new(RwLock::new(Settings::default())),
+            reqwest::Client::new(),
+        );
+        let _loading = e.chat.lock().await;
+        let st = tokio::time::timeout(Duration::from_secs(2), e.status())
+            .await
+            .expect("status waited for the load")
+            .unwrap();
+        assert!(!st.running);
+        let _embed_loading = e.embed.lock().await;
+        tokio::time::timeout(Duration::from_secs(2), e.status())
+            .await
+            .expect("status waited for the embedding load")
+            .unwrap();
     }
 
     #[test]
