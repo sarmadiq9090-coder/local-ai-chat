@@ -165,6 +165,8 @@ struct Fake {
     cursor: Mutex<(i32, i32)>,
     log: Mutex<Vec<String>>,
     overlay: Mutex<Vec<bool>>,
+    /// Tab moves the focus into a password field.
+    tab_to_password: AtomicBool,
 }
 
 impl Fake {
@@ -218,6 +220,9 @@ impl Desktop for Fake {
     }
     fn type_char(&self, c: char) -> Result<(), String> {
         self.log.lock().unwrap().push(format!("char {c}"));
+        if c == '\t' && self.tab_to_password.load(Ordering::SeqCst) {
+            *self.field.lock().unwrap() = Some(Field { is_password: true, name: String::new() });
+        }
         Ok(())
     }
     fn overlay(&self, show: bool) {
@@ -238,10 +243,16 @@ struct Cards {
     answers: Mutex<VecDeque<bool>>,
     default: bool,
     seen: Mutex<Vec<Value>>,
+    /// Like a real user: answering moves the mouse into Lemon and brings it to the front.
+    user: Mutex<Option<Arc<Fake>>>,
 }
 
 impl Confirm for Cards {
     fn ask(&self, card: Value) -> BoxFut<'_, bool> {
+        if let Some(f) = self.user.lock().unwrap().as_ref() {
+            *f.cursor.lock().unwrap() = (1500, 900);
+            f.lemon_front.store(true, Ordering::SeqCst);
+        }
         self.seen.lock().unwrap().push(card);
         let a = self.answers.lock().unwrap().pop_front().unwrap_or(self.default);
         Box::pin(async move { Ok(a) })
@@ -253,6 +264,7 @@ fn cards(default: bool) -> Arc<Cards> {
         answers: Mutex::new(VecDeque::new()),
         default,
         seen: Mutex::new(Vec::new()),
+        user: Mutex::new(None),
     })
 }
 
@@ -353,6 +365,14 @@ async fn refuses_lemon_window_passwords_and_cards() {
     assert_eq!(e.code, "sensitive");
     *fake.field.lock().unwrap() = Some(Field { is_password: false, name: "Verification code".into() });
     assert_eq!(call(&c, Tool::TypeText, json!({"text": "123456"})).await.err().unwrap().code, "sensitive");
+    // Tab moves the focus into a password box: typing stops right there.
+    *fake.field.lock().unwrap() = None;
+    fake.tab_to_password.store(true, Ordering::SeqCst);
+    let e = call(&c, Tool::TypeText, json!({"text": "user\tsecret"})).await.err().unwrap();
+    assert_eq!(e.code, "sensitive");
+    let typed: String = fake.log().iter().filter_map(|l| l.strip_prefix("char ")).collect();
+    assert_eq!(typed, "user\t");
+    fake.log.lock().unwrap().clear();
     *fake.field.lock().unwrap() = None;
     let e = call(&c, Tool::TypeText, json!({"text": "4111 1111 1111 1111"})).await.err().unwrap();
     assert_eq!(e.code, "sensitive");
@@ -365,14 +385,23 @@ async fn risky_keys_get_their_own_card() {
     let fake = Fake::new();
     let cards = cards(true);
     cards.answers.lock().unwrap().extend([true, false]); // grant yes, win+r no
+    *cards.user.lock().unwrap() = Some(fake.clone());
     let c = ctx(cards.clone());
     let _g = begin(&c.conversation_id, true, fake.clone(), &temp_dir());
     let e = call(&c, Tool::PressKeys, json!({"keys": "win+r"})).await.err().unwrap();
     assert_eq!(e.code, "declined");
+    // Approved: sent although the user's answer moved the mouse and Lemon is in front.
     call(&c, Tool::PressKeys, json!({"keys": "win+r"})).await.unwrap();
     let seen = cards.seen.lock().unwrap().clone();
     assert_eq!(seen.iter().filter(|c| c["name"] == "press_keys").count(), 2);
     assert_eq!(seen.iter().filter(|c| c["name"] == "screen_control").count(), 1);
+    assert_eq!(fake.log(), ["keys win+r"]);
+    // alt+f4 with Lemon in front would close Lemon: refused even after its card.
+    let e = call(&c, Tool::PressKeys, json!({"keys": "alt+f4"})).await.err().unwrap();
+    assert_eq!(e.code, "lemon_window");
+    // Ordinary keys stay refused while Lemon is in front.
+    let e = call(&c, Tool::PressKeys, json!({"keys": "enter"})).await.err().unwrap();
+    assert_eq!(e.code, "lemon_window");
     assert_eq!(fake.log(), ["keys win+r"]);
 }
 
@@ -515,6 +544,8 @@ async fn screenshot_goes_to_the_model_as_a_user_image_message() {
     assert_eq!(m[n - 1]["role"], "user");
     assert_eq!(m[n - 1]["content"][1]["type"], "image_url");
     assert!(m[n - 1]["content"][1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
+    // The user's request is repeated (it survives when old turns are dropped to fit).
+    assert!(m[n - 1]["content"][0]["text"].as_str().unwrap().contains("«open notepad»"));
     // Round 3: only the newest screenshot keeps its image.
     let m = &seen[2].messages;
     let images = m.iter().filter(|x| x["content"][1]["type"] == "image_url").count();

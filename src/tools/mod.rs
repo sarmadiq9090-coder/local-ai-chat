@@ -730,7 +730,7 @@ pub async fn run_turn(
         }
         // A screenshot goes to the model as a user message after the round's tool
         // messages (tool results are text); it is not kept in the trace.
-        if let Some(img) = screen::take_image_message(&ctx.conversation_id) {
+        if let Some(img) = screen::take_image_message(&ctx.conversation_id, &req.messages) {
             screen::forget_old_images(&mut req.messages, screen::KEEP_IMAGES.saturating_sub(1));
             req.messages.push(img);
         }

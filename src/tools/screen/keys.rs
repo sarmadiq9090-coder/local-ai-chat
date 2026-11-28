@@ -92,7 +92,7 @@ pub fn parse(s: &str) -> Result<Combo, String> {
     let mut key_part: Option<(u16, String)> = None;
     for part in s.split('+').map(str::trim) {
         if part.is_empty() {
-            return Err(format!("`{s}`: empty part (write the plus key as a name is not supported)"));
+            return Err(format!("`{s}`: empty part (the plus key itself is not supported)"));
         }
         if key_part.is_some() {
             return Err(format!("`{s}`: only one key after the modifiers"));
@@ -148,6 +148,13 @@ impl Combo {
     /// Never sent: the secure attention sequence (Windows ignores it anyway).
     pub fn forbidden(&self) -> bool {
         self.has(Mod::Ctrl) && self.has(Mod::Alt) && self.key.as_ref().is_some_and(|(vk, _)| *vk == 0x2E)
+    }
+
+    /// Acts on the whole desktop whatever window is in front (the Windows key,
+    /// ctrl+shift+esc), so it may go after its card while Lemon is in front.
+    pub fn global(&self) -> bool {
+        let k = self.key.as_ref().map(|(vk, _)| *vk);
+        self.has(Mod::Win) || (self.has(Mod::Ctrl) && self.has(Mod::Shift) && k == Some(0x1B))
     }
 
     /// Needs its own card even under a grant: anything with the Windows key (Run,
