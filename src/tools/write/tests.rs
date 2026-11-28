@@ -716,3 +716,220 @@ fn write_samples() {
     .unwrap();
     std::fs::write(dir.join("sample.pptx"), ooxml::pptx("خطة", &sl).unwrap()).unwrap();
 }
+
+// ---------- from_reply ----------
+
+#[test]
+fn reply_source_prefers_a_document_written_this_round() {
+    let long = "# تقرير\n\n".to_string() + &"سطر من التقرير. ".repeat(20);
+    let history = vec![
+        json!({"role": "user", "content": "اكتب تقريراً"}),
+        json!({"role": "assistant", "content": "  النسخة السابقة  "}),
+        json!({"role": "user", "content": "احفظه كملف وورد"}),
+    ];
+    // Same round: a long text before the call is the document.
+    assert_eq!(reply_source(&long, &history).as_deref(), Some(long.trim()));
+    // A short preface: the previous reply is the document.
+    assert_eq!(
+        reply_source("سأحفظه الآن.", &history).as_deref(),
+        Some("النسخة السابقة")
+    );
+    assert_eq!(
+        reply_source("", &history).as_deref(),
+        Some("النسخة السابقة")
+    );
+    // Nothing earlier: the short text is all there is.
+    assert_eq!(
+        reply_source("نص قصير", &history[..1]).as_deref(),
+        Some("نص قصير")
+    );
+    assert_eq!(reply_source("  ", &history[..1]), None);
+}
+
+#[test]
+fn with_reply_fills_markdown_only_for_create_docx_from_reply() {
+    let c = |name: &str, args: Value| crate::tools::Call {
+        id: "1".into(),
+        name: name.into(),
+        arguments: args.to_string(),
+    };
+    let r = with_reply(
+        &c("create_docx", json!({"title": "t", "from_reply": true})),
+        Some("# نص"),
+    );
+    let args: Value = serde_json::from_str(&r.arguments).unwrap();
+    assert_eq!(args["markdown"], "# نص");
+    // Its own markdown wins; other tools and from_reply false are untouched.
+    let own = c(
+        "create_docx",
+        json!({"title": "t", "from_reply": true, "markdown": "m"}),
+    );
+    assert_eq!(with_reply(&own, Some("x")), own);
+    let off = c("create_docx", json!({"title": "t", "from_reply": false}));
+    assert_eq!(with_reply(&off, Some("x")), off);
+    let other = c("create_xlsx", json!({"from_reply": true}));
+    assert_eq!(with_reply(&other, Some("x")), other);
+    let none = c("create_docx", json!({"title": "t", "from_reply": true}));
+    assert_eq!(with_reply(&none, None), none);
+}
+
+#[tokio::test]
+async fn create_docx_from_reply_saves_the_reply_and_explains_when_there_is_none() {
+    let (ctx, _cards, dir) = setup(true);
+    let call0 = crate::tools::Call {
+        id: "1".into(),
+        name: "create_docx".into(),
+        arguments: json!({"title": "ملاحظات", "from_reply": true}).to_string(),
+    };
+    let reply = reply_source(
+        "",
+        &[json!({"role": "assistant", "content": "# ملاحظات\n\n- `ملاحظات.txt`"})],
+    );
+    let filled = with_reply(&call0, reply.as_deref());
+    let args: Value = serde_json::from_str(&filled.arguments).unwrap();
+    let done = call(&ctx, Tool::CreateDocx, args, None).await.unwrap();
+    let path = PathBuf::from(done.ui["path"].as_str().unwrap());
+    let bytes = std::fs::read(&path).unwrap();
+    let doc = String::from_utf8_lossy(&bytes);
+    assert!(bytes.starts_with(b"PK"));
+    assert!(doc.contains("word/document.xml"));
+    // No reply anywhere: a clear error, no file, no card.
+    let empty: Value = serde_json::from_str(&with_reply(&call0, None).arguments).unwrap();
+    let e = call(&ctx, Tool::CreateDocx, empty, None).await.fails();
+    assert_eq!(e.code, "bad_arguments");
+    assert!(e.message.contains("from_reply"), "{}", e.message);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Answers each chat with the next scripted round.
+struct Rounds(
+    Mutex<std::collections::VecDeque<Vec<ChatEvent>>>,
+    Mutex<Vec<ChatRequest>>,
+);
+
+impl Engine for Rounds {
+    fn kind(&self) -> EngineKind {
+        EngineKind::Llama
+    }
+    fn models(&self) -> BoxFut<'_, Vec<ModelInfo>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn ensure_running<'a>(&'a self, _model: &'a str) -> BoxFut<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn chat_stream(&self, req: ChatRequest) -> BoxFut<'_, ChatStream> {
+        self.1.lock().unwrap().push(req);
+        let evs = self.0.lock().unwrap().pop_front().unwrap_or_default();
+        Box::pin(async move { Ok(stream::iter(evs.into_iter().map(Ok)).boxed()) })
+    }
+    fn embed<'a>(&'a self, _m: &'a str, _i: Vec<String>) -> BoxFut<'a, Vec<Vec<f32>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn unload(&self) -> BoxFut<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn status(&self) -> BoxFut<'_, EngineStatus> {
+        Box::pin(async { Ok(EngineStatus::default()) })
+    }
+}
+
+/// A whole turn: the model writes the document as its reply, then calls
+/// create_docx with from_reply; the file holds the reply and the history keeps
+/// only the short arguments.
+#[tokio::test]
+async fn a_turn_with_from_reply_saves_the_written_reply() {
+    let (ctx, _cards, dir) = setup(true);
+    let doc = format!(
+        "# خطة العمل\n\n{}\n\n- `ملاحظات.txt`",
+        "بند مهم في الخطة. ".repeat(15)
+    );
+    let done = || ChatEvent::Done {
+        finish_reason: None,
+        usage: None,
+        timings: None,
+    };
+    let engine = Arc::new(Rounds(
+        Mutex::new(
+            vec![
+                vec![
+                    ChatEvent::Content { text: doc.clone() },
+                    ChatEvent::ToolCalls {
+                        calls: json!([{"index": 0, "id": "c1", "type": "function", "function": {
+                            "name": "create_docx",
+                            "arguments": "{\"title\":\"خطة العمل\",\"from_reply\":true}"}}]),
+                    },
+                    done(),
+                ],
+                vec![
+                    ChatEvent::Content {
+                        text: "حُفظ.".into(),
+                    },
+                    done(),
+                ],
+            ]
+            .into(),
+        ),
+        Mutex::new(Vec::new()),
+    ));
+    let req = ChatRequest {
+        model: "m.gguf".into(),
+        messages: vec![json!({"role": "user", "content": "اكتب خطة واحفظها ملف وورد"})],
+        ..Default::default()
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(256);
+    crate::tools::run_turn(engine.clone(), req, &ctx, &tx)
+        .await
+        .unwrap();
+    drop(tx);
+    let mut evs = Vec::new();
+    while let Some(v) = rx.recv().await {
+        evs.push(v);
+    }
+    let result = evs.iter().find(|e| e["type"] == "tool_result").unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    let path = PathBuf::from(result["path"].as_str().unwrap());
+    let parts = super::zip::read(&std::fs::read(&path).unwrap()).unwrap();
+    let xml = parts
+        .iter()
+        .find(|(n, _)| n == "word/document.xml")
+        .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
+        .unwrap();
+    assert!(
+        xml.contains("بند مهم في الخطة."),
+        "the reply is in the file"
+    );
+    assert!(xml.contains("ملاحظات.txt"));
+    // The title is not repeated as a heading under the Title paragraph.
+    assert_eq!(xml.matches("خطة العمل").count(), 1, "{xml}");
+    let seen = engine.1.lock().unwrap();
+    let args = seen[1]
+        .messages
+        .iter()
+        .find(|m| m["role"] == "assistant")
+        .unwrap()["tool_calls"][0]["function"]["arguments"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!args.contains("markdown"), "{args}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_short_text_with_several_lines_is_a_document_not_a_preface() {
+    let history = vec![json!({"role": "assistant", "content": "رد قديم لا علاقة له"})];
+    let letter = "السيد المدير،\nأرجو الموافقة على إجازة.\nمع الشكر";
+    assert_eq!(reply_source(letter, &history).as_deref(), Some(letter));
+    assert_eq!(
+        reply_source("سأحفظه الآن.", &history).as_deref(),
+        Some("رد قديم لا علاقة له")
+    );
+}
+
+#[test]
+fn the_title_heading_is_not_repeated() {
+    assert_eq!(without_title_heading("خطة", "# خطة\n\nنص"), "\nنص");
+    assert_eq!(without_title_heading("خطة", "## خطة ##\nنص"), "نص");
+    assert_eq!(without_title_heading("خطة", "# أخرى\nنص"), "# أخرى\nنص");
+    assert_eq!(without_title_heading("", "# \nنص"), "# \nنص");
+    assert_eq!(without_title_heading("#tag", "#tag\nنص"), "#tag\nنص");
+}

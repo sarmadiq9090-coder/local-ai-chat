@@ -6,6 +6,10 @@
 // PDF/Word text via POST /api/app/attach/extract; images resized to JPEG and sent as image parts
 // to a model with the "vision" capability, else the Image item offers the catalog's vision file),
 // empty state with example prompts, smart auto-scroll and a scroll-to-bottom button.
+// While a reply runs the send button is a labelled «⏹ إيقاف» button; stopping before any output
+// cancels the send (the message goes back to the composer). Every user message has «نسخ» and
+// «✏️ تعديل» (also while a reply runs: it stops it first); ↑ in an empty composer edits the last one.
+// Every reply has «💾 حفظ كملف» (Word / PDF / Markdown / text, POST /api/app/save-reply).
 // Esc: stops a running generation, else leaves edit mode.
 // Events: emits "ollama-maybe-down" when a reply fails because the engine/Ollama can't be reached
 // (the status feature re-checks and updates the status line).
@@ -48,6 +52,7 @@ const MAX_INPUT_PX = 240;  // composer auto-grow limit
 
 let listEl, msgsEl, inputEl, sendBtn, chipsEl, boxEl;
 let stickToBottom = true;
+let running = null; // the running generate() promise (edit while streaming waits for it)
 let relabelAfterStream = false; // language changed mid-stream: re-render once the reply ends
 
 // ---------- pure helpers ----------
@@ -143,6 +148,7 @@ function replyError(e, model) {
   }
   if (/does not support (chat|generate)/i.test(msg)) return t("errNoChatSupport", { model: model || "" });
   if (/context_too_long/.test(msg)) return t("errContextTooLong");
+  if (/tool_args_invalid|Failed to parse tool call arguments/.test(msg)) return t("errToolArgs");
   return t("errorPrefix") + msg;
 }
 
@@ -169,6 +175,10 @@ export function initChat() {
       e.preventDefault();
       if (!state.streaming) send();
       else if (inputEl.value.trim()) toast(t("chat_waitOrStop"));
+    } else if (e.key === "ArrowUp" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.isComposing &&
+               !inputEl.value && !state.pendingAttachments.length && state.editIndex == null) {
+      const i = state.current?.messages.findLastIndex(m => m.role === "user") ?? -1;
+      if (i >= 0) { e.preventDefault(); startEdit(i); }
     }
   });
   sendBtn.addEventListener("click", () => (state.streaming ? stopGeneration() : send()));
@@ -183,6 +193,9 @@ export function initChat() {
   }, { passive: true });
 
   setupDragAndDrop();
+  document.addEventListener("mousedown", e => {
+    if (saveMenu && !saveMenu.contains(e.target) && !saveMenu.owner.contains(e.target)) closeSaveMenu();
+  });
   renderExamples();
   // Empty state with no chat model installed: say so and offer Models (instead of the examples).
   $("#greeting").append(el("div", { id: "noModelNote", class: "no-model-note", hidden: true },
@@ -287,8 +300,9 @@ function messageEl(m, index, conv, streaming = false) {
       files.length ? el("div", { class: "msg-chips" }, files.map(a => attachmentChip(a))) : null,
       m.content ? el("div", { class: "bubble", dir: "auto" }, m.content) : null,
       el("div", { class: "actions" },
-        iconButton("copy", t("copy"), e => copyWithFeedback(e.currentTarget, withAttachments(m.content, m.attachments))),
-        iconButton("edit", t("edit"), () => startEdit(index))));
+        iconButton("copy", t("copy"), e => copyWithFeedback(e.currentTarget, userCopyText(m)), "icon-btn copy-btn"),
+        el("button", { type: "button", class: "act-btn edit-btn", title: t("chat_editTip"), onclick: () => startEdit(index) },
+          el("span", { html: icon("edit", 15) }), el("span", {}, t("edit")))));
     return node;
   }
   const body = el("div", { class: "body" });
@@ -300,10 +314,74 @@ function messageEl(m, index, conv, streaming = false) {
     streaming ? null : toolsEl(m.tools), // tools: collapsible "Tools used" list
     streaming ? null : el("div", { class: "actions" },
       m.content ? iconButton("copy", t("copy"), e => copyWithFeedback(e.currentTarget, m.content)) : null,
+      m.content ? saveButton(m, conv) : null,
       reportButton(m),
       isLast ? iconButton("refresh", t("regenerate"), regenerate) : null,
       el("span", { class: "meta", dir: "ltr" }, [m.model, m.stats && localizeDigits(m.stats)].filter(Boolean).join(" · ")),
       m.stopped ? el("span", { class: "meta stopped" }, t("stopped")) : null));
+}
+
+/** What «نسخ» on a user message copies: its text and the names of its attachments. Pure. */
+export function userCopyText(m) {
+  const names = (m.attachments || []).map(a => a.name).filter(Boolean);
+  return [m.content || "", ...names.map(n => `📎 ${n}`)].filter(Boolean).join("\n");
+}
+
+// ---------- «حفظ كملف» ----------
+
+let saveMenu = null; // the open menu (one at a time)
+
+function closeSaveMenu() {
+  if (!saveMenu) return false;
+  saveMenu.remove();
+  saveMenu.owner?.setAttribute("aria-expanded", "false");
+  saveMenu = null;
+  return true;
+}
+
+/** File name part for a saved reply: its first heading, else the chat title. Pure. */
+export function replyTitle(content, fallback) {
+  const h = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m.exec(content || "")?.[1];
+  return (h || fallback || "").replace(/[*_`]/g, "").trim().slice(0, 120);
+}
+
+function saveButton(m, conv) {
+  const btn = el("button", { type: "button", class: "act-btn save-btn", "aria-haspopup": "menu", "aria-expanded": "false", title: t("save_button") },
+    el("span", { html: icon("download", 15) }), el("span", {}, t("save_button")));
+  btn.addEventListener("click", () => {
+    const wasMine = saveMenu?.owner === btn;
+    closeSaveMenu();
+    if (wasMine) return;
+    const item = (fmt, key) => el("button", { type: "button", class: "plus-item", role: "menuitem", onclick: () => { closeSaveMenu(); saveReplyAs(m, conv, fmt); } },
+      el("span", { class: "plus-ic", html: icon("file", 16) }), el("span", {}, t(key)));
+    saveMenu = el("div", { class: "plus-menu save-menu", role: "menu" },
+      item("docx", "save_docx"), item("pdf", "save_pdf"), item("md", "save_md"), item("txt", "save_txt"));
+    saveMenu.owner = btn;
+    btn.setAttribute("aria-expanded", "true");
+    btn.after(saveMenu);
+    saveMenu.querySelector("button")?.focus();
+  });
+  return btn;
+}
+
+async function saveReplyAs(m, conv, format) {
+  const title = replyTitle(m.content, conv?.title);
+  const body = { format, title };
+  if (format === "pdf") {
+    const box = el("div", { html: renderMarkdown(m.content) });
+    box.querySelectorAll(".codebar").forEach(n => n.remove());
+    body.html = box.innerHTML;
+  } else body.markdown = m.content;
+  toast(t("save_saving"), "info", 1500);
+  try {
+    const r = await api.saveReply(body);
+    const name = String(r.path).split(/[\\/]/).pop();
+    toast(el("span", {}, t("save_done", { name }), " ",
+      el("button", { type: "button", class: "link-btn", onclick: () => api.revealSavedReply(r.path).catch(() => {}) }, t("save_open"))),
+      "success", 8000);
+  } catch (e) {
+    toast(e?.code === "pdf_unavailable" ? t("save_noPdf") : t("save_failed", { error: e?.message || e }), "error", 8000);
+  }
 }
 
 /**
@@ -384,9 +462,10 @@ function autoGrow() {
 function updateSendButton() {
   const streaming = state.streaming;
   sendBtn.classList.toggle("stop", streaming);
-  sendBtn.innerHTML = icon(streaming ? "stop" : "arrowUp", 18);
-  sendBtn.title = streaming ? t("stop") : t("send");
-  sendBtn.setAttribute("aria-label", sendBtn.title);
+  sendBtn.innerHTML = streaming ? `${icon("stop", 16)}<span class="send-label"></span>` : icon("arrowUp", 18);
+  if (streaming) sendBtn.querySelector(".send-label").textContent = t("stop");
+  sendBtn.title = streaming ? t("chat_stopTip") : t("send");
+  sendBtn.setAttribute("aria-label", streaming ? t("stop") : t("send"));
   sendBtn.disabled = !streaming && !inputEl.value.trim() && !state.pendingAttachments.length;
   document.body.classList.toggle("streaming", streaming);
 }
@@ -570,10 +649,17 @@ function setupDragAndDrop() {
 
 // ---------- edit ----------
 
-function startEdit(index) {
-  if (state.streaming) { toast(t("busy")); return; }
-  const m = state.current?.messages[index];
+/** Edit a user message (a running reply is stopped first; a cancelled send needs no edit). */
+async function startEdit(index) {
+  const conv = state.current;
+  const m = conv?.messages[index];
   if (!m) return;
+  if (state.streaming) {
+    stopGeneration();
+    await running?.catch(() => {});
+    // Stopped before any output: the send was cancelled and the text is in the composer already.
+    if (state.current !== conv || conv.messages[index] !== m) { inputEl.focus(); return; }
+  }
   state.editIndex = index;
   setComposer(m.content || "", m.attachments || []);
   $("#editBar").hidden = false;
@@ -622,7 +708,13 @@ export async function send(presetText) {
   if (isNew) { state.current = conv; emit("current"); } // also renders
   else renderConversation();
   persistConversation(conv);
-  await generate(conv);
+  await track(generate(conv, true));
+}
+
+/** Remember the running generate() so an edit can wait for it to finish. */
+async function track(p) {
+  running = p;
+  try { await p; } finally { if (running === p) running = null; }
 }
 
 /** Drop the last assistant reply and generate it again. */
@@ -633,7 +725,7 @@ export async function regenerate() {
   if (conv.messages.at(-1)?.role === "assistant") conv.messages.pop();
   if (!conv.messages.length) return;
   listEl.lastElementChild?.classList.contains("ai") && listEl.lastElementChild.remove();
-  await generate(conv);
+  await track(generate(conv));
 }
 
 /** Abort the running generation (no-op if idle). Returns true if it stopped one. */
@@ -643,7 +735,8 @@ export function stopGeneration() {
   return true;
 }
 
-async function generate(conv) {
+/** `fromSend`: stopping before any output cancels the send (the text goes back to the composer). */
+async function generate(conv, fromSend = false) {
   pauseNotebook(); // the reply has priority on the engine
   const model = state.model;
   const s = state.settings || {};
@@ -744,7 +837,33 @@ async function generate(conv) {
     if (!ai.thinking?.trim()) delete ai.thinking;
     state.controller = null;
     state.streaming = false;
+    // Only in the open chat: the text must land in the composer the user sees.
+    const cancelled = fromSend && state.current === conv && ai.stopped && !ai.content && !ai.thinking &&
+      !ai.tools?.length && conv.messages.at(-1) === ai && conv.messages.at(-2)?.role === "user";
+    if (cancelled) {
+      conv.messages.pop();
+      const userMsg = conv.messages.pop();
+      if (state.current === conv) {
+        cancelEdit(false);
+        const typed = inputEl.value.trim(); // typed while waiting: kept after the message
+        setComposer([userMsg.content, typed].filter(Boolean).join("\n"),
+          [...(userMsg.attachments || []), ...state.pendingAttachments]);
+        inputEl.focus();
+      }
+      if (!conv.messages.length && !conv.title_custom) conv.title = "";
+    }
     emit("streaming", false);
+    if (cancelled) {
+      if (state.current === conv) renderConversation();
+      toast(t("chat_sendCancelled"));
+      await persistConversation(conv);
+      if (!conv.messages.length) { // a new chat whose only message went back: no empty chat in the list
+        await api.deleteConversation(conv.id).catch(() => {});
+        state.conversations = state.conversations.filter(c => c.id !== conv.id);
+        emit("conversations");
+      }
+      return;
+    }
     if (relabelAfterStream) {
       // The language changed while streaming: older messages still carry the old
       // labels (Copy/Run, tooltips), so re-render everything now that the reply is done.
@@ -773,6 +892,7 @@ async function generate(conv) {
 /** Esc: stop generation first; otherwise leave edit mode (clearing the composer). */
 function onEscape() {
   if (closePlusMenu()) return true;
+  if (closeSaveMenu()) return true;
   if (stopGeneration()) return true;
   if (state.editIndex == null) return false;
   cancelEdit(true);

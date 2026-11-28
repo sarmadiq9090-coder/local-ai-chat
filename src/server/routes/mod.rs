@@ -21,6 +21,7 @@ mod more_from;
 mod notices;
 mod online;
 mod recall;
+mod save;
 mod screen;
 mod settings;
 mod status;
@@ -61,4 +62,5 @@ pub fn router() -> Router<AppState> {
         .merge(imagegen::router())
         .merge(downloads::router())
         .merge(tasks::router())
+        .merge(save::router())
 }

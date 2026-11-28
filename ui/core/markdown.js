@@ -164,9 +164,18 @@ function listHtml(items) {
   const first = items[0].line;
   const ordered = /^\s*\d/.test(first);
   const start = ordered ? parseInt(first, 10) : 1;
-  const lis = items.map(x =>
-    `<li dir="auto">${renderInline(x.text)}${x.children?.length ? listHtml(x.children) : ""}</li>`).join("");
-  const dir = detectDir(items.map(x => x.text).join(" "));
+  // Direction from the items' text outside code spans, else (only code, e.g. file names) from the code.
+  const texts = items.map(x => x.text).join(" ");
+  const own = detectDir(texts);
+  const dir = own !== "auto" ? own : detectDir(texts.replace(/`/g, ""));
+  // An item with no letters outside code (e.g. "- `ملاحظات.txt`") would follow its code span's
+  // isolate under `unicode-bidi: plaintext` and sit on the wrong side of its bullet: it takes the
+  // list's direction, with a direction mark so the plaintext paragraph resolves the same way.
+  const mark = dir === "rtl" ? "&rlm;" : dir === "ltr" ? "&lrm;" : "";
+  const lis = items.map(x => {
+    const bare = detectDir(x.text) === "auto";
+    return `<li dir="${bare ? dir : "auto"}">${bare ? mark : ""}${renderInline(x.text)}${x.children?.length ? listHtml(x.children) : ""}</li>`;
+  }).join("");
   return ordered
     ? `<ol dir="${dir}"${start > 1 ? ` start="${start}"` : ""}>${lis}</ol>`
     : `<ul dir="${dir}">${lis}</ul>`;
