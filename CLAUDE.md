@@ -88,26 +88,32 @@ cargo check && cargo test
   never touched or shown.
 - Data: `%APPDATA%\LocalAiChat\` (settings.json, conversations\*.json, assistants\{id}\ with
   assistant.json, docs\*.txt, index.json). Exports: `Documents\LocalAiChat\`.
+- Models (bundled engine): downloads in `%LOCALAPPDATA%\LocalAiChat\models\` (`<file>.part` while
+  downloading); the shipped starter model in `<exe dir>\models\starter\` (read-only). For a local test of
+  the Store layout put a copy of the exe next to `engine\` and `models\starter\<model>.gguf`.
 
 ## Folder map
 
 ```
 src/
   main.rs  config.rs  error.rs  single_instance.rs  window.rs  storage.rs  system.rs
-  engine/             Engine trait + backends: llama.rs (llama-server sidecar), ollama.rs (Ollama,
-                      OpenAI-style /v1), job.rs (kill-on-close Job Object), devices.rs, sse.rs, tests.rs
+  engine/             Engine trait + backends: llama.rs (llama-server sidecar), ollama.rs (Ollama:
+                      native /api/chat, /v1 embeddings), job.rs (kill-on-close Job Object), devices.rs,
+                      sse.rs, tests.rs; catalog.rs (pinned HF models, tiers, STORE_MODE),
+                      download.rs (Range resume, free-space check, SHA-256 before rename)
   update.rs           auto-update from GitHub Releases (check, download + sha256 verify, exe swap)
   assistants/         custom assistants + knowledge base (RAG): extract, chunk, embed, index, types
   server/
-    mod.rs            AppState + router assembly (/api/app, /api/ollama, static UI)
+    mod.rs            AppState + router assembly (/api/app, static UI)
     assets.rs         embedded ui/ files
     guard.rs          rejects requests whose Host/Origin isn't this server (CSRF / DNS rebinding)
-    ollama_proxy.rs   /api/ollama/* streaming passthrough to Ollama
     routes/
       mod.rs          merges one router per feature (one `mod` + one `.merge` line each)
-      status.rs settings.rs conversations.rs export.rs system.rs assistants.rs update.rs engine.rs
+      status.rs settings.rs conversations.rs export.rs system.rs assistants.rs update.rs
+      engine.rs       /api/app/engine/{status,models,catalog,pull,delete,chat,unload} (llama or Ollama)
 engine/PIN.toml       pinned llama.cpp build (URLs, sizes, SHA-256, shipped files); fetched at build
                       time by tools/fetch_engine.py, never at run time
+tools/check_catalog.py read-only weekly check of the model catalog pins against the HF API
 ui/
   index.html          markup shell + <link> per feature stylesheet
   main.js             bootstrap: translateDom, icons, then init()/start() of every feature, Esc chain
@@ -116,6 +122,7 @@ ui/
   features/
     index.js          the ONLY list of features (order = init order and Esc priority)
     chat/ sidebar/ models/ settings/ preview/ status/ exporter/ code/ assistants/ update/
+    mode/ (on my device | online switch) firstrun/ (welcome dialog, export-chats note)
                       each: <name>.js (default export = feature object), <name>.css, strings.js
   vendor/             highlight.min.js + license (do not edit)
 ```

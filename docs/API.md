@@ -4,9 +4,10 @@ All endpoints are served by the Rust backend on the same origin as the UI (`http
 JSON in / JSON out unless noted. Errors: non-2xx status with body `{"error": "message"}` — including
 request rejections under `/api/app` (malformed JSON → 400, wrong field types → 422, missing
 `Content-Type` → 415, bad path/query → 400, body over 64 MB → 413, wrong method → 405, unknown
-`/api/...` route → 404), the request guard's 403 (foreign `Host`/`Origin`, or a `Sec-Fetch-Site` other than `same-origin`/`none`), and a 413 for an oversized
-body on `/api/ollama/*`. Some errors add a machine-readable `"code"` (and a technical `"detail"`) so the
-UI can show a localized message: `ollama_unreachable` (502), `corrupt` (500), `invalid_ollama_url` (400).
+`/api/...` route → 404) and the request guard's 403 (foreign `Host`/`Origin`, or a `Sec-Fetch-Site`
+other than `same-origin`/`none`). Some errors add a machine-readable `"code"` (and a technical `"detail"`) so the
+UI can show a localized message: `ollama_unreachable` (502), `corrupt` (500), `invalid_ollama_url` (400), and the
+local-engine codes listed under "Local engine".
 
 ## App endpoints (`/api/app/...`)
 
@@ -24,14 +25,6 @@ Implemented in `src/server/routes/<feature>.rs` (one file per feature, merged in
 | PUT | `/api/app/conversations/{id}` | `Conversation` | `{ "ok": true }` — create or replace |
 | DELETE | `/api/app/conversations/{id}` | – | `{ "ok": true }` |
 | POST | `/api/app/export` | `{ "filename": string, "content": string }` | `{ "path": string }` — saved to `Documents\LocalAiChat\` and revealed in Explorer; an existing file is never overwritten (`name (2).md`, `name (3).md`…) |
-
-## Ollama passthrough (`/api/ollama/...`)
-
-`/api/ollama/<anything>` is forwarded verbatim to `<settings.ollama_url>/api/<anything>` (same method, body, query).
-Streaming responses (NDJSON from `/chat`, `/pull`) are streamed through unchanged.
-Ollama's own responses (including its errors) pass through unchanged. If Ollama can't be reached:
-**502** `{ "error": "Ollama is not reachable", "code": "ollama_unreachable", "detail": string /* reqwest error */ }`.
-Useful ones: `GET tags`, `POST show`, `POST chat`, `POST pull`, `DELETE delete`, `GET ps`.
 
 ## Types
 
@@ -54,6 +47,11 @@ type Settings = {
   auto_update: boolean;      // check GitHub for a newer release on start + every 6 h, default true
   idle_unload_minutes: number; // stop the bundled engine after N minutes without a request, to free
                              // RAM/VRAM; default 10, 0 = never, at most 1440
+  engine: "llama" | "ollama"; // local backend: the bundled engine (default) or the user's Ollama (unknown →
+                             // "llama"). A settings file with a non-empty default_model but no `engine`
+                             // (a 2.x user) loads as "ollama". Ollama is auto-started only for "ollama".
+  mode: "local" | "online";  // sidebar switch «على جهازي | على الإنترنت» (unknown → "local")
+  firstrun_done: boolean;    // the first-run dialog was closed (default false)
 };
 // settings.json that can't be parsed is renamed to `settings.json.corrupt-<unix seconds>` (and
 // logged) before the defaults are used, so it is never silently overwritten.
@@ -277,15 +275,23 @@ exactly `ms-windows-store://pdp/?productid=<id>` (`src/window.rs`).
 
 ## Local engine — `/api/app/engine/...`
 
-Implemented in `src/server/routes/engine.rs` and `src/engine/` (Lemon 3.0, WP1). The bundled
-llama.cpp `llama-server` (pinned in `engine/PIN.toml`, run from `<exe dir>\engine\`) or the user's
-Ollama, behind one `Engine` trait. The UI still uses `/api/ollama/*` until the neutral routes
-(models, catalog, pull, delete, chat) land here in WP3.
+Implemented in `src/server/routes/engine.rs` and `src/engine/` (Lemon 3.0). The bundled llama.cpp
+`llama-server` (pinned in `engine/PIN.toml`, run from `<exe dir>\engine\`) or the user's Ollama, behind one
+`Engine` trait. Routes that take `engine` (body field or `?engine=` query, `"llama" | "ollama"`) fall back to
+the `engine` setting. Error codes (`{"error", "code"}`): `engine_missing` (engine files not next to the exe),
+`engine_start` (the server did not start), `model_not_found` (404), `ollama_unreachable` (502), `engine_error`;
+downloads: `disk_full`, `checksum`, `network`, `io`, `busy` (409: already downloading), `store_mode`,
+`read_only` (deleting the starter model).
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/api/app/engine/status` | – | `{ llama: EngineStatus, ollama: EngineStatus, devices: Device[], ram: Ram \| null }` |
-| POST | `/api/app/engine/unload` | – | `{ "ok": true }` — stops the bundled engine now (the next request starts it again) |
+| GET | `/api/app/engine/status` | – | `{ engine: "llama" \| "ollama", store_mode: bool, llama: EngineStatus, ollama: EngineStatus, devices: Device[], ram: Ram \| null }` |
+| GET | `/api/app/engine/models` | `?engine=` | `{ engine, models: EngineModel[] }` — llama: GGUF files in `<exe dir>\models\starter\` (`source: "starter"`, read-only) and `%LOCALAPPDATA%\LocalAiChat\models\` (`"user"`); ollama: `/api/tags` |
+| GET | `/api/app/engine/catalog` | – | `Catalog` — the pinned models (`src/engine/catalog.rs`) with install state and the pick for this PC |
+| POST | `/api/app/engine/pull` | `{ id }` (catalog id) or `{ engine: "ollama", model }` (Ollama tag; refused in Store mode) | NDJSON. Catalog: `{ status: "downloading", completed, total }` … `{ status: "verifying" }` … `{ status: "success", model }` or a final `{ error, code }`. Ollama: Ollama's own `{ status, total?, completed? }` lines. Closing the response stops the download (a catalog `.part` file is kept and resumed next time) |
+| DELETE | `/api/app/engine/delete` | `{ engine?, model }` | `{ "ok": true }` — llama: removes a user-downloaded GGUF (and its `mmproj-`/`.part` files) after stopping it; the starter model → 400 `read_only` |
+| POST | `/api/app/engine/chat` | `{ engine?, model, messages, temperature?, num_ctx?, max_tokens?, think?, tools? }` | NDJSON `ChatEvent` lines (below). `messages` are OpenAI-style objects. Unknown llama model → 404 `model_not_found` before streaming; later failures are an `{ error, code }` line. Closing the response stops the generation |
+| POST | `/api/app/engine/unload` | `?engine=` (default llama) | `{ "ok": true }` — frees the model memory now (the next request loads it again) |
 
 ```ts
 type EngineStatus = {
@@ -301,13 +307,55 @@ type EngineStatus = {
 type Device = { id: string; name: string; total_mib: number; free_mib: number }; // `--list-devices`;
                                // an integrated GPU reports shared system memory as total
 type Ram = { total_bytes: number; available_bytes: number };
+type EngineModel = {
+  id: string;                  // what `model` takes: the GGUF file name (llama) or the Ollama tag
+  source: "starter" | "user" | "ollama";
+  size: number | null;         // bytes
+  capabilities?: string[];     // "completion", "thinking", "embedding", "tools"… (llama: from the catalog,
+                               // else guessed from the name)
+  catalog_id?: string; licence?: string; licence_url?: string; // llama files that are catalog entries
+};
+type Catalog = {
+  store_mode: boolean;         // Store build: catalog downloads only
+  entries: (CatalogEntry & { total_size: number; installed: boolean; source: "starter" | "user" | null;
+            partial: number /* bytes of an interrupted download (.part) */; downloading: boolean })[];
+  recommended: { tier: "4" | "8" | "16" | "32"; id: string; ctx: number }; // provisional until WP5
+  hardware: { ram_bytes: number | null; vram_mib: number /* largest discrete GPU; 0 = none */; gpu: string | null };
+  starter: string | null;      // file name of a model shipped in <exe dir>\models\starter\, if any
+};
+type CatalogEntry = {
+  id: string; name: string; kind: "chat" | "embed";
+  repo: string; revision: string /* HF commit */;
+  model: { file: string; size: number; sha256: string };
+  mmproj: { file: string; size: number; sha256: string } | null; // saved as `mmproj-<model file>`
+  params: string; moe: boolean; thinking: boolean; ctx: number; starter: boolean;
+  arabic: "good" | "ok" | "weak"; licence: string; licence_url: string; desc: { ar: string; en: string };
+};
+type ChatEvent =
+  | { type: "loading" }                          // first line when the model has to be loaded first
+  | { type: "content"; text: string }
+  | { type: "reasoning"; text: string }          // thinking models
+  | { type: "tool_calls"; calls: unknown }       // raw OpenAI delta.tool_calls (or Ollama tool_calls)
+  | { type: "done"; finish_reason: string | null; usage: object | null;
+      timings: { predicted_per_second?: number; [k: string]: unknown } | null };
 ```
+
+Downloads (`src/engine/download.rs`): `https://huggingface.co/<repo>/resolve/<revision>/<file>` into
+`<file>.part` in the models folder, resumed with `Range`; the missing bytes + 10 % must be free first; the size
+and SHA-256 must match the pinned values before the file is renamed into place (a mismatch deletes the
+part). `tools/check_catalog.py` re-checks the pins against the HF API weekly (`.github/workflows/catalog.yml`).
+`catalog::STORE_MODE` (a const until WP9 adds the `store` feature) limits downloads to catalog entries.
+
+Ollama backend: chat uses Ollama's native `/api/chat` so `num_ctx` applies per request (its OpenAI-style
+`/v1` API has no per-request context length); embeddings use `/v1/embeddings`.
 
 Sidecar rules: 127.0.0.1 only, a random port and a random 32-byte API key per start, `LLAMA_*`
 environment variables removed, never `--rpc` (the RPC backend is not shipped), a kill-on-close Job
 Object, child output in `<data>\engine.log` (emptied past 1 MB). Flash attention + q8_0 KV cache first;
 if the log says FA is unsupported it retries with FA off + f16 and remembers that per GPU set in
-`<data>\engine.json`. Up to 3 starts, each waiting ≤ 60 s for `/health`.
+`<data>\engine.json`. Up to 3 starts, each waiting ≤ 60 s for `/health`. A request with a smaller
+`num_ctx` than the running server reuses it; a larger one restarts it. A `mmproj-<model file>` next to a
+model is passed as `--mmproj`.
 
 ## Static UI (everything else)
 

@@ -1,0 +1,25 @@
+# Weekly read-only check that every pinned model in src/engine/catalog.rs (size + SHA-256 at
+# its pinned Hugging Face revision) still matches the HF LFS metadata. Anonymous GETs only.
+name: Model catalog check
+
+on:
+  schedule:
+    - cron: '41 3 * * 1' # Mondays 03:41 UTC
+  pull_request:
+    branches: [main]
+    paths: ['src/engine/catalog.rs', 'tools/check_catalog.py']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    name: catalog matches Hugging Face
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I tools/check_catalog.py
