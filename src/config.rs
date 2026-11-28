@@ -112,6 +112,10 @@ pub struct Settings {
     /// an existing user already had; any save stores `language` and clears it.
     #[serde(skip)]
     pub language_unsaved: bool,
+    /// Not stored: true while settings.json holds no `engine` (nothing chosen
+    /// yet; see [`Settings::without_bundled_engine`]).
+    #[serde(skip)]
+    pub engine_unsaved: bool,
 }
 
 /// Default system prompts per UI language. A prompt still equal to one of these
@@ -139,6 +143,7 @@ impl Default for Settings {
             kiwi_tools: false,
             instafind_path: String::new(),
             language_unsaved: false,
+            engine_unsaved: false,
         }
     }
 }
@@ -196,6 +201,7 @@ impl Settings {
         Self {
             language: language.into(),
             language_unsaved: true,
+            engine_unsaved: true,
             ..Self::default()
         }
         .sanitized()
@@ -236,12 +242,14 @@ impl Settings {
         };
         let language_unsaved = !obj.contains_key("language");
         // Before 3.0 every model came from Ollama: keep such users on it.
-        let ollama_user = !obj.contains_key("engine")
+        let obj_has_engine = obj.contains_key("engine");
+        let ollama_user = !obj_has_engine
             && obj
                 .get("default_model")
                 .is_some_and(|m| m.as_str().is_some_and(|s| !s.is_empty()));
         let (mut settings, dropped) = defaults.merged_lenient(obj);
         settings.language_unsaved = language_unsaved;
+        settings.engine_unsaved = !obj_has_engine;
         if ollama_user {
             settings.engine = "ollama".into();
         }
@@ -289,6 +297,16 @@ impl Settings {
             obj.extend(patch);
         }
         Ok(serde_json::from_value(base)?)
+    }
+
+    /// The portable exe updated in place from 2.x (or copied alone) has no
+    /// `engine\` folder: while no backend was ever chosen, use Ollama then
+    /// instead of a bundled engine that cannot start. Not saved by itself.
+    pub fn without_bundled_engine(mut self, engine_present: bool) -> Self {
+        if self.engine_unsaved && !engine_present {
+            self.engine = "ollama".into();
+        }
+        self
     }
 
     /// `ollama_url` (empty = default) must be an absolute http(s) URL with a host.
@@ -474,6 +492,29 @@ mod language_tests {
         assert_eq!(Settings::load(&file).engine, "llama");
         std::fs::write(&file, br#"{"default_model":"m.gguf","engine":"llama"}"#).unwrap();
         assert_eq!(Settings::load(&file).engine, "llama");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_bundled_engine_means_ollama_until_chosen() {
+        let dir = std::env::temp_dir().join(format!("lac-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        // First run of a lone exe, and a 2.x file without a chosen model.
+        let fresh = Settings::load_with(&file, Settings::first_run_in("ar"));
+        assert_eq!(fresh.clone().without_bundled_engine(false).engine, "ollama");
+        assert_eq!(fresh.without_bundled_engine(true).engine, "llama");
+        std::fs::write(&file, br#"{"language":"ar","default_model":null}"#).unwrap();
+        let old = Settings::load(&file);
+        assert_eq!(old.clone().without_bundled_engine(false).engine, "ollama");
+        assert_eq!(old.without_bundled_engine(true).engine, "llama");
+        // A stored choice is kept, engine or not.
+        std::fs::write(&file, br#"{"language":"ar","engine":"llama"}"#).unwrap();
+        let chosen = Settings::load(&file);
+        assert_eq!(chosen.without_bundled_engine(false).engine, "llama");
+        // Any save stores the engine, so the flag does not survive a merge.
+        let m = Settings::load(&file).merged(serde_json::json!({})).unwrap();
+        assert!(!m.engine_unsaved);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

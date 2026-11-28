@@ -67,13 +67,12 @@ impl AppState {
 /// Run the server on `port` (0 = any free port); the bound port is sent on `port_tx`.
 pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow::Result<()> {
     let ollama = Ollama::new();
-    let settings = Arc::new(RwLock::new(Settings::load(&paths.settings_file)));
+    let llama_cfg = LlamaConfig::for_app(&paths);
+    let settings = Settings::load(&paths.settings_file)
+        .without_bundled_engine(llama_cfg.server_exe().is_file());
+    let settings = Arc::new(RwLock::new(settings));
     let engines = Engines {
-        llama: LlamaEngine::new(
-            LlamaConfig::for_app(&paths),
-            settings.clone(),
-            ollama.http().clone(),
-        ),
+        llama: LlamaEngine::new(llama_cfg, settings.clone(), ollama.http().clone()),
         ollama: OllamaEngine::new(ollama.clone(), settings.clone()),
     };
     let state = AppState {
