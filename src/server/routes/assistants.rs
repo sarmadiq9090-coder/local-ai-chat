@@ -26,8 +26,9 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::assistants::{
-    AssistantPatch, AssistantStore, DocInput, ModelMissing, NewAssistant, NoText, NotFound,
-    Progress, ReindexRequired, TooLarge, check_doc_text_size, deep, digest, extract, templates,
+    AssistantPatch, AssistantStore, Backend, DocInput, ModelMissing, NewAssistant, NoText,
+    NotFound, Progress, ReindexRequired, TooLarge, check_doc_text_size, deep, digest, extract,
+    templates,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::server::AppState;
@@ -294,7 +295,7 @@ fn digest_model(
 /// Returns the error text when it failed (the document stays indexed).
 async fn digest_one(
     s: &AppState,
-    url: &str,
+    be: &Backend,
     id: &str,
     doc_id: &str,
     ui_model: Option<String>,
@@ -320,7 +321,7 @@ async fn digest_one(
     let res = s
         .assistants
         .digest_documents(
-            url,
+            be,
             id,
             Some(doc_id),
             true,
@@ -418,8 +419,8 @@ async fn add_docs(
         inputs.push((note.name, DocInput::Note(note.text)));
     }
 
-    let url = s.ollama_url().await;
-    if let Some(model) = s.assistants.missing_embed_model(&url, &id).await {
+    let be = s.assistant_backend().await;
+    if let Some(model) = s.assistants.missing_embed_model(&be, &id).await {
         return Ok(missing_model_json(&model));
     }
     let (tx, resp) = ndjson_channel();
@@ -439,7 +440,7 @@ async fn add_docs(
             let pfile = file.clone();
             let res = s
                 .assistants
-                .add_document(&url, &id, &name, input, move |p| {
+                .add_document(&be, &id, &name, input, move |p| {
                     let _ = ptx.send(file_progress_line(&p, &pfile));
                 })
                 .await;
@@ -450,7 +451,7 @@ async fn add_docs(
                     let deep_on = s.assistants.get(&id).ok().flatten().is_some_and(|a| a.deep);
                     if deep_on && !tx.is_closed() {
                         let err =
-                            digest_one(&s, &url, &id, &doc.id, uq.model.clone(), &tx, &file).await;
+                            digest_one(&s, &be, &id, &doc.id, uq.model.clone(), &tx, &file).await;
                         let fresh = s
                             .assistants
                             .get(&id)
@@ -480,8 +481,8 @@ async fn reindex(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult
     if s.assistants.get(&id)?.is_none() {
         return Err(ApiError::not_found("assistant not found"));
     }
-    let url = s.ollama_url().await;
-    if let Some(model) = s.assistants.missing_embed_model(&url, &id).await {
+    let be = s.assistant_backend().await;
+    if let Some(model) = s.assistants.missing_embed_model(&be, &id).await {
         return Ok(missing_model_json(&model));
     }
     let (tx, resp) = ndjson_channel();
@@ -489,7 +490,7 @@ async fn reindex(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult
         let ptx = tx.clone();
         let res = s
             .assistants
-            .reindex(&url, &id, move |p| {
+            .reindex(&be, &id, move |p| {
                 let _ = ptx.send(progress_line(&p));
             })
             .await;
@@ -514,8 +515,8 @@ async fn search(
     Json(body): Json<SearchBody>,
 ) -> ApiResult<Response> {
     check_id(&id)?;
-    let url = s.ollama_url().await;
-    match s.assistants.search(&url, &id, &body.query, body.k).await {
+    let be = s.assistant_backend().await;
+    match s.assistants.search(&be, &id, &body.query, body.k).await {
         Ok(results) => Ok(Json(json!({ "results": results })).into_response()),
         Err(e) => match typed_error_response(&e) {
             Some(r) => Ok(r),
@@ -540,9 +541,9 @@ async fn context(
     Json(body): Json<deep::ContextRequest>,
 ) -> ApiResult<Response> {
     check_id(&id)?;
-    let url = s.ollama_url().await;
+    let be = s.assistant_backend().await;
     let app = app_defaults(&s).await;
-    match s.assistants.context(&url, &id, body, &app).await {
+    match s.assistants.context(&be, &id, body, &app).await {
         Ok(r) => Ok(Json(serde_json::to_value(r)?).into_response()),
         Err(e) => match typed_error_response(&e) {
             Some(r) => Ok(r),
@@ -586,8 +587,8 @@ async fn make_digests(
             "no chat model: choose a model for the assistant first",
         ));
     };
-    let url = s.ollama_url().await;
-    if let Some(m) = s.assistants.missing_embed_model(&url, &id).await {
+    let be = s.assistant_backend().await;
+    if let Some(m) = s.assistants.missing_embed_model(&be, &id).await {
         return Ok(missing_model_json(&m));
     }
     let num_ctx = digest::digest_num_ctx(&a, &app);
@@ -607,7 +608,7 @@ async fn make_digests(
         let res =
             s.assistants
                 .digest_documents(
-                    &url,
+                    &be,
                     &id,
                     body.doc_id.as_deref(),
                     body.force,
@@ -679,10 +680,10 @@ async fn put_digest(
 ) -> ApiResult<Response> {
     check_id(&id)?;
     check_id(&doc_id)?;
-    let url = s.ollama_url().await;
+    let be = s.assistant_backend().await;
     match s
         .assistants
-        .save_digest(&url, &id, &doc_id, &body.text)
+        .save_digest(&be, &id, &doc_id, &body.text)
         .await
     {
         Ok(doc) => Ok(Json(json!({ "doc": doc })).into_response()),

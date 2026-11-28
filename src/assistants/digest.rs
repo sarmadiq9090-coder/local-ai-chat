@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::bail;
 
 use super::types::{Assistant, DigestMeta, Index, IndexedChunk, Progress};
-use super::{AssistantStore, NotFound, chunk, deep, index, llm, now_ms};
+use super::{AssistantStore, Backend, NotFound, chunk, deep, index, llm, now_ms};
 use crate::config::write_atomic;
 
 /// Characters of document text per map step.
@@ -270,7 +270,7 @@ impl AssistantStore {
     /// Map-reduce the document text into a digest with the chat model.
     async fn generate_digest(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         doc_name: &str,
         text: &str,
         job: &DigestJob<'_>,
@@ -315,7 +315,7 @@ impl AssistantStore {
                 temperature: 0.2,
                 timeout: CALL_TIMEOUT,
             };
-            llm::chat(&self.inner.http, ollama_url, &req, job.cancelled).await
+            llm::chat(be, &req, job.cancelled).await
         };
         let mut parts = Vec::with_capacity(wins.len());
         let n = wins.len();
@@ -380,7 +380,7 @@ impl AssistantStore {
     /// (embedded now); `None` just removes them. Returns the chunk count.
     async fn store_digest_chunks(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         a: &Assistant,
         doc_id: &str,
         doc_name: &str,
@@ -393,8 +393,7 @@ impl AssistantStore {
         let vecs = if pieces.is_empty() {
             Vec::new()
         } else {
-            super::embed::embed_batched(&self.inner.http, ollama_url, &a.embed_model, &pieces)
-                .await?
+            super::embed::embed_batched(be, &a.embed_model, &pieces).await?
         };
         if let Some(v) = vecs.first()
             && idx.dim != 0
@@ -450,7 +449,7 @@ impl AssistantStore {
     /// `DigestMeta` (status `"failed"`) and also returned.
     pub(super) async fn digest_locked(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         a: &mut Assistant,
         doc_id: &str,
         job: &DigestJob<'_>,
@@ -465,8 +464,7 @@ impl AssistantStore {
             // Too short: the text is its own digest. Drop any earlier digest.
             if self.digest_text(&a.id, doc_id)?.is_some() || a.docs[pos].digest.is_some() {
                 self.remove_digest_file(&a.id, doc_id);
-                self.store_digest_chunks(ollama_url, a, doc_id, &name, None)
-                    .await?;
+                self.store_digest_chunks(be, a, doc_id, &name, None).await?;
             }
             let meta = DigestMeta {
                 status: STATUS_SHORT.into(),
@@ -482,7 +480,7 @@ impl AssistantStore {
         let started = Instant::now();
         let result = async {
             let digest = self
-                .generate_digest(ollama_url, &name, &text, job, progress)
+                .generate_digest(be, &name, &text, job, progress)
                 .await?;
             if (job.cancelled)() {
                 return Err(llm::Cancelled.into());
@@ -494,7 +492,7 @@ impl AssistantStore {
             });
             write_atomic(&self.digest_file(&a.id, doc_id), digest.as_bytes())?;
             let n = self
-                .store_digest_chunks(ollama_url, a, doc_id, &name, Some(&digest))
+                .store_digest_chunks(be, a, doc_id, &name, Some(&digest))
                 .await?;
             anyhow::Ok((digest, n))
         }
@@ -547,7 +545,7 @@ impl AssistantStore {
     #[allow(clippy::too_many_arguments)]
     pub async fn digest_documents(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         id: &str,
         doc_id: Option<&str>,
         force: bool,
@@ -579,7 +577,7 @@ impl AssistantStore {
                 break;
             }
             let r = self
-                .digest_locked(ollama_url, &mut a, &did, job, &mut progress)
+                .digest_locked(be, &mut a, &did, job, &mut progress)
                 .await;
             on_doc(&did, &name, r);
         }
@@ -589,7 +587,7 @@ impl AssistantStore {
     /// Save a digest edited by the user and re-embed its chunks.
     pub async fn save_digest(
         &self,
-        ollama_url: &str,
+        be: &Backend,
         id: &str,
         doc_id: &str,
         text: &str,
@@ -604,13 +602,13 @@ impl AssistantStore {
         let text = text.trim();
         if text.is_empty() {
             self.remove_digest_file(id, doc_id);
-            self.store_digest_chunks(ollama_url, &a, doc_id, &name, None)
+            self.store_digest_chunks(be, &a, doc_id, &name, None)
                 .await?;
             a.docs[pos].digest = None;
         } else {
             super::check_doc_text_size(&name, text.len())?;
             let n = self
-                .store_digest_chunks(ollama_url, &a, doc_id, &name, Some(text))
+                .store_digest_chunks(be, &a, doc_id, &name, Some(text))
                 .await?;
             write_atomic(&self.digest_file(id, doc_id), text.as_bytes())?;
             let prev = a.docs[pos].digest.clone().unwrap_or_default();

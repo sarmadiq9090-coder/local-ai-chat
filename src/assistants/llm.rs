@@ -1,15 +1,19 @@
-//! Minimal Ollama chat client for the assistants' background work (document
-//! digests, query rewriting): `POST {ollama_url}/api/chat`, streamed so a
-//! cancel (or a closed client) can stop generation between tokens.
+//! Minimal chat client for the assistants' background work (document digests,
+//! query rewriting) over the [`Engine`](crate::engine::Engine) trait (bundled
+//! llama-server or Ollama), streamed so a cancel (or a closed client) can stop
+//! generation between tokens.
 //!
 //! Thinking is always off here (`think: false`, accepted by every model) and
 //! any `<think>…</think>` block a model still emits is removed.
 
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 use futures_util::StreamExt;
-use serde_json::{Value, json};
+use serde_json::json;
+
+use super::embed::Backend;
+use crate::engine::ChatEvent;
 
 /// The chat model isn't installed in Ollama.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,12 +52,25 @@ pub struct ChatRequest<'a> {
     pub timeout: Duration,
 }
 
+/// How often `cancelled()` is polled while waiting for the next token.
+const CANCEL_POLL: Duration = Duration::from_millis(300);
+
 /// Run `req` and return the reply text (trimmed, without `<think>` blocks).
-/// `cancelled()` is polled between streamed tokens; when it turns true the
-/// request is dropped (Ollama stops generating) and `Err(Cancelled)` returned.
+/// `cancelled()` is polled while streaming; when it turns true the stream is
+/// dropped (the engine stops generating) and `Err(Cancelled)` returned.
 pub async fn chat(
-    http: &reqwest::Client,
-    base_url: &str,
+    be: &Backend,
+    req: &ChatRequest<'_>,
+    cancelled: &(dyn Fn() -> bool + Send + Sync),
+) -> anyhow::Result<String> {
+    match tokio::time::timeout(req.timeout, run(be, req, cancelled)).await {
+        Ok(r) => r,
+        Err(_) => bail!("chat timed out after {} s", req.timeout.as_secs()),
+    }
+}
+
+async fn run(
+    be: &Backend,
     req: &ChatRequest<'_>,
     cancelled: &(dyn Fn() -> bool + Send + Sync),
 ) -> anyhow::Result<String> {
@@ -62,76 +79,53 @@ pub async fn chat(
         messages.push(json!({ "role": "system", "content": req.system }));
     }
     messages.push(json!({ "role": "user", "content": req.user }));
-    let body = json!({
-        "model": req.model,
-        "messages": messages,
-        "stream": true,
-        "think": false,
-        "options": {
-            "temperature": req.temperature,
-            "num_ctx": req.num_ctx,
-            "num_predict": req.num_predict,
-        },
-    });
-    let resp = http
-        .post(format!("{}/api/chat", base_url.trim_end_matches('/')))
-        .json(&body)
-        .timeout(req.timeout)
-        .send()
-        .await
-        .with_context(|| format!("Ollama is not reachable at {base_url}"))?;
-    let status = resp.status();
-    if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
-        let msg = serde_json::from_str::<Value>(&text)
-            .ok()
-            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
-            .unwrap_or(text);
-        if status == reqwest::StatusCode::NOT_FOUND || msg.contains("not found") {
-            return Err(ChatModelMissing(req.model.to_string()).into());
-        }
-        bail!("chat failed ({status}): {msg}");
-    }
+    let call = crate::engine::ChatRequest {
+        model: req.model.to_string(),
+        messages,
+        temperature: Some(req.temperature),
+        max_tokens: u32::try_from(req.num_predict).ok().filter(|&n| n > 0),
+        num_ctx: Some(req.num_ctx),
+        tools: None,
+        think: Some(false),
+    };
+    let mut stream =
+        be.0.chat_stream(call)
+            .await
+            .map_err(|e| missing_or(e, req.model))?;
     let mut out = String::new();
-    let mut buf: Vec<u8> = Vec::new();
-    let mut stream = resp.bytes_stream();
-    while let Some(bytes) = stream.next().await {
+    loop {
+        let ev = tokio::select! {
+            ev = stream.next() => ev,
+            _ = tokio::time::sleep(CANCEL_POLL) => {
+                if cancelled() {
+                    return Err(Cancelled.into());
+                }
+                continue;
+            }
+        };
         if cancelled() {
             return Err(Cancelled.into());
         }
-        buf.extend_from_slice(&bytes.context("chat stream interrupted")?);
-        while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = buf.drain(..=pos).collect();
-            if take_line(&line, &mut out)? == Some(true) {
-                return Ok(clean_reply(&out));
-            }
+        match ev {
+            Some(ev) => match ev.map_err(|e| missing_or(e, req.model))? {
+                ChatEvent::Content { text } => out.push_str(&text),
+                ChatEvent::Done { .. } => break,
+                _ => {}
+            },
+            None => break,
         }
-    }
-    if !buf.is_empty() {
-        take_line(&buf, &mut out)?;
-    }
-    if cancelled() {
-        return Err(Cancelled.into());
     }
     Ok(clean_reply(&out))
 }
 
-/// Parse one NDJSON line; appends content and returns `Some(done)`.
-fn take_line(line: &[u8], out: &mut String) -> anyhow::Result<Option<bool>> {
-    let line = std::str::from_utf8(line).unwrap_or_default().trim();
-    if line.is_empty() {
-        return Ok(None);
+/// A "model not found" engine error becomes [`ChatModelMissing`].
+fn missing_or(e: anyhow::Error, model: &str) -> anyhow::Error {
+    let m = format!("{e:#}").to_lowercase();
+    if m.contains("model") && m.contains("not found") && !m.contains("engine not found") {
+        ChatModelMissing(model.to_string()).into()
+    } else {
+        e
     }
-    let v: Value = serde_json::from_str(line).context("invalid chat stream line")?;
-    if let Some(e) = v.get("error").and_then(Value::as_str) {
-        bail!("chat failed: {e}");
-    }
-    if let Some(c) = v.pointer("/message/content").and_then(Value::as_str) {
-        out.push_str(c);
-    }
-    Ok(Some(
-        v.get("done").and_then(Value::as_bool).unwrap_or(false),
-    ))
 }
 
 /// Remove `<think>…</think>` blocks (an unterminated one up to the end) and
@@ -163,21 +157,5 @@ mod tests {
         assert_eq!(clean_reply("A <think>x</think>B"), "A B");
         assert_eq!(clean_reply("Answer<think>unfinished"), "Answer");
         assert_eq!(clean_reply("  plain  "), "plain");
-    }
-
-    #[test]
-    fn stream_lines_accumulate() {
-        let mut out = String::new();
-        assert_eq!(
-            take_line(br#"{"message":{"content":"Hel"},"done":false}"#, &mut out).unwrap(),
-            Some(false)
-        );
-        assert_eq!(
-            take_line(br#"{"message":{"content":"lo"},"done":true}"#, &mut out).unwrap(),
-            Some(true)
-        );
-        assert_eq!(out, "Hello");
-        assert!(take_line(br#"{"error":"boom"}"#, &mut out).is_err());
-        assert_eq!(take_line(b"  ", &mut out).unwrap(), None);
     }
 }

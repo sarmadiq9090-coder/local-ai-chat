@@ -1,19 +1,30 @@
-//! Ollama embeddings client: `POST {ollama_url}/api/embed`.
+//! Embeddings through the [`Engine`] trait (bundled llama-server or Ollama).
 //!
-//! Vectors are normalized to unit length here, so stored vectors can be
-//! compared with a plain dot product. A missing model is reported as a typed
-//! [`ModelMissing`] error (wrapped in `anyhow`) so callers can offer a pull.
+//! The assistant stores a logical model name (`"bge-m3"`); [`resolve_model`]
+//! maps it to what the active backend calls it (an Ollama tag, or a `.gguf`
+//! file name such as `bge-m3-Q8_0.gguf`). Vectors are normalised to unit
+//! length here, so stored vectors compare with a plain dot product. A model
+//! the backend doesn't have is reported as a typed [`ModelMissing`] error
+//! (wrapped in `anyhow`) so callers can offer a download.
 
-use std::time::Duration;
+use std::sync::Arc;
 
-use anyhow::{Context, bail};
-use serde::Deserialize;
-use serde_json::json;
+use crate::engine::{Engine, EngineKind, ModelInfo, catalog};
 
-/// Inputs per `/api/embed` request.
+/// Inputs per embedding request.
 pub const BATCH_SIZE: usize = 32;
 
-/// The embedding model isn't installed in Ollama.
+/// The active backend: the engine assistants embed and chat with.
+#[derive(Clone)]
+pub struct Backend(pub Arc<dyn Engine>);
+
+impl Backend {
+    pub fn kind(&self) -> EngineKind {
+        self.0.kind()
+    }
+}
+
+/// The embedding model isn't installed.
 /// Detect with `err.downcast_ref::<ModelMissing>()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelMissing(pub String);
@@ -26,105 +37,79 @@ impl std::fmt::Display for ModelMissing {
 
 impl std::error::Error for ModelMissing {}
 
-/// Embed `inputs` in one request; returns one unit-length vector per input.
-pub async fn embed(
-    http: &reqwest::Client,
-    base_url: &str,
-    model: &str,
-    inputs: &[String],
-) -> anyhow::Result<Vec<Vec<f32>>> {
-    #[derive(Deserialize)]
-    struct Resp {
-        embeddings: Vec<Vec<f32>>,
+/// The model id the backend uses for the assistant's embedding model `name`.
+/// Ollama: the tag (`"bge-m3"` also matches `"bge-m3:latest"`). Bundled
+/// engine: the file with that exact name, `<name>.gguf`, the catalog file of
+/// the catalog entry `name`, or an embedding model file starting with `name`
+/// (`bge-m3` finds `bge-m3-Q8_0.gguf`).
+pub fn resolve_model(kind: EngineKind, models: &[ModelInfo], name: &str) -> Option<String> {
+    let name = name.trim();
+    let find = |want: &str| {
+        models
+            .iter()
+            .find(|m| m.id.eq_ignore_ascii_case(want))
+            .map(|m| m.id.clone())
+    };
+    match kind {
+        EngineKind::Ollama => find(name).or_else(|| find(&format!("{name}:latest"))),
+        EngineKind::Llama => {
+            let base = name.strip_suffix(".gguf").unwrap_or(name);
+            find(name)
+                .or_else(|| find(&format!("{base}.gguf")))
+                .or_else(|| catalog::by_id(base).and_then(|e| find(e.model.file)))
+                .or_else(|| {
+                    let base = base.to_ascii_lowercase();
+                    models
+                        .iter()
+                        .filter(|m| {
+                            m.capabilities
+                                .as_ref()
+                                .is_some_and(|c| c.iter().any(|x| x == "embedding"))
+                        })
+                        .map(|m| m.id.clone())
+                        .find(|id| id.to_ascii_lowercase().starts_with(&base))
+                })
+        }
     }
+}
+
+/// Whether the backend has the embedding model `name`. `None` if it can't be
+/// asked (Ollama unreachable).
+pub async fn is_installed(be: &Backend, name: &str) -> Option<bool> {
+    let models = be.0.models().await.ok()?;
+    Some(resolve_model(be.kind(), &models, name).is_some())
+}
+
+/// Embed `inputs` in one request; returns one unit-length vector per input.
+pub async fn embed(be: &Backend, model: &str, inputs: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
     if inputs.is_empty() {
         return Ok(Vec::new());
     }
-    let resp = http
-        .post(format!("{}/api/embed", base_url.trim_end_matches('/')))
-        .json(&json!({ "model": model, "input": inputs }))
-        // Generous: the first call loads the model into memory.
-        .timeout(Duration::from_secs(600))
-        .send()
-        .await
-        .with_context(|| format!("Ollama is not reachable at {base_url}"))?;
-
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        let msg = serde_json::from_str::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
-            .unwrap_or(body);
-        if status == reqwest::StatusCode::NOT_FOUND || msg.contains("not found") {
-            return Err(ModelMissing(model.to_string()).into());
-        }
-        bail!("embedding failed ({status}): {msg}");
-    }
-
-    let mut out = resp
-        .json::<Resp>()
-        .await
-        .context("invalid /api/embed response")?
-        .embeddings;
-    if out.len() != inputs.len() {
-        bail!(
-            "embedding returned {} vectors for {} inputs",
-            out.len(),
-            inputs.len()
-        );
-    }
-    let dim = out[0].len();
-    if dim == 0 || out.iter().any(|v| v.len() != dim) {
-        bail!("embedding returned vectors of inconsistent size");
-    }
+    let models = be.0.models().await?;
+    let Some(id) = resolve_model(be.kind(), &models, model) else {
+        return Err(ModelMissing(model.to_string()).into());
+    };
+    let mut out = be.0.embed(&id, inputs.to_vec()).await?;
+    let dim = out.first().map_or(0, Vec::len);
+    anyhow::ensure!(
+        dim > 0 && out.iter().all(|v| v.len() == dim),
+        "embedding returned vectors of inconsistent size"
+    );
     out.iter_mut().for_each(|v| normalize(v));
     Ok(out)
 }
 
 /// [`embed`] in batches of [`BATCH_SIZE`].
 pub async fn embed_batched(
-    http: &reqwest::Client,
-    base_url: &str,
+    be: &Backend,
     model: &str,
     inputs: &[String],
 ) -> anyhow::Result<Vec<Vec<f32>>> {
     let mut out = Vec::with_capacity(inputs.len());
     for batch in inputs.chunks(BATCH_SIZE) {
-        out.extend(embed(http, base_url, model, batch).await?);
+        out.extend(embed(be, model, batch).await?);
     }
     Ok(out)
-}
-
-/// Whether `model` is installed in Ollama (`GET /api/tags`; `"bge-m3"` also
-/// matches `"bge-m3:latest"`). `None` if Ollama can't be asked (unreachable,
-/// unexpected answer).
-pub async fn is_installed(http: &reqwest::Client, base_url: &str, model: &str) -> Option<bool> {
-    #[derive(Deserialize)]
-    struct Tags {
-        models: Vec<Tag>,
-    }
-    #[derive(Deserialize)]
-    struct Tag {
-        name: String,
-    }
-    let tags: Tags = http
-        .get(format!("{}/api/tags", base_url.trim_end_matches('/')))
-        .timeout(Duration::from_secs(5))
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    let latest = format!("{model}:latest");
-    Some(
-        tags.models
-            .iter()
-            .any(|m| m.name == model || m.name == latest),
-    )
 }
 
 /// Scale `v` to unit length (no-op for the zero vector).
@@ -138,6 +123,17 @@ pub fn normalize(v: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ModelSource;
+
+    fn m(id: &str, caps: &[&str]) -> ModelInfo {
+        ModelInfo {
+            id: id.into(),
+            source: ModelSource::User,
+            size: None,
+            capabilities: Some(caps.iter().map(|s| s.to_string()).collect()),
+            path: None,
+        }
+    }
 
     #[test]
     fn normalize_unit_length() {
@@ -156,35 +152,31 @@ mod tests {
         assert!(e.downcast_ref::<ModelMissing>().is_some());
     }
 
-    /// Needs a running Ollama with `bge-m3` pulled:
-    /// `cargo test bge_m3_live -- --ignored --nocapture`
-    /// (set `OLLAMA_URL` to override `http://127.0.0.1:11434`).
-    #[tokio::test]
-    #[ignore]
-    async fn bge_m3_live() {
-        let url = std::env::var("OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-        let http = reqwest::Client::new();
-        let inputs: Vec<String> = [
-            "عاصمة فرنسا هي باريس.",
-            "Paris is the capital of France.",
-            "The recipe needs two eggs and flour.",
-        ]
-        .map(String::from)
-        .to_vec();
-        let vecs = embed(&http, &url, "bge-m3", &inputs).await.expect("embed");
-        assert_eq!(vecs.len(), 3);
-        let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
-        let same = dot(&vecs[0], &vecs[1]);
-        let diff = dot(&vecs[0], &vecs[2]);
-        println!("dim={} ar~en={same:.3} ar~recipe={diff:.3}", vecs[0].len());
-        assert!(
-            same > diff,
-            "cross-lingual match should beat an unrelated sentence"
+    #[test]
+    fn resolves_logical_names_per_backend() {
+        let ollama = [m("bge-m3:latest", &["embedding"]), m("qwen3:8b", &[])];
+        assert_eq!(
+            resolve_model(EngineKind::Ollama, &ollama, "bge-m3").as_deref(),
+            Some("bge-m3:latest")
         );
-
-        let err = embed(&http, &url, "no-such-embed-model-xyz", &inputs[..1])
-            .await
-            .unwrap_err();
-        assert!(err.downcast_ref::<ModelMissing>().is_some(), "{err:#}");
+        assert_eq!(resolve_model(EngineKind::Ollama, &ollama, "nomic"), None);
+        let llama = [
+            m("Qwen3.5-4B-Q4_K_M.gguf", &["completion"]),
+            m("bge-m3-Q8_0.gguf", &["embedding"]),
+        ];
+        for n in ["bge-m3", "bge-m3-Q8_0.gguf", "BGE-M3"] {
+            assert_eq!(
+                resolve_model(EngineKind::Llama, &llama, n).as_deref(),
+                Some("bge-m3-Q8_0.gguf"),
+                "{n}"
+            );
+        }
+        // A chat model is never taken for an embedding model by prefix.
+        assert_eq!(resolve_model(EngineKind::Llama, &llama, "Qwen3.5"), None);
+        let only_f16 = [m("bge-m3.gguf", &["embedding"])];
+        assert_eq!(
+            resolve_model(EngineKind::Llama, &only_f16, "bge-m3").as_deref(),
+            Some("bge-m3.gguf")
+        );
     }
 }

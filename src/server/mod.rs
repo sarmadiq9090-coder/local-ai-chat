@@ -41,6 +41,16 @@ impl AppState {
         self.settings.read().await.ollama_url.clone()
     }
 
+    /// The engine assistants embed and chat with: the `engine` setting
+    /// (bundled llama-server unless it is `"ollama"`).
+    pub async fn assistant_backend(&self) -> crate::assistants::Backend {
+        let kind = match self.settings.read().await.engine.as_str() {
+            "ollama" => crate::engine::EngineKind::Ollama,
+            _ => crate::engine::EngineKind::Llama,
+        };
+        crate::assistants::Backend(self.engines.get(kind))
+    }
+
     /// Hardware summary; the (slow, blocking) probe runs only once.
     pub async fn system_info(&self) -> SystemInfo {
         self.system
@@ -69,7 +79,7 @@ pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow:
     let state = AppState {
         settings,
         store: ConversationStore::new(&paths.conversations_dir),
-        assistants: AssistantStore::new(paths.assistants_dir.clone(), ollama.http().clone()),
+        assistants: AssistantStore::new(paths.assistants_dir.clone()),
         engines,
         ollama,
         system: Arc::new(OnceCell::new()),
