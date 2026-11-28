@@ -243,19 +243,56 @@ pub fn reminders_dir() -> PathBuf {
         .join("Reminders")
 }
 
-/// `dir\<name>.ics`, or `<name>-2.ics`, `-3`… so a file is never overwritten.
-fn free_path(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(format!("{name}.ics"));
-    if !first.exists() {
-        return first;
+/// Writes `dir\<name>.ics`, or `<name>-2.ics`, `-3`… The file is created with
+/// create-new, so two reminders with the same name never overwrite each other,
+/// even when they are written at the same moment.
+pub fn write_new(dir: &Path, name: &str, text: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    for n in 1u32.. {
+        let file = if n == 1 {
+            format!("{name}.ics")
+        } else {
+            format!("{name}-{n}.ics")
+        };
+        let path = dir.join(file);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(text).and_then(|()| f.sync_all()) {
+                    drop(f);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e);
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
     }
-    (2..)
-        .map(|n| dir.join(format!("{name}-{n}.ics")))
-        .find(|p| !p.exists())
-        .expect("some free name")
+    unreachable!("the counter does not run out")
+}
+
+/// An ASCII control character other than tab (newline, NUL, escape, DEL…).
+pub fn has_control_chars(s: &str) -> bool {
+    s.chars().any(|c| c.is_ascii_control() && c != '\u{9}')
 }
 
 pub async fn run(ctx: &Ctx, args: &Value) -> Result<Done, ToolError> {
+    for field in ["title", "when", "repeat"] {
+        if args
+            .get(field)
+            .and_then(Value::as_str)
+            .is_some_and(has_control_chars)
+        {
+            return Err(ToolError::new(
+                "bad_arguments",
+                format!("{field}: control characters are not allowed"),
+            ));
+        }
+    }
     let title = args["title"]
         .as_str()
         .unwrap_or_default()
@@ -283,22 +320,17 @@ pub async fn run(ctx: &Ctx, args: &Value) -> Result<Done, ToolError> {
             ),
         ));
     }
-    let ok = ctx
-        .confirm
-        .ask(json!({
+    super::ask_user(
+        ctx,
+        json!({
             "name": "create_reminder",
             "title": title,
             "when": when.iso(),
             "repeat": repeat,
-        }))
-        .await
-        .unwrap_or(false);
-    if !ok {
-        return Err(ToolError::new(
-            "declined",
-            "the user did not want this reminder",
-        ));
-    }
+        }),
+        "the user did not want this reminder",
+    )
+    .await?;
     let uid = format!("{}@lemon.fastkiwi.app", uuid::Uuid::new_v4());
     let text = ics(&uid, &utc_now(), &title, &when, repeat);
     let dir = ctx.reminders_dir.clone();
@@ -311,9 +343,7 @@ pub async fn run(ctx: &Ctx, args: &Value) -> Result<Done, ToolError> {
     );
     let path = tokio::task::spawn_blocking(move || -> anyhow::Result<PathBuf> {
         std::fs::create_dir_all(&dir)?;
-        let path = free_path(&dir, &name);
-        crate::config::write_atomic(&path, text.as_bytes())?;
-        Ok(path)
+        Ok(write_new(&dir, &name, text.as_bytes())?)
     })
     .await
     .map_err(|e| ToolError::new("write_error", e.to_string()))?

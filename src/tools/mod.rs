@@ -345,6 +345,27 @@ static PICKED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(Ha
 const MAX_CONVERSATIONS: usize = 200;
 const MAX_PATHS: usize = 2000;
 
+/// A network path: UNC (`\\server\...`, also `\\?\UNC\`) or a drive letter that
+/// is a network drive. Checked from the string and the drive type only, so no
+/// connection is started.
+pub fn is_remote(path: &str) -> bool {
+    let p = path.trim();
+    if p.starts_with("\\\\") || p.starts_with("//") {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+        let b = p.as_bytes();
+        if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+            let root = [u16::from(b[0]), u16::from(b':'), u16::from(b'\\'), 0];
+            // SAFETY: `root` is a NUL-terminated wide string.
+            return unsafe { GetDriveTypeW(root.as_ptr()) } == 4; // DRIVE_REMOTE
+        }
+    }
+    false
+}
+
 /// A comparable form of an absolute Windows path, or `None` when the path is
 /// not plain: relative, a device path (`\\?\`, `\\.\`), a stream (`a.txt:x`),
 /// or with a `.`/`..`/empty component. Separators become `\`, case is folded
@@ -437,6 +458,23 @@ pub struct Ctx {
     /// Where `create_reminder` writes (`Documents\Lemon\Reminders`).
     pub reminders_dir: std::path::PathBuf,
     pub now: reminder::LocalTime,
+    /// Set once a file's text is in the model's context in this turn. Rule: after
+    /// that, a call that could be steered by the file's text (`search_files`) needs
+    /// a fresh confirmation card; `read_file` and `create_reminder` always have one.
+    pub tainted: std::sync::atomic::AtomicBool,
+}
+
+/// Shows `card` and waits: `Ok` only when the user allowed it. A refusal is
+/// `declined` (with `declined_msg`); too many open cards is `too_many_cards`.
+pub async fn ask_user(ctx: &Ctx, card: Value, declined_msg: &str) -> Result<(), ToolError> {
+    match ctx.confirm.ask(card).await {
+        Ok(true) => Ok(()),
+        Err(e) if e.downcast_ref::<TooManyCards>().is_some() => Err(ToolError::new(
+            "too_many_cards",
+            format!("{MAX_PENDING} confirmation cards are already open; answer them first"),
+        )),
+        _ => Err(ToolError::new("declined", declined_msg)),
+    }
 }
 
 /// A tool error the UI can explain (`code`) plus the text for the model.
@@ -679,6 +717,21 @@ fn ui_error(call: &Call, tool: Option<Tool>, e: &ToolError) -> Value {
 static PENDING: LazyLock<Mutex<HashMap<String, oneshot::Sender<bool>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// At most this many cards wait for an answer at once, across all turns.
+pub const MAX_PENDING: usize = 4;
+
+/// The error of [`Confirm::ask`] when [`MAX_PENDING`] cards are already open.
+#[derive(Debug)]
+pub struct TooManyCards;
+
+impl std::fmt::Display for TooManyCards {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "too many open confirmation cards")
+    }
+}
+
+impl std::error::Error for TooManyCards {}
+
 /// A card is declined when nobody answers within this time.
 const CONFIRM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
@@ -696,16 +749,30 @@ impl Drop for PendingGuard {
 
 impl Confirm for StreamConfirm {
     fn ask(&self, card: Value) -> BoxFut<'_, bool> {
+        self.ask_for(card, CONFIRM_TIMEOUT)
+    }
+}
+
+impl StreamConfirm {
+    /// [`Confirm::ask`] with a chosen timeout. The card slot is released when
+    /// the answer, the timeout or the client's disconnect ends the wait.
+    pub fn ask_for(&self, card: Value, timeout: std::time::Duration) -> BoxFut<'_, bool> {
         Box::pin(async move {
             let id = uuid::Uuid::new_v4().simple().to_string();
             let (otx, orx) = oneshot::channel();
-            PENDING.lock().unwrap().insert(id.clone(), otx);
+            {
+                let mut pending = PENDING.lock().unwrap();
+                if pending.len() >= MAX_PENDING {
+                    return Err(TooManyCards.into());
+                }
+                pending.insert(id.clone(), otx);
+            }
             let _guard = PendingGuard(id.clone());
             let mut card = card;
             card["type"] = json!("tool_confirm");
             card["confirm_id"] = json!(id);
             send(&self.0, card).await?;
-            Ok(tokio::time::timeout(CONFIRM_TIMEOUT, orx)
+            Ok(tokio::time::timeout(timeout, orx)
                 .await
                 .ok()
                 .and_then(Result::ok)

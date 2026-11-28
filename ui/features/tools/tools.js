@@ -39,12 +39,18 @@ function confirmCard(ev, signal) {
   return new Promise(resolve => {
     let ok = false;
     const isRead = ev.name === "read_file";
+    const isSearch = ev.name === "search_files";
     const yes = el("button", { class: "btn primary", type: "button", onclick: () => { ok = true; m.close(true); } },
-      t(isRead ? "kt_allow" : "kt_create"));
+      t(isRead || isSearch ? "kt_allow" : "kt_create"));
     const no = el("button", { class: "btn", type: "button", onclick: () => m.close(true) }, t("kt_deny"));
     const row = (label, value, ltr) => el("div", { class: "kt-row" },
       el("span", { class: "kt-label" }, label), el("span", { class: "kt-value", dir: ltr ? "ltr" : "auto" }, value));
-    const body = isRead
+    const body = isSearch
+      ? el("div", { class: "kt-card" },
+        el("p", {}, t("kt_card_search")),
+        el("code", { class: "kt-path", dir: "auto" }, ev.query || ""),
+        el("p", { class: "kt-note" }, t("kt_card_search_note")))
+      : isRead
       ? el("div", { class: "kt-card" },
         el("p", {}, t("kt_card_read")),
         el("code", { class: "kt-path", dir: "ltr" }, ev.path || ""),
@@ -55,7 +61,7 @@ function confirmCard(ev, signal) {
         row(t("kt_field_when"), whenText(ev.when)),
         row(t("kt_field_repeat"), t(`kt_repeat_${/^(daily|weekly|monthly|yearly)$/.test(ev.repeat) ? ev.repeat : "none"}`)));
     const m = openModal({
-      title: t(isRead ? "kt_card_read_title" : "kt_card_reminder_title"),
+      title: t(isSearch ? "kt_card_search_title" : isRead ? "kt_card_read_title" : "kt_card_reminder_title"),
       className: "small kt-confirm",
       body,
       actions: [no, yes],
@@ -109,7 +115,7 @@ function stepEl(s) {
       return el("li", { class: "kt-bad" }, t("kt_missing"), " ",
         el("a", { href: STORE_URL, class: "kt-link" }, t("kt_if_store")));
     }
-    const key = s.code === "declined" ? "kt_declined" : s.code === "not_allowed" ? "kt_not_allowed" : "kt_failed";
+    const key = s.code === "declined" ? "kt_declined" : s.code === "not_allowed" ? "kt_not_allowed" : s.code === "too_many_cards" ? "kt_too_many_cards" : "kt_failed";
     return el("li", { class: "kt-bad", dir: "auto" }, t(key, { name, error: s.message || s.code || "" }));
   }
   switch (s.name) {

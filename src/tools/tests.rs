@@ -219,6 +219,10 @@ fn only_found_or_picked_paths_may_be_read() {
     assert!(may_read(&other, &picked));
 }
 
+fn precheck(conv: &str, path: &str) -> Result<readfile::Opened, ToolError> {
+    readfile::open_checked(conv, path)
+}
+
 #[test]
 fn read_precheck_refuses_before_any_card() {
     let dir = temp_dir();
@@ -228,23 +232,12 @@ fn read_precheck_refuses_before_any_card() {
     std::fs::write(&exe, b"MZ").unwrap();
     let conv = format!("conv-{}", uuid::Uuid::new_v4());
     let (big, exe) = (big.to_string_lossy(), exe.to_string_lossy());
-    assert_eq!(
-        readfile::precheck(&conv, &big).unwrap_err().code,
-        "not_allowed"
-    );
+    assert_eq!(precheck(&conv, &big).unwrap_err().code, "not_allowed");
     remember_found(&conv, [big.as_ref(), exe.as_ref(), dir.to_str().unwrap()]);
+    assert_eq!(precheck(&conv, &big).unwrap_err().code, "too_large");
+    assert_eq!(precheck(&conv, &exe).unwrap_err().code, "unsupported");
     assert_eq!(
-        readfile::precheck(&conv, &big).unwrap_err().code,
-        "too_large"
-    );
-    assert_eq!(
-        readfile::precheck(&conv, &exe).unwrap_err().code,
-        "unsupported"
-    );
-    assert_eq!(
-        readfile::precheck(&conv, dir.to_str().unwrap())
-            .unwrap_err()
-            .code,
+        precheck(&conv, dir.to_str().unwrap()).unwrap_err().code,
         "read_error"
     );
     assert_eq!(readfile::cap("أبجد", 2), ("أب", true));
@@ -424,7 +417,10 @@ impl Confirm for Cards {
 fn temp_dir() -> PathBuf {
     let d = std::env::temp_dir().join(format!("lemon-tools-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&d).unwrap();
-    d
+    // The real path (no 8.3 names, no `\\?\`): `read_file` refuses a path that differs from it.
+    let real = std::fs::canonicalize(&d).unwrap();
+    let real = real.to_string_lossy();
+    PathBuf::from(real.strip_prefix(r"\\?\").unwrap_or(&real).to_string())
 }
 
 fn hit(path: &std::path::Path) -> Hit {
@@ -458,6 +454,7 @@ fn ctx(hits: Vec<Hit>, answer: bool, dir: PathBuf) -> (Ctx, Arc<Cards>) {
             confirm: cards.clone(),
             reminders_dir: dir,
             now: NOW,
+            tainted: Default::default(),
         },
         cards,
     )
@@ -1177,4 +1174,315 @@ async fn e2e_search_read_summarise_and_injection() {
     );
     assert!(!tmp.join("Reminders").exists(), "no reminder was created");
     engine.unload().await.unwrap();
+}
+
+// ---------- review fixes (S2/S3/S4) ----------
+
+/// Answers yes, but first runs `before` (a swap of the file under the card).
+struct Hook {
+    before: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Confirm for Hook {
+    fn ask(&self, _card: Value) -> BoxFut<'_, bool> {
+        (self.before)();
+        Box::pin(async { Ok(true) })
+    }
+}
+
+fn ctx_with(confirm: Arc<dyn Confirm>, dir: PathBuf) -> Ctx {
+    Ctx {
+        conversation_id: format!("conv-{}", uuid::Uuid::new_v4()),
+        search: Arc::new(Fixed(Vec::new())),
+        confirm,
+        reminders_dir: dir,
+        now: NOW,
+        tainted: Default::default(),
+    }
+}
+
+#[tokio::test]
+async fn read_uses_the_file_opened_before_the_card() {
+    let dir = temp_dir();
+    let file = dir.join("note.txt");
+    std::fs::write(&file, "ORIGINAL text").unwrap();
+    let (f2, old) = (file.clone(), dir.join("note.old"));
+    let hook = Arc::new(Hook {
+        before: Box::new(move || {
+            // The user is looking at the card: someone swaps the file at the same path.
+            std::fs::rename(&f2, &old).unwrap();
+            std::fs::write(&f2, "SWAPPED text").unwrap();
+        }),
+    });
+    let ctx = ctx_with(hook, dir);
+    remember_found(&ctx.conversation_id, [file.to_str().unwrap()]);
+    let done = readfile::run(&ctx, &json!({"path": file.to_str().unwrap()}))
+        .await
+        .unwrap();
+    assert!(done.content.contains("ORIGINAL") && !done.content.contains("SWAPPED"));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_junction_to_another_folder_is_refused() {
+    let dir = temp_dir();
+    let (real, link) = (dir.join("real"), dir.join("link"));
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::write(real.join("secret.txt"), "x").unwrap();
+    let ok = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&link)
+        .arg(&real)
+        .output()
+        .unwrap()
+        .status
+        .success();
+    assert!(ok, "mklink /J failed");
+    let conv = format!("conv-{}", uuid::Uuid::new_v4());
+    let via_link = link.join("secret.txt");
+    remember_found(&conv, [via_link.to_str().unwrap()]);
+    assert_eq!(
+        readfile::open_checked(&conv, via_link.to_str().unwrap())
+            .unwrap_err()
+            .code,
+        "redirected"
+    );
+    // The same file by its real path is fine and has a stable identity.
+    let direct = real.join("secret.txt");
+    remember_found(&conv, [direct.to_str().unwrap()]);
+    let a = readfile::open_checked(&conv, direct.to_str().unwrap()).unwrap();
+    let b = readfile::open_checked(&conv, direct.to_str().unwrap()).unwrap();
+    assert_eq!(a.id, b.id);
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", "rmdir"])
+        .arg(&link)
+        .output();
+}
+
+#[test]
+fn network_paths_are_refused_before_any_file_call() {
+    assert!(is_remote(r"\\nas\share\a.txt"));
+    assert!(is_remote("//nas/share/a.txt"));
+    assert!(is_remote(r"\\?\UNC\nas\share\a.txt"));
+    assert!(!is_remote(r"C:\Docs\a.txt"));
+    let conv = format!("conv-{}", uuid::Uuid::new_v4());
+    let unc = r"\\nas.invalid\share\a.txt";
+    remember_found(&conv, [unc]);
+    assert!(may_read(&conv, unc), "allowed by the list, still refused");
+    assert_eq!(
+        readfile::open_checked(&conv, unc).unwrap_err().code,
+        "remote_path"
+    );
+}
+
+#[test]
+fn reads_are_capped_at_the_limit_plus_one() {
+    let dir = temp_dir();
+    let f = dir.join("big.bin");
+    std::fs::write(&f, vec![b'a'; 5000]).unwrap();
+    let got = readfile::read_capped(std::fs::File::open(&f).unwrap(), 101).unwrap();
+    assert_eq!(got.len(), 101);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn cli_output_is_capped_and_the_child_killed() {
+    let mut cmd = tokio::process::Command::new("cmd");
+    cmd.args([
+        "/C",
+        "for /L %i in (1,1,3000000) do @echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    ]);
+    let started = std::time::Instant::now();
+    let e = instafind::collect(cmd, 64 * 1024, 1024, std::time::Duration::from_secs(20))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("too much output"), "{e}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+    let mut ok = tokio::process::Command::new("cmd");
+    ok.args(["/C", "echo hi"]);
+    let (code, out, _) = instafind::collect(ok, 1024, 1024, std::time::Duration::from_secs(20))
+        .await
+        .unwrap();
+    assert_eq!(
+        (code, String::from_utf8_lossy(&out).trim()),
+        (Some(0), "hi")
+    );
+}
+
+#[test]
+fn hits_are_truncated_and_bad_fields_dropped() {
+    let mk = |path: String, name: &str| Hit {
+        path,
+        name: name.into(),
+        size: None,
+        modified: "m".repeat(500),
+        is_dir: false,
+    };
+    let mut hits: Vec<Hit> = (0..30).map(|i| mk(format!(r"C:\a\{i}.txt"), "n")).collect();
+    hits.insert(0, mk("C:\\a\\x\ny.txt".into(), "n"));
+    hits.insert(0, mk(format!("C:\\{}", "p".repeat(5000)), "n"));
+    hits.insert(0, mk(r"C:\ok.txt".into(), &"N".repeat(1000)));
+    let out = instafind::sanitize_hits(hits, 5);
+    assert_eq!(out.len(), 5);
+    assert_eq!(out[0].path, r"C:\ok.txt");
+    assert_eq!(out[0].name.chars().count(), 260);
+    assert!(out.iter().all(|h| h.modified.len() == 64));
+    assert!(
+        out.iter()
+            .all(|h| !h.path.contains('\n') && h.path.len() < 100)
+    );
+}
+
+#[test]
+fn picked_exe_must_be_absolute_local_and_existing() {
+    let dir = std::path::Path::new("target").join(format!("lemon-pick-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("bahth.exe"), b"MZ").unwrap();
+    let rel = dir.join("bahth.exe");
+    assert!(rel.is_file());
+    assert_eq!(
+        instafind::picked_exe(rel.to_str().unwrap()),
+        None,
+        "relative"
+    );
+    let abs = std::fs::canonicalize(&rel).unwrap();
+    let abs = abs.to_string_lossy();
+    let abs = abs.strip_prefix(r"\\?\").unwrap_or(&abs).to_string();
+    assert_eq!(
+        instafind::picked_exe(&abs),
+        Some(PathBuf::from(&abs)),
+        "absolute local file"
+    );
+    assert_eq!(instafind::picked_exe(r"\\nas\share\bahth.exe"), None, "UNC");
+    assert_eq!(
+        instafind::picked_exe(r"C:\no\such\bahth.exe"),
+        None,
+        "missing"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn same_named_reminders_never_overwrite_each_other() {
+    let dir = temp_dir();
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    let handles: Vec<_> = (0..8)
+        .map(|i| {
+            let (dir, b) = (dir.clone(), barrier.clone());
+            std::thread::spawn(move || {
+                b.wait();
+                reminder::write_new(&dir, "2026-12-01-x", format!("n{i}").as_bytes()).unwrap()
+            })
+        })
+        .collect();
+    let paths: std::collections::HashSet<PathBuf> =
+        handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(paths.len(), 8);
+    let mut bodies: Vec<String> = paths
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect();
+    bodies.sort();
+    assert_eq!(bodies, (0..8).map(|i| format!("n{i}")).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn control_characters_in_a_reminder_are_refused_before_the_card() {
+    for bad in ["a\nb", "a\u{0}b", "\u{7f}", "x\r"] {
+        let args = json!({"title": bad, "when": "2026-12-01T16:30"});
+        let engine = Script::new(vec![calls(&[("create_reminder", args)]), say("-")]);
+        let (ctx, cards) = ctx(Vec::new(), true, temp_dir());
+        let evs = run(engine, &ctx, "x").await;
+        assert_eq!(
+            of_type(&evs, "tool_result")[0]["code"],
+            "bad_arguments",
+            "{bad:?}"
+        );
+        assert!(cards.seen.lock().unwrap().is_empty());
+    }
+    assert!(!reminder::has_control_chars("a\tb"));
+}
+
+#[tokio::test]
+async fn open_cards_are_bounded_and_released() {
+    let (tx, mut rx) = mpsc::channel::<Value>(64);
+    let sc = Arc::new(StreamConfirm(tx));
+    let long = std::time::Duration::from_secs(60);
+    // A timeout frees its slot.
+    let r = sc
+        .ask_for(json!({"name": "t"}), std::time::Duration::from_millis(30))
+        .await
+        .unwrap();
+    assert!(!r);
+    rx.recv().await.unwrap();
+    assert_eq!(PENDING.lock().unwrap().len(), 0);
+    let mut tasks = Vec::new();
+    for _ in 0..MAX_PENDING {
+        let c = sc.clone();
+        tasks.push(tokio::spawn(async move {
+            c.ask_for(json!({"name": "t"}), long).await
+        }));
+        rx.recv().await.unwrap(); // the card was sent, so its slot is taken
+    }
+    let err = sc.ask_for(json!({"name": "t"}), long).await.unwrap_err();
+    assert!(err.downcast_ref::<TooManyCards>().is_some());
+    let ctx = ctx_with(sc.clone(), temp_dir());
+    let e = ask_user(&ctx, json!({"name": "t"}), "no")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "too_many_cards");
+    // A disconnected turn (its future dropped) releases its slot.
+    tasks.pop().unwrap().abort();
+    for _ in 0..100 {
+        if PENDING.lock().unwrap().len() < MAX_PENDING {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let c = sc.clone();
+    let again = tokio::spawn(async move { c.ask_for(json!({"name": "t"}), long).await });
+    assert!(rx.recv().await.is_some());
+    again.abort();
+    for t in tasks {
+        t.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_search_after_a_file_was_read_needs_its_own_card() {
+    let dir = temp_dir();
+    let doc = dir.join("doc.txt");
+    std::fs::write(&doc, "hello").unwrap();
+    let path = doc.to_string_lossy().into_owned();
+    let engine = Script::new(vec![
+        calls(&[("search_files", json!({"query": "doc"}))]),
+        calls(&[("read_file", json!({"path": path}))]),
+        calls(&[("search_files", json!({"query": "more"}))]),
+        say("done"),
+    ]);
+    let (ctx1, cards) = ctx(vec![hit(&doc)], true, dir);
+    let evs = run(engine, &ctx1, "x").await;
+    let names: Vec<String> = cards
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap().to_string())
+        .collect();
+    // The first search (before any read) has no card; the one after the read has.
+    assert_eq!(names, ["read_file", "search_files"]);
+    let ok = of_type(&evs, "tool_result")
+        .iter()
+        .filter(|e| e["ok"] == true)
+        .count();
+    assert_eq!(ok, 3);
+    // Declined: the search does not run.
+    let (ctx2, _) = ctx(vec![hit(&doc)], false, temp_dir());
+    ctx2.tainted
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let e = instafind::run(&ctx2, &json!({"query": "x"}))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(e.code, "declined");
 }
