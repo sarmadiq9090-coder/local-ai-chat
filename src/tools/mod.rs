@@ -76,6 +76,8 @@ pub enum Tool {
     Scroll,
     TypeText,
     PressKeys,
+    /// `crate::imagegen::tool` (offered only when image generation is ready).
+    GenerateImage,
 }
 
 impl Tool {
@@ -141,6 +143,7 @@ impl Tool {
             Tool::Scroll => "scroll",
             Tool::TypeText => "type_text",
             Tool::PressKeys => "press_keys",
+            Tool::GenerateImage => crate::imagegen::tool::NAME,
         }
     }
 
@@ -151,6 +154,7 @@ impl Tool {
             .chain(docs::TOOLS)
             .chain(Tool::WRITE)
             .chain(screen::TOOLS)
+            .chain([Tool::GenerateImage])
             .find(|t| t.name() == name)
     }
 
@@ -179,6 +183,7 @@ impl Tool {
             t if docs::is_docs(t) => docs::description(t),
             t if t.is_write() => write::description(t),
             t if screen::is_screen(t) => screen::description(t),
+            Tool::GenerateImage => crate::imagegen::tool::DESCRIPTION,
             t => pc::description(t),
         }
     }
@@ -233,6 +238,7 @@ impl Tool {
             t if docs::is_docs(t) => docs::schema(t),
             t if t.is_write() => write::schema(t),
             t if screen::is_screen(t) => screen::schema(t),
+            Tool::GenerateImage => crate::imagegen::tool::schema(),
             t => pc::schema(t),
         }
     }
@@ -719,7 +725,7 @@ pub async fn run_turn(
     for round in 0..=max_rounds {
         req.tools = (round < max_rounds).then(|| {
             let defs = docs::with_docs(turn_definitions(ctx.pc.is_some()), ctx.pc.is_some());
-            screen::with_screen(defs, on_screen)
+            crate::imagegen::tool::with_tool(screen::with_screen(defs, on_screen))
         });
         let mut stream = engine.chat_stream(req.clone()).await?;
         let mut text = String::new();
@@ -809,6 +815,7 @@ async fn execute_with(
     let result = check(call).and_then(|(t, a)| {
         if ((t.is_pc() || docs::is_docs(t) || t.is_write()) && ctx.pc.is_none())
             || (screen::is_screen(t) && !screen::active(&ctx.conversation_id))
+            || (t == Tool::GenerateImage && !crate::imagegen::tool::ready())
         {
             Err(ToolError::new(
                 "unknown_tool",
@@ -841,6 +848,7 @@ async fn execute_with(
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),
         },
         t if screen::is_screen(t) => screen::run(t, ctx, &args).await,
+        Tool::GenerateImage => crate::imagegen::tool::run(ctx, llm, &args).await,
         t => match &ctx.pc {
             Some(p) => pc::run(t, ctx, p, &args).await,
             None => Err(ToolError::new("unknown_tool", "the PC tools are off")),

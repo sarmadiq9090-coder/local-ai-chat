@@ -34,6 +34,7 @@ import report from "./report/report.js";
 import voice from "./voice/voice.js";
 import writing from "./writing/writing.js";
 import screen from "./screen/screen.js";
+import imagegen from "./imagegen/imagegen.js";
 
 export default [
   models,        // Esc 1: model dropdown
@@ -58,4 +59,5 @@ export default [
   voice,         // Esc: stop voice chat (after chat's "stop generation")
   writing,
   screen,        // «التحكم بالشاشة»: settings switch (after tools), stop banner
+  imagegen,      // «🎨 ارسم» (optional image generation; after tools: registers its tool view)
 ];

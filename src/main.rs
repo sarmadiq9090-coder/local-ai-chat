@@ -20,6 +20,7 @@ mod config;
 mod crash_log;
 mod engine;
 mod error;
+mod imagegen;
 mod more_from;
 mod online;
 mod server;

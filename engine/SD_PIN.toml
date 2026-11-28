@@ -1,0 +1,40 @@
+# Pinned stable-diffusion.cpp image engine for Lemon's optional image generation
+# («🎨 ارسم», Kiwi tool `generate_image`; src/imagegen).
+#
+# CI and the packaging scripts fetch this zip at BUILD time with
+# `python -I tools/fetch_sd.py --out <layout>\engine\sd`, which checks size + SHA-256
+# and extracts only the files in `ship` (from the zip's root). Lemon never
+# downloads the engine at run time.
+#
+# The binaries come from stable-diffusion.cpp's build-tagged release
+# `master-1104-5dcfa79` (https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1104-5dcfa79,
+# commit below), the Windows x64 Vulkan build (any GPU with a Vulkan driver; also
+# runs on the CPU). Size and digest match GitHub's asset digest (checked 2026-11-28).
+# There is no Windows arm64 asset: on arm64 the feature stays off.
+#
+# Lemon runs `sd-cli.exe` once per image (src/imagegen); sd-server is not shipped
+# (an always-on server would keep the GPU from the chat model).
+#
+# To upgrade: change `build`/`commit`, the URL, size and digest, keep
+# `PINNED_BUILD` in src/imagegen/mod.rs in step, and re-run the image smoke test.
+
+build = "master-1104-5dcfa79"
+commit = "5dcfa79801213f23e27b3e83617350ebb8ea93aa"
+published = "2026-11-14"
+licence = "MIT (stable-diffusion.cpp / ggml)"
+zip_dir = ""
+
+[arch.x64]
+url = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1104-5dcfa79/sd-master-5dcfa79-bin-win-vulkan-x64.zip"
+size = 30234176
+sha256 = "7cec077a90a97ccb4b8988b6e590a470bfe84d839f4c6eccf4d8d08fd2a10771"
+ship = [
+  "sd-cli.exe", "stable-diffusion.dll", "ggml.dll", "ggml-base.dll", "ggml-vulkan.dll",
+  "ggml-cpu-x64.dll", "ggml-cpu-sse42.dll", "ggml-cpu-sandybridge.dll", "ggml-cpu-haswell.dll",
+  "ggml-cpu-skylakex.dll", "ggml-cpu-icelake.dll", "ggml-cpu-alderlake.dll",
+  "ggml-cpu-cannonlake.dll", "ggml-cpu-cascadelake.dll",
+  "libwebp.dll", "libwebpmux.dll", "libsharpyuv.dll", "webm.dll",
+  "stable-diffusion.cpp.txt", "ggml.txt",
+]
+
+# Never shipped (left in the zip): sd-server.exe and its start scripts.

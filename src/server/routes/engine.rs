@@ -505,6 +505,7 @@ struct ChatBody {
 /// be loaded; a failure is an `{"error","code"}` line. Closing the response
 /// stops the generation.
 async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<Response> {
+    imagegen_guard()?;
     let kind = pick(&s, b.engine).await;
     let engine = s.engines.get(kind);
     let req = b.req;
@@ -575,7 +576,7 @@ struct Warm {
 /// Built-in engine only: start loading `model` in the background and answer at once.
 /// No-op when Ollama is the engine (it loads on the first request itself).
 async fn warmup(State(s): State<AppState>, Json(w): Json<Warm>) -> Json<Value> {
-    if pick(&s, None).await == EngineKind::Llama {
+    if pick(&s, None).await == EngineKind::Llama && !crate::imagegen::busy() {
         let llama = s.engines.llama.clone();
         tokio::spawn(async move {
             if let Err(e) = llama.warm(&w.model).await {
@@ -584,6 +585,18 @@ async fn warmup(State(s): State<AppState>, Json(w): Json<Warm>) -> Json<Value> {
         });
     }
     Json(json!({ "ok": true }))
+}
+
+/// imagegen: no chat model may load while an image is being made (one GPU job at a time).
+pub(crate) fn imagegen_guard() -> ApiResult<()> {
+    if crate::imagegen::busy() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "an image is being made; the chat continues when it is done",
+        )
+        .with_code("imagegen_busy"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

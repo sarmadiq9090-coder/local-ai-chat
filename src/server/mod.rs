@@ -84,6 +84,7 @@ pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow:
         system: Arc::new(OnceCell::new()),
         paths,
     };
+    crate::imagegen::init(&state);
 
     // Ollama users: start Ollama in the background so it is usually ready by the
     // time the UI asks. The bundled engine starts on the first chat instead.

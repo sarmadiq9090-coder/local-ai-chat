@@ -14,6 +14,7 @@ mod conversations;
 mod crash;
 mod engine;
 mod export;
+mod imagegen;
 mod more_from;
 mod notices;
 mod online;
@@ -51,4 +52,5 @@ pub fn router() -> Router<AppState> {
         .merge(voice::router())
         .merge(writing::router())
         .merge(screen::router())
+        .merge(imagegen::router())
 }

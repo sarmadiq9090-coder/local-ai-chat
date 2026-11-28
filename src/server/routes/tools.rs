@@ -80,6 +80,7 @@ struct ChatBody {
 /// and `{"type":"tool_confirm","confirm_id",...}` cards to answer with
 /// `/tools/confirm`. Closing the response stops the turn.
 async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<Response> {
+    super::engine::imagegen_guard()?;
     let (enabled, engine_setting, picked, pc_on, allowed) = {
         let st = s.settings.read().await;
         (
