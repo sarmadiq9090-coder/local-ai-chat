@@ -113,12 +113,13 @@ pub fn mmproj_name(model_file: &str) -> String {
 
 const APACHE: &str = "Apache-2.0";
 const QWEN_LICENCE: &str = "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE";
+const QWEN36_LICENCE: &str = "https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/main/LICENSE";
 const GEMMA_LICENCE: &str = "https://ai.google.dev/gemma/docs/gemma_4_license";
 const MIT_BGE: &str = "https://huggingface.co/BAAI/bge-m3/blob/main/LICENSE";
 const MIT_WHISPER: &str = "https://github.com/openai/whisper/blob/main/LICENSE";
 const CC_BY_NC: &str = "https://creativecommons.org/licenses/by-nc/4.0/";
 
-/// Pinned entries, checked against the HF API on 2026-11-28.
+/// Pinned entries, checked against the HF API on 2026-11-28 (Qwen3.6, Qwen3-ASR and Nuqta on 2026-11-29).
 pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "qwen3.5-0.8b",
@@ -311,8 +312,43 @@ pub const CATALOG: &[CatalogEntry] = &[
         licence: APACHE,
         licence_url: GEMMA_LICENCE,
         desc: Text {
-            ar: "جودة نموذج كبير بسرعة نموذج صغير (MoE)، لجهاز بذاكرة \u{2066}32 GB\u{2069} أو أكثر؛ ممتاز في العربية.",
-            en: "Big-model quality at small-model speed (MoE), for a computer with 32 GB or more; excellent Arabic.",
+            ar: "جودة نموذج كبير بسرعة نموذج صغير (MoE)، لجهاز بذاكرة \u{2066}32 GB\u{2069} أو أكثر؛ ممتاز في العربية، والأفضل في الترجمة إلى العربية.",
+            en: "Big-model quality at small-model speed (MoE), for a computer with 32 GB or more; excellent Arabic, and the best at translating into Arabic.",
+        },
+    },
+    // The main model for strong PCs (`recommend`): the blind comparison of 2026-11-29 (brain
+    // projects/lemon/eval/2026-11-29/REPORT.md; RTX 2070 8 GB, 64 GB RAM): Arabic quality ties
+    // Gemma 4 26B (91 vs 93 Claude judge, 90 vs 90 GPT judge), 22.1 vs 15.4 tok/s generation,
+    // 976 vs 188 tok/s prompt reading, code 15/15, tool JSON 10/10; peak RAM 24.2 GB and
+    // VRAM 6.6 GB at 16k. Honours `enable_thinking=false`. Gemma stays the better EN→AR translator.
+    CatalogEntry {
+        id: "qwen3.6-35b-a3b",
+        name: "Qwen3.6 35B-A3B",
+        kind: Kind::Chat,
+        repo: "unsloth/Qwen3.6-35B-A3B-GGUF",
+        revision: "a483e9e6cbd595906af30beda3187c2663a1118c",
+        model: CatalogFile {
+            file: "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
+            size: 22_360_456_160,
+            sha256: "707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450",
+        },
+        mmproj: Some(CatalogFile {
+            file: "mmproj-F16.gguf",
+            size: 899_283_680,
+            sha256: "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f",
+        }),
+        params: "35B",
+        moe: true,
+        thinking: true,
+        ctx: 16384,
+        starter: false,
+        tools: true,
+        arabic: "good",
+        licence: APACHE,
+        licence_url: QWEN36_LICENCE,
+        desc: Text {
+            ar: "الأقوى والأسرع للأجهزة القوية (ذاكرة \u{2066}48 GB\u{2069} أو أكثر وكرت شاشة \u{2066}8 GB\u{2069}): عربية ممتازة، وبرمجة قوية، ويقرأ الصور.",
+            en: "The strongest and fastest for powerful PCs (48 GB of RAM or more and an 8 GB graphics card): excellent Arabic, strong coding, and it reads images.",
         },
     },
     CatalogEntry {
@@ -638,10 +674,16 @@ pub struct Recommendation {
 ///   the models that run well on the CPU (2.8 of 3, no Chinese/English drift,
 ///   about 15 tok/s on 4 threads). Qwen3.5 4B/9B and Gemma 4 E4B scored no
 ///   higher and run 2-3x slower on the CPU (4-8 tok/s).
-/// - Gemma 4 26B-A4B at 32k with 28 GiB of RAM or more AND a discrete card with
-///   7 GiB or more: the best score (2.9, tool calls 100 %) at about 18 tok/s with
-///   the experts on the CPU (`-ngl auto` fits them). On the CPU alone it makes
-///   6 tok/s and needs over 2 min for a 2k-token prompt, so not without a card.
+/// - The big MoE models need 28 GiB of RAM or more AND a discrete card of
+///   [`BIG_MOE_VRAM_MIB`] or more (`-ngl auto` fits them, the experts stay on the CPU;
+///   both used 6.6 GB of an 8 GB card). On the CPU alone Gemma 26B makes 6 tok/s and
+///   needs over 2 min for a 2k-token prompt, so not without a card.
+///   - Qwen3.6 35B-A3B from [`QWEN36_RAM_GIB`] (the 2026-11-29 comparison: the same Arabic
+///     quality as Gemma 26B, 44 % faster generation, 5x faster prompt reading, 15/15 code).
+///     Its peak RAM is 24.2 GB, 5 GB more than Gemma's 19.2 GB; keeping the spare Gemma
+///     has on a 32 GB PC (about 10 GiB) needs about 33 GiB, so 32 GB PCs keep Gemma.
+///   - Gemma 4 26B-A4B at 32k below that (a 32 GB PC): the best WP5 score (2.9, tool
+///     calls 100 %) at about 18 tok/s.
 pub fn recommend(ram_bytes: u64, vram_mib: u64) -> Recommendation {
     const GIB: u64 = 1024 * 1024 * 1024;
     let tier = match ram_bytes {
@@ -650,14 +692,23 @@ pub fn recommend(ram_bytes: u64, vram_mib: u64) -> Recommendation {
         r if r < 28 * GIB => "16",
         _ => "32",
     };
-    let id = if tier == "32" && vram_mib >= 7 * 1024 {
-        "gemma-4-26b-a4b"
-    } else {
+    let id = if tier != "32" || vram_mib < BIG_MOE_VRAM_MIB {
         STARTER_ID
+    } else if ram_bytes >= QWEN36_RAM_GIB * GIB {
+        QWEN36_ID
+    } else {
+        GEMMA26_ID
     };
     let ctx = by_id(id).map_or(8192, |e| e.ctx);
     Recommendation { tier, id, ctx }
 }
+
+/// Smallest discrete card (MiB) for the big MoE models (8 GB cards report 8176-8220).
+const BIG_MOE_VRAM_MIB: u64 = 7 * 1024;
+/// RAM (GiB) from which Qwen3.6 35B-A3B is the pick (a 48 GB PC reports about 47.8).
+const QWEN36_RAM_GIB: u64 = 40;
+const QWEN36_ID: &str = "qwen3.6-35b-a3b";
+const GEMMA26_ID: &str = "gemma-4-26b-a4b";
 
 /// Catalog id of the bundled starter model.
 const STARTER_ID: &str = "gemma-4-e2b";
@@ -750,12 +801,18 @@ mod tests {
                 "{ram} GB, {vram} MiB"
             );
         }
-        assert_eq!(
-            recommend(32 * GIB - 400_000_000, 8220).id,
-            "gemma-4-26b-a4b"
-        );
+        // A 32 GB PC with an 8 GB card: Gemma 26B at 32k.
+        assert_eq!(recommend(32 * GIB - 400_000_000, 8220).id, GEMMA26_ID);
+        assert_eq!(recommend(32 * GIB - 400_000_000, 8176).ctx, 32768);
+        assert_eq!(recommend(40 * GIB - 1, 8220).id, GEMMA26_ID);
+        // 48 GB or more with an 8 GB card: Qwen3.6 at 16k.
+        assert_eq!(recommend(48 * GIB - 400_000_000, 8176).id, QWEN36_ID);
         assert_eq!(recommend(64 * GIB, 8220).tier, "32");
-        assert_eq!(recommend(64 * GIB, 8220).ctx, 32768);
+        assert_eq!(recommend(64 * GIB, 8220).ctx, 16384);
+        assert_eq!(recommend(64 * GIB, 24576).id, QWEN36_ID);
+        let q = by_id(QWEN36_ID).unwrap();
+        assert!(q.tools && q.thinking && q.moe && q.mmproj.is_some());
+        assert_eq!(q.mmproj_name(), "mmproj-Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf");
         assert_eq!(recommend(16 * GIB, 0).ctx, 8192);
         assert_eq!(starter().unwrap().id, STARTER_ID);
     }
