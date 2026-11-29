@@ -1,14 +1,14 @@
 // firstrun.js — the first-run welcome dialog (once, until settings.firstrun_done):
 // the hardware the engine sees, "the starter model is ready" (a model shipped in
-// <exe>\models\starter\, works offline) with the first-answer warm-up note, the
-// recommended catalog model for this PC (size, download time, offline after download,
-// licence; downloads with progress), a "use my Ollama" link (or back to the built-in
+// <exe>\models\starter\, works offline) with the first-answer warm-up note, «تجهيز ليمون»
+// (features/setup: every capability this PC can have, ticks, «نزّل كل شيء» in the background
+// downloads manager, the tools that are off), a "use my Ollama" link (or back to the built-in
 // engine), and the uninstall note with an "export chats" button. The same note and
 // button are added to Settings ("settings-open"). A portable copy without the engine
 // folder shows the "download the Lemon engine" card instead (Lemon stays on Ollama
 // until it is installed). Closing the dialog during a download asks first.
-// Cross-feature deps: settings (saveSettings, settingsLoaded), models (catalogDownloader,
-// selectModel, setEngine, fmtSize, currentEngine, engineDownloadCard; catalog.js),
+// Cross-feature deps: settings (saveSettings, settingsLoaded), models (selectModel, setEngine,
+// currentEngine, hwNodes, engineDownloadCard; catalog.js loadCatalog), setup (setupPanel),
 // exporter (conversationToMarkdown).
 
 import { state, on } from "../../core/state.js";
@@ -16,8 +16,9 @@ import * as api from "../../core/api.js";
 import { el, openModal, confirmDialog, toast } from "../../core/dom.js";
 import { t, registerStrings, localizeDigits, setLanguage, getLanguage } from "../../core/i18n.js";
 import { saveSettings, settingsLoaded, promptForLanguage } from "../settings/settings.js";
-import { catalogDownloader, selectModel, setEngine, fmtSize, currentEngine, hwNodes, engineDownloadCard } from "../models/models.js";
-import { loadCatalog, describe, recommendedEntry, downloadTimeText } from "../models/catalog.js";
+import { selectModel, setEngine, currentEngine, hwNodes, engineDownloadCard } from "../models/models.js";
+import { loadCatalog } from "../models/catalog.js";
+import { setupPanel } from "../setup/setup.js";
 import { conversationToMarkdown } from "../exporter/exporter.js";
 import strings from "./strings.js";
 
@@ -45,31 +46,6 @@ const dataNote = () => el("div", { class: "fr-data" },
   el("h3", {}, t("fr_dataTitle")),
   el("p", {}, t("fr_uninstall")),
   el("button", { type: "button", class: "btn small", onclick: exportAllConversations }, t("fr_export")));
-
-function recommendedCard(entry) {
-  const fact = (label, value) => el("span", { class: "suggest-fact" }, el("span", { class: "muted" }, `${label}: `), el("bdi", {}, value));
-  const btn = el("button", { class: "btn small primary", type: "button" }, entry.partial > 0 ? t("resumeDownload") : t("download"));
-  const dl = catalogDownloader(entry, ok => {
-    btn.disabled = false;
-    if (ok) { btn.replaceWith(el("span", { class: "suggest-fact ok" }, `✔ ${t("suggestInstalled")}`)); selectModel(entry.model.file); }
-    else btn.textContent = t("resumeDownload");
-  });
-  btn.addEventListener("click", () => { btn.disabled = true; dl.start(); });
-  const card = el("div", { class: "suggest-card lvl-best" },
-    el("div", { class: "suggest-head" },
-      el("span", { class: "model-name", dir: "ltr" }, entry.name),
-      el("span", { class: "suggest-badge" }, t("recommendedBadge")),
-      el("span", { class: "spacer" }),
-      entry.installed ? el("span", { class: "suggest-fact ok" }, `✔ ${t("suggestInstalled")}`) : btn),
-    el("p", { class: "suggest-desc" }, describe(entry)),
-    el("div", { class: "suggest-facts" },
-      fact(t("suggestSize"), fmtSize(entry.total_size)),
-      !entry.installed && el("span", { class: "suggest-fact muted" }, downloadTimeText(entry.total_size - (entry.partial || 0))),
-      el("a", { class: "suggest-fact licence-link", href: entry.licence_url, target: "_blank", rel: "noopener noreferrer" }, `${t("licence")}: `, el("bdi", {}, entry.licence))),
-    !entry.installed && el("p", { class: "muted small-note" }, t("offlineAfterDownload")),
-    dl.node);
-  return { card, dl };
-}
 
 /** First run, before the welcome: the user picks the UI language (owner, 2026-11-28).
  *  Bilingual on purpose (the language isn't known yet). Closing keeps the current one. */
@@ -105,7 +81,6 @@ async function showFirstRun() {
   try { cat = await loadCatalog(true); } catch (e) { console.warn("catalog failed", e); }
   const engineDl = (await statusP)?.engine_download || null;
   const starter = cat?.starter || null;
-  const rec = recommendedEntry(cat);
   const ollama = currentEngine() === "ollama";
 
   // A chat model the user already downloaded counts as ready too (not only the shipped starter).
@@ -116,11 +91,8 @@ async function showFirstRun() {
       el("div", {}, el("p", {}, t(starter ? "fr_starterReady" : "fr_modelReady")), el("p", { class: "fr-note" }, t("fr_warmup"))))
     : el("div", { class: "fr-ready none" }, el("div", {}, el("p", {}, t("fr_noStarter")), el("p", { class: "fr-note" }, t("fr_warmup"))));
 
-  let recBox = null;
-  if (rec && rec.model.file !== starter) {
-    const r = recommendedCard(rec);
-    recBox = [el("h3", {}, t("fr_better")), r.card];
-  }
+  // «تجهيز ليمون»: the recommended model and every other part this PC can have.
+  const recBox = [el("h3", {}, t("setup_title")), setupPanel().node];
 
   // No engine folder (portable copy): download it; until then Lemon uses Ollama.
   const edl = engineDl ? engineDownloadCard(engineDl, () => { m.close(true); showFirstRun(); }) : null;

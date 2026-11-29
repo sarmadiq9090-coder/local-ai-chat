@@ -2,8 +2,11 @@
 // language and digit application, and the settings modal (language, digits in the
 // Arabic UI, system prompt, temperature, context length, theme, Ollama URL). Emits "settings" after every change and "ollama-url-changed"
 // when the Ollama address is edited. Owns the sidebar "settings" button.
-// The dialog has sections (appearance, chat, tools, voice, privacy & internet, advanced, about);
-// what other features append on "settings-open" is moved into its section afterwards (placeContributed).
+// The dialog has tabs (owner, 2026-11-29: "settings are badly ordered"): عام, المحادثة, الذكاء والنماذج,
+// الأدوات, الصوت والصور, الخصوصية والإنترنت, متقدم, حول. What other features append on "settings-open" is
+// moved into its tab afterwards (placeContributed). Every panel stays in the DOM (hidden), so Save
+// still reads every control. The AI tab opens «تجهيز ليمون» ("open-setup", features/setup) and the
+// models dialog (the sidebar's #openModels button).
 // Other features wait for `settingsLoaded` before using state.settings at startup.
 // "settings-open" payload: { form, draft, contribute(fn) } — a feature may append a section to
 // `form`, read its initial values from `draft`, and register fn() → partial settings patch that is
@@ -188,35 +191,82 @@ const field = (label, control, hintKey) => {
   return el("div", { class: "field" }, el("label", { class: "field-label", for: target?.id }, label), control, hint);
 };
 
-/** A titled section of the dialog; `collapsible` = a closed <details> (the advanced one). */
-function section(key, children, { collapsible = false } = {}) {
-  const body = el("div", { class: "set-body" }, children);
-  if (collapsible) {
-    return el("details", { class: "set-section set-adv", "data-sec": key },
-      el("summary", { class: "set-title" }, t(`set_sec_${key}`), el("span", { class: "set-sub" }, t(`set_sec_${key}_hint`))),
-      body);
-  }
-  return el("section", { class: "set-section", "data-sec": key },
-    el("h3", { class: "set-title" }, t(`set_sec_${key}`)), body);
+/** The tabs in order (strings set_tab_<key>). */
+const TABS = ["general", "chat", "ai", "tools", "media", "privacy", "advanced", "about"];
+let activeTab = "general"; // kept while the app runs (also across a live language rebuild)
+
+/** One tab's panel; every panel stays in the DOM (hidden) so Save reads all of them. */
+function section(key, children) {
+  return el("section", { class: "set-section", "data-sec": key, role: "tabpanel", id: `set-panel-${key}`, "aria-labelledby": `set-tab-${key}` },
+    el("div", { class: "set-body" }, children));
 }
 
-/** Section of a block another feature appended on "settings-open" (by its switches/classes). */
+/** Tab of a block another feature appended on "settings-open" (by its switches/classes). */
 function sectionFor(node) {
   if (node.querySelector?.("#kt-enabled, #sc-enabled, #cr-enabled")) return "tools";
-  if (node.querySelector?.("#mem-enabled, #web-enabled")) return "privacy";
-  if (node.classList?.contains("voice-settings")) return "voice";
-  return "about"; // updates, About, support, more from FastKiwi, data note, anything new
+  if (node.querySelector?.("#mem-enabled")) return "chat";
+  if (node.querySelector?.("#web-enabled")) return "privacy";
+  if (node.classList?.contains("voice-settings")) return "media";
+  if (node.classList?.contains("upd-section") || node.classList?.contains("fr-data")) return "privacy";
+  return "about"; // About, support, more from FastKiwi, anything new
 }
 
-/** Move what other features appended to `form` into its section; hide sections left empty. */
+/** Move what other features appended to `form` into its tab; tabs left empty get no tab button. */
 function placeContributed(form) {
   const sections = new Map([...form.querySelectorAll(":scope > .set-section")].map(sec => [sec.dataset.sec, sec]));
   for (const node of [...form.children]) {
-    if (node.classList.contains("set-section")) continue;
-    sections.get(sectionFor(node))?.querySelector(".set-body").append(node);
+    if (node.classList.contains("set-section") || node.classList.contains("set-tabs")) continue;
+    const body = sections.get(sectionFor(node))?.querySelector(".set-body");
+    // A tab's own closing card (setup, drawing) stays last.
+    const last = body?.querySelector(":scope > .set-tail");
+    if (node.querySelector?.("#web-enabled")) body?.prepend(node); // web search leads «الخصوصية والإنترنت»
+    else if (last) last.before(node);
+    else body?.append(node);
   }
-  for (const sec of sections.values()) sec.hidden = !sec.querySelector(".set-body").children.length;
+  return [...sections.values()].filter(sec => sec.querySelector(".set-body").children.length);
 }
+
+/** The tab row over `panels`; arrow keys move between tabs (RTL aware), Home/End jump. */
+function tabBar(panels) {
+  if (!panels.some(p => p.dataset.sec === activeTab)) activeTab = panels[0]?.dataset.sec || "general";
+  const buttons = panels.map(p => el("button", {
+    type: "button", role: "tab", class: "set-tab", id: `set-tab-${p.dataset.sec}`, "aria-controls": p.id,
+    onclick: () => select(p.dataset.sec, true),
+  }, t(`set_tab_${p.dataset.sec}`)));
+  const bar = el("div", { class: "set-tabs", role: "tablist", "aria-label": t("set_tabs_label") }, buttons);
+  function select(key, focus) {
+    activeTab = key;
+    for (const [i, p] of panels.entries()) {
+      const on = p.dataset.sec === key;
+      p.hidden = !on;
+      buttons[i].setAttribute("aria-selected", String(on));
+      buttons[i].tabIndex = on ? 0 : -1;
+      if (on && focus) { buttons[i].focus(); buttons[i].scrollIntoView?.({ block: "nearest", inline: "nearest" }); }
+    }
+  }
+  bar.addEventListener("keydown", e => {
+    const i = buttons.indexOf(document.activeElement);
+    if (i < 0) return;
+    const rtl = document.documentElement.dir === "rtl";
+    const step = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 }[e.key];
+    let next = null;
+    if (step) next = (i + step + buttons.length) % buttons.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = buttons.length - 1;
+    if (next == null) return;
+    e.preventDefault();
+    select(panels[next].dataset.sec, true);
+  });
+  select(activeTab, false);
+  return bar;
+}
+
+/** A small card with a title, a plain hint and optional buttons (the AI and media tabs). */
+const card = (title, hint, ...buttons) => el("div", { class: "field set-card" },
+  el("span", { class: "field-label" }, title),
+  el("p", { class: "set-hint", dir: "auto" }, hint),
+  buttons.length ? el("div", { class: "kt-actions" }, buttons) : null);
+const openSetupBtn = () => el("button", { class: "btn small primary", type: "button", onclick: () => emit("open-setup") }, t("setup_open"));
 
 /** Theme picker: one radio per theme with a small preview drawn in that theme's own tokens. */
 function themePicker(current, onPick) {
@@ -337,8 +387,8 @@ export function openSettings(draft) {
   const m = openModal({
     title: t("settingsTitle"),
     className: "settings",
-    body: el("div", { class: "form" },
-      section("appearance", [
+    body: el("div", { class: "form set-form" },
+      section("general", [
         field(t("language"), language, "languageHint"),
         getLanguage() === "ar" ? field(t("digits"), digits, "digitsHint") : null,
         el("div", { class: "field" },
@@ -346,15 +396,25 @@ export function openSettings(draft) {
           theme.el,
           el("p", { class: "set-hint", dir: "auto" }, t("themeHint"))),
       ]),
-      section("chat", [field(t("systemPrompt"), prompt, "systemPromptHint")]),
-      section("tools", []),
-      section("voice", []),
+      section("chat", [
+        field(t("systemPrompt"), prompt, "systemPromptHint"),
+        field(t("temperature"), el("div", { class: "range-row" }, temp, tempOut), "temperatureHint"),
+      ]),
+      section("ai", [
+        card(t("set_model_title"),
+          `${state.model ? t("set_model_current", { model: state.model }) : t("set_model_none")} ${t("set_model_hint")}`,
+          el("button", { class: "btn small", type: "button", onclick: () => $("#openModels")?.click() }, t("set_model_manage"))),
+        card(t("setup_title"), t("setup_set_hint"), openSetupBtn()),
+        card(t("set_tasks_title"), t("set_tasks_hint")),
+      ]),
+      section("tools", [el("p", { class: "set-hint set-intro", dir: "auto" }, t("set_tools_intro"))]),
+      section("media", [el("div", { class: "set-tail" }, card(t("set_draw_title"), t("set_draw_hint"), openSetupBtn()))]),
       section("privacy", []),
       section("advanced", [
-        field(t("temperature"), el("div", { class: "range-row" }, temp, tempOut), "temperatureHint"),
+        el("p", { class: "set-hint set-intro", dir: "auto" }, t("set_sec_advanced_hint")),
         field(t("contextLength"), ctx, "contextLengthHint"),
         field(t("ollamaUrl"), url, "ollamaUrlHint"),
-      ], { collapsible: true }),
+      ]),
       section("about", [])),
     actions: [cancelBtn, saveBtn],
     onClose: () => { // undo live previews
@@ -369,7 +429,9 @@ export function openSettings(draft) {
   const form = m.body.firstChild;
   form.querySelector(".theme-grid").setAttribute("aria-labelledby", "set-theme-label");
   emit("settings-open", { form, draft: s, contribute: fn => contributors.push(fn) });
-  placeContributed(form);
+  const panels = placeContributed(form);
+  for (const sec of form.querySelectorAll(":scope > .set-section")) if (!panels.includes(sec)) sec.remove();
+  form.prepend(tabBar(panels));
 }
 
 export default {

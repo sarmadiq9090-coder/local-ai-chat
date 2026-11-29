@@ -4,16 +4,23 @@
 .range { flex: 1; accent-color: var(--accent); }
 .range-val { min-width: 2.5em; text-align: center; font-variant-numeric: tabular-nums; }
 
-/* sections: a titled group per topic; "advanced" is a closed <details> */
-.set-section { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px; border: 1px solid var(--line); border-radius: 14px; }
-.set-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); }
+/* tabs: one panel per topic (all in the DOM; the others hidden) */
+.modal.settings { max-width: 680px; }
+.modal.settings .modal-body { min-height: min(520px, 70vh); }
+.set-form { gap: 12px; }
+.set-tabs { position: sticky; top: -8px; z-index: 1; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; padding: 8px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+.set-tab { flex: none; padding: 7px 12px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 13.5px; cursor: pointer; white-space: nowrap; }
+.set-tab:hover { color: var(--text); background: var(--side); }
+.set-tab[aria-selected="true"] { color: var(--text); font-weight: 600; background: var(--side); border-color: var(--line-strong); }
+.set-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.set-section { display: flex; flex-direction: column; gap: 10px; }
+.set-section[hidden] { display: none; }
 .set-body { display: flex; flex-direction: column; gap: 14px; }
 .set-body > .kt-section:first-child, .set-body > .field:first-child { border-top: 0; padding-top: 0; }
 .set-body > .field + .field:not(.kt-section) { border-top: 1px solid var(--line); padding-top: 12px; }
-.set-adv > summary { cursor: pointer; display: flex; flex-direction: column; gap: 2px; list-style-position: inside; }
-.set-adv > summary::marker { color: var(--muted); }
-.set-adv[open] > summary { margin-bottom: 4px; }
-.set-sub { font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.set-intro { padding: 8px 10px; border-radius: 10px; background: var(--side); }
+.set-card { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; gap: 6px; }
+.set-body > .set-card + .set-card, .set-body > .field + .set-card { border-top: 1px solid var(--line); padding-top: 10px; }
 .set-hint { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--muted); unicode-bidi: plaintext; text-align: start; }
 
 /* theme picker: each preview uses its own theme's tokens (data-theme/data-palette on .sw-part) */

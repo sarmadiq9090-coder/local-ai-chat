@@ -38,6 +38,8 @@ import memory from "./memory/memory.js";
 import imagegen from "./imagegen/imagegen.js";
 import codeRun from "./code-run/code-run.js";
 import tasks from "./tasks/tasks.js";
+import guide from "./guide/guide.js";
+import setup from "./setup/setup.js";
 
 export default [
   models,        // Esc 1: model dropdown
@@ -66,4 +68,6 @@ export default [
   imagegen,      // «🎨 ارسم» (optional image generation; after tools: registers its tool view)
   codeRun,       // «البرمجة»: cards and results of the coding tools, settings switches
   tasks,         // «المهام»: background tasks (sidebar button, list, log)
+  guide,         // «دليل ليمون»: Lemon explains itself; the "tool is off" bar
+  setup,         // «تجهيز ليمون»: what this PC needs, download all; the no-image-reader dialog
 ];

@@ -335,6 +335,8 @@ async fn catalog_list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
         "recommended": catalog::recommend(ram.map_or(0, |r| r.total_bytes), vram),
         "hardware": { "ram_bytes": ram.map(|r| r.total_bytes), "vram_mib": vram, "gpu": gpu },
         "starter": starter,
+        // «تجهيز ليمون»: free space where the models go (null when unknown).
+        "models_free_bytes": download::free_space(&s.paths.models_dir),
     })))
 }
 

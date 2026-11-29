@@ -4,6 +4,24 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.3.0] — 2026-11-29
+
+### العربية
+- 🍋 **ليمون يعرف نفسه:** اسأله «كيف أشغّل البحث في الإنترنت؟» أو «ما الإعدادات المطفأة عندي؟» فيجيبك بأسماء الأزرار والتبويبات الصحيحة وبحالة إعداداتك الآن («دليل ليمون»).
+- 🧰 **«تجهيز ليمون»:** صفحة تعرض كل قدرات ليمون وما يناسب جهازك منها (النموذج المقترح، قارئ الصور، تحويل الكلام، الصوت العربي، الرسم، البحث الذكي، قراءة النص من الصور) مع الحجم والمساحة الفارغة، وزر «نزّل كل شيء» في الخلفية. تظهر في أول تشغيل، ومن قائمة النموذج والإعدادات، وتنبيه صغير حين ينقص شيء مهم.
+- 🖼️ **صورة والنموذج لا يقرأ الصور:** شرح واضح وزر «نزّل قارئ الصور» أو التبديل إلى نموذج يقرأ الصور، أو «اقرأ النص من الصورة».
+- 🔌 **أداة مطفأة:** إن طلبت شيئًا أداته مطفأة (البحث في الإنترنت، البرمجة، التحكم بالشاشة أو بالملفات، الذاكرة، الرسم) يخبرك ليمون ويظهر زر «شغّله».
+- ⚙️ **إعدادات مرتّبة في تبويبات:** عام، المحادثة، الذكاء والنماذج، الأدوات، الصوت والصور، الخصوصية والإنترنت، متقدم، حول.
+- 📦 **برنامج تثبيت لليمون** `Lemon-Setup-x64.exe`: يثبّته لحسابك بلا صلاحيات مدير، مع اختصار في قائمة ابدأ وإزالة من «التطبيقات»؛ تبقى المحادثات والموديلات بعد الإزالة.
+
+### English
+- 🍋 **Lemon explains itself:** questions about its features and settings get answers with the real button/tab names and the current settings.
+- 🧰 **“Set up Lemon”:** every capability and what suits this PC, with sizes, free space and “Download everything” (background); on first run, from the model menu and Settings, plus a small notice when something important is missing.
+- 🖼️ **An image the model can't read:** a clear explanation with “Download the image reader”, a switch to a model that reads images, or “Read the text from the image”.
+- 🔌 **A tool that is off:** Lemon says so and shows a “Turn on” button.
+- ⚙️ **Settings in tabs.** `GET /engine/catalog` also returns `models_free_bytes`.
+- 📦 **Windows installer** (per-user, Start menu, uninstall keeps chats and models), published next to `local-ai-chat.exe`.
+
 ## [3.2.0] — 2026-11-29
 
 ### العربية
