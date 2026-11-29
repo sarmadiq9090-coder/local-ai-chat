@@ -68,7 +68,7 @@ jobs:
           "$root\Bin" >> $env:GITHUB_PATH
 
       - name: Configure and build (MSVC, static runtime, Vulkan + all CPU variants)
-        shell: cmd
+        shell: cmd # zizmor: ignore[misfeature]
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VS=%%i
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
@@ -82,7 +82,7 @@ jobs:
           cmake --build build -j %NUMBER_OF_PROCESSORS% || exit /b 1
 
       - name: Check that nothing needs the Visual C++ redistributable
-        shell: cmd
+        shell: cmd # zizmor: ignore[misfeature]
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
