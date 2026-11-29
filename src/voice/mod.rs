@@ -480,7 +480,7 @@ pub async fn status(paths: &Paths, setting: &str, devices: &[Device], llama_exe:
         },
         model: p.used.is_some(),
         model_id: e.id,
-        model_size: e.model.size,
+        model_size: e.total_size(),
         recommended: p.recommended,
         setting: setting.to_string(),
         gpu: p.gpu,
@@ -489,7 +489,7 @@ pub async fn status(paths: &Paths, setting: &str, devices: &[Device], llama_exe:
             .map(|e| SpeechModel {
                 id: e.id,
                 name: e.name,
-                size: e.model.size,
+                size: e.total_size(),
                 arabic: e.arabic,
                 installed: entry_path(paths, e).is_some(),
             })

@@ -67,7 +67,8 @@ async fn ocr(State(s): State<AppState>, Json(b): Json<OcrBody>) -> ApiResult<Jso
         );
     }
     // One GPU job at a time: a model held by Ollama is let go first.
-    if s.settings.read().await.engine == "ollama" {
+    let ollama = s.settings.read().await.engine == "ollama";
+    if ollama {
         let _ = s.engines.ollama.unload().await;
     }
     let req = ChatRequest {
@@ -94,6 +95,11 @@ async fn ocr(State(s): State<AppState>, Json(b): Json<OcrBody>) -> ApiResult<Jso
             ChatEvent::Done { .. } => break,
             _ => {}
         }
+    }
+    drop(stream);
+    // With Ollama as the chat engine nothing would swap the helper out: free the GPU now.
+    if ollama {
+        s.engines.llama.release(e.model.file).await;
     }
     // The model may start with an empty `<think></think>` block.
     let text = crate::assistants::llm::clean_reply(&out);
