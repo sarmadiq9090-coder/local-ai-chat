@@ -479,7 +479,8 @@ pub fn system_note(now: &reminder::LocalTime, pc_tools: bool) -> String {
             "With the PC tools you can also list_folder, find_files, read_file (any file the user \
          asks for), open_path, create_folder, copy_path, move_path, rename_path, delete_path (to \
          the Recycle Bin), launch_app and undo_last. Change files only when the user asked for \
-         that change; the user sees and approves every change on a card. Never say a change was \
+         that change; the user sees and approves every change on a card, so call the tool directly and never ask \
+         for permission in a message first. Never say a change was \
          made unless the tool result says so. No tool sends files. Commands can be run only \
          when a coding-tools note below says so; otherwise there is no tool to run commands. \
          Document tools: ask_folder (passages from a whole folder; cite the file and page), \

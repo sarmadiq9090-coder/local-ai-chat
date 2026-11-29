@@ -46,10 +46,14 @@ pub const PREFIX: &str = "task-";
 
 pub const TASK_NOTE: &str = "You are working on a background task for the user, step by step, \
      with the tools. The user is not watching each step; they see a log and approve the cards. \
-     Do only what the task needs. When the task is finished (or cannot be done), reply with the \
-     final answer and do not call a tool.";
+     Do only what the task needs. Do the work with tool calls: never only describe a plan or say \
+     what you will do, because a reply without a tool call ends the task. When the task is \
+     finished (or cannot be done), reply with the final answer and do not call a tool.";
 const CONTINUE: &str =
     "Continue the task. If it is finished, give the final answer without calling a tool.";
+/// Sent once when the first reply of a task called no tool (a plan instead of the work).
+const START_NUDGE: &str = "Nothing has been done yet. If the task needs a tool, call it now; \
+     if it truly needs none, give the final answer.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -567,6 +571,7 @@ impl Runner {
 
     async fn steps(&self, id: &str, task: &Arc<Mutex<TaskFile>>, cancel: &Arc<Notify>) {
         let mut retries = 0;
+        let mut nudged = false;
         loop {
             if let Some(s) = self.flag(id) {
                 return self.end(task, s);
@@ -662,6 +667,15 @@ impl Runner {
                     text: text.clone(),
                     ..Default::default()
                 });
+            }
+            // A first reply that only announced a plan: ask once for the tool call itself.
+            if !used_tools && !nudged && t.step == 1 {
+                nudged = true;
+                t.messages
+                    .push(json!({ "role": "user", "content": START_NUDGE }));
+                drop(t);
+                self.store(task);
+                continue;
             }
             if !used_tools {
                 t.status = Status::Done;

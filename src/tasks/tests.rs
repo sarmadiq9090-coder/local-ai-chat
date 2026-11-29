@@ -180,7 +180,7 @@ async fn task_runs_steps_until_an_answer_without_tools() {
 
 #[tokio::test]
 async fn queued_task_pauses_and_resumes() {
-    let (r, _, _) = runner(vec![say("finished")]);
+    let (r, _, _) = runner(vec![say("I will do it."), say("finished")]);
     let t = r.create("a goal", "m.gguf", false).unwrap();
     assert_eq!(r.pause(&t.id).unwrap(), Status::Paused);
     assert_eq!(r.get(&t.id).unwrap().status, Status::Paused);
@@ -312,7 +312,7 @@ async fn tasks_of_a_closed_lemon_come_back_paused() {
 
 #[tokio::test]
 async fn one_task_at_a_time_in_order() {
-    let (r, _, _) = runner(vec![say("first"), say("second")]);
+    let (r, _, _) = runner(vec![say("plan"), say("first"), say("plan"), say("second")]);
     let a = r.create("first goal", "m.gguf", false).unwrap();
     let b = r.create("second goal", "m.gguf", true).unwrap();
     r.spawn();
