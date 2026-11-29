@@ -515,8 +515,25 @@ pub fn reply_source(round_text: &str, history: &[Value]) -> Option<String> {
     let preface = !now.contains('\n') && now.chars().count() < MIN_REPLY_CHARS;
     match earlier {
         Some(e) if preface => Some(e.to_string()),
-        _ if !now.is_empty() => Some(now.to_string()),
+        _ if !now.is_empty() => Some(without_preface(now).to_string()),
         _ => None,
+    }
+}
+
+/// `doc` without a one-line preface ("I'll write it, then save it…") that comes
+/// before its first heading in the same reply. Pure.
+pub fn without_preface(doc: &str) -> &str {
+    let doc = doc.trim_start();
+    match doc.split_once("\n\n") {
+        Some((first, rest))
+            if !first.trim_start().starts_with('#')
+                && !first.trim().contains('\n')
+                && first.trim().chars().count() < MIN_REPLY_CHARS
+                && rest.trim_start().starts_with('#') =>
+        {
+            rest.trim_start()
+        }
+        _ => doc,
     }
 }
 

@@ -747,6 +747,17 @@ fn reply_source_prefers_a_document_written_this_round() {
 }
 
 #[test]
+fn reply_source_drops_a_preface_before_the_document() {
+    // Gemma 4 (live test 2026-11-29): a preface line, then the document, in one round.
+    let doc = "# تقرير الليمون\n\n".to_string() + &"الليمون غني بفيتامين C. ".repeat(20);
+    let round = format!("بالتأكيد، سأكتب التقرير أولاً ثم أحفظه لك.\n\n{doc}");
+    assert_eq!(reply_source(&round, &[]).as_deref(), Some(doc.trim()));
+    // A first paragraph that is not followed by a heading is part of the document.
+    let letter = format!("عزيزي أحمد،\n\n{}", "شكراً لك. ".repeat(30));
+    assert_eq!(reply_source(&letter, &[]).as_deref(), Some(letter.trim()));
+}
+
+#[test]
 fn with_reply_fills_markdown_only_for_create_docx_from_reply() {
     let c = |name: &str, args: Value| crate::tools::Call {
         id: "1".into(),
