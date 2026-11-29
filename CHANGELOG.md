@@ -4,6 +4,52 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.1.0] — 2026-11-29
+
+### العربية
+- 📓 **«دفتر ليمون»:** حين تطول المحادثة يلخّص ليمون أقدمها تلقائيًا وبهدوء، ويتذكّر ما مضى منها، بلا رسالة «امتلأت الذاكرة».
+- ⚡ **ردود أسرع** على كروت الشاشة: قراءة الطلب أسرع بنحو 30%، وذاكرة أقل.
+- 🥝 **أدوات كيوي أوسع**، وكلها بعد موافقتك ببطاقة:
+  - إدارة الملفات وأوامر PowerShell؛
+  - إنشاء مستندات Word وPDF؛
+  - تشغيل الكود والتحكم بالشاشة؛
+  - ذاكرة طويلة؛
+  - بحث اختياري على الإنترنت عبر واجهات رسمية مجانية؛
+  - مهام تعمل في الخلفية.
+- 🎙️ **الصوت:** تكلّم بدل الكتابة، وراجِع النص قبل إرساله؛ ويقرأ ليمون الرد بصوت عربي يعمل على جهازك.
+- 🎨 **«ارسم»:** وضع رسم تشغّله ثم تكتب ما تريد. على كروت الشاشة يستعمل نموذج Z-Image-Turbo بوجوه وأيادٍ سليمة.
+- ⬇️ **التنزيلات تكمل في الخلفية** حتى لو أغلقت النافذة، وكل ميزة تعرض تنزيل ما تحتاجه بضغطة واحدة.
+- ✏️ **المحادثة:**
+  - زر «إيقاف»؛
+  - إلغاء رسالة ما زالت تنتظر؛
+  - تعديل رسالتك وإعادة إرسالها؛
+  - نسخ رسائلك؛
+  - حفظ الرد كملف Word أو PDF أو Markdown.
+- 🎨 **المظهر والإعدادات:** 7 ألوان، وإعدادات مقسّمة ومشروحة بالعربي، وقيم افتراضية تناسب جهازك.
+- 🧯 **إصلاحات:**
+  - خطأ «exceeds the available context size» صار يُعالج تلقائيًا؛
+  - إصلاح خطأ JSON عند إنشاء المستندات؛
+  - إصلاح اتجاه القوائم التي فيها أسماء ملفات.
+
+### English
+- 📓 **Lemon's notebook:** long chats are compacted silently with recall, so they never hit a "context full" error.
+- ⚡ **Faster on GPUs:** larger batches, and no RAM copy of the model when RAM allows it.
+- 🥝 **Kiwi tools,** each behind an approval card:
+  - files and PowerShell;
+  - Word and PDF writing;
+  - code run and screen control;
+  - memory;
+  - optional web search through official free APIs;
+  - background tasks.
+- 🎙️ **Voice:** dictation with review before sending, and on-device Arabic read-aloud.
+- 🎨 **Draw mode («ارسم»)** with Z-Image-Turbo on GPUs.
+- ⬇️ **Background downloads** that survive closed dialogs, with one-click offers for what each feature needs.
+- ✏️ **Chat:**
+  - stop, cancel and edit;
+  - copy your own messages;
+  - save a reply as Word, PDF or Markdown.
+- 🎨 **Look and settings:** 7 themes, and grouped settings with explanations.
+
 ## [3.0.0] — 2026-11-28
 
 ### العربية
