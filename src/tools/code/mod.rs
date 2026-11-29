@@ -309,6 +309,20 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// `low` names marker `m`. A folder marker must end where a path part ends:
+/// `e:\lemon-data` is in `e:\lemon-data\x.json`, not in `e:\lemon-data-test`.
+fn names_marker(low: &str, m: &str) -> bool {
+    if !m.contains('\\') {
+        return low.contains(m);
+    }
+    low.match_indices(m).any(|(i, _)| {
+        !low[i + m.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    })
+}
+
 /// Why `text` (a command or snippet) is refused outright, or `None`.
 pub fn refuse(text: &str, s: &Session) -> Option<ToolError> {
     if text.chars().any(bidi_or_control) {
@@ -318,7 +332,7 @@ pub fn refuse(text: &str, s: &Session) -> Option<ToolError> {
         ));
     }
     let low = text.to_lowercase().replace('/', "\\");
-    if s.lemon.iter().any(|m| low.contains(m.as_str())) {
+    if s.lemon.iter().any(|m| names_marker(&low, m)) {
         return Some(ToolError::new(
             "lemon_itself",
             "the command touches Lemon's own folders, files or processes; Lemon does not run that",

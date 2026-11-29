@@ -251,6 +251,16 @@ fn refusals() {
         .code,
         "lemon_itself"
     );
+    // A folder whose name only starts like Lemon's (live test 2026-11-29: data in
+    // E:\lemon-sandbox, the user's files in E:\lemon-sandbox-test) is not Lemon's.
+    let sandbox = Session {
+        lemon: lemon_markers(&[PathBuf::from(r"E:\lemon-sandbox")]),
+        ..Default::default()
+    };
+    assert!(refuse(r"(Get-ChildItem 'E:\lemon-sandbox-test\files').Count", &sandbox).is_none());
+    for c in [r"Get-ChildItem 'E:\lemon-sandbox'", r"Get-Content E:\lemon-sandbox\settings.json"] {
+        assert_eq!(refuse(c, &sandbox).unwrap().code, "lemon_itself", "{c}");
+    }
     assert_eq!(
         refuse("Stop-Computer -Force", &s).unwrap().code,
         "closes_lemon"
