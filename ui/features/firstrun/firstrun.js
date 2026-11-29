@@ -99,22 +99,26 @@ function chooseLanguage() {
 }
 
 async function showFirstRun() {
+  // Both at once: the engine status lists the GPUs (about 2 s), the catalog is instant.
+  const statusP = api.getEngineStatus().catch(() => null);
   let cat = null;
   try { cat = await loadCatalog(true); } catch (e) { console.warn("catalog failed", e); }
-  const engineDl = (await api.getEngineStatus().catch(() => null))?.engine_download || null;
+  const engineDl = (await statusP)?.engine_download || null;
   const starter = cat?.starter || null;
   const rec = recommendedEntry(cat);
   const ollama = currentEngine() === "ollama";
 
-  const ready = starter
+  // A chat model the user already downloaded counts as ready too (not only the shipped starter).
+  const haveModel = starter || cat?.entries?.some(e => e.kind === "chat" && e.installed) ||
+    (state.models || []).some(m => !(m.capabilities || []).includes("embedding"));
+  const ready = haveModel
     ? el("div", { class: "fr-ready" }, el("span", { class: "fr-ok" }, "✔"),
-      el("div", {}, el("p", {}, t("fr_starterReady")), el("p", { class: "fr-note" }, t("fr_warmup"))))
+      el("div", {}, el("p", {}, t(starter ? "fr_starterReady" : "fr_modelReady")), el("p", { class: "fr-note" }, t("fr_warmup"))))
     : el("div", { class: "fr-ready none" }, el("div", {}, el("p", {}, t("fr_noStarter")), el("p", { class: "fr-note" }, t("fr_warmup"))));
 
-  let recBox = null, dl = null;
+  let recBox = null;
   if (rec && rec.model.file !== starter) {
     const r = recommendedCard(rec);
-    dl = r.dl;
     recBox = [el("h3", {}, t("fr_better")), r.card];
   }
 
@@ -142,8 +146,9 @@ async function showFirstRun() {
       dataNote()),
     actions: [startBtn],
     beforeClose: () => {
-      // A running download keeps going only while the dialog is open: ask first (BH-7).
-      const running = [dl, edl].filter(d => d?.busy());
+      // The engine download keeps going only while the dialog is open: ask first (BH-7).
+      // Model downloads belong to the server and keep going in the downloads manager.
+      const running = [edl].filter(d => d?.busy());
       if (!running.length) return true;
       confirmDialog(t("cancelDownloadConfirm"),
         { title: t("cancelDownloadTitle"), okText: t("stopDownload"), cancelText: t("keepDownloading"), danger: true })
