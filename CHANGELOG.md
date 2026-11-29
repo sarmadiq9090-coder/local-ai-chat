@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+- 📦 **برنامج تثبيت لليمون** `Lemon-Setup-<version>-x64.exe`: يثبّته لحسابك بلا صلاحيات مدير، مع اختصار في قائمة ابدأ وإزالة من «التطبيقات»؛ تبقى المحادثات والموديلات بعد الإزالة. / **Windows installer** (per-user, Start menu, uninstall keeps chats and models), published next to `local-ai-chat.exe`.
+
 ## [3.2.0] — 2026-11-29
 
 ### العربية

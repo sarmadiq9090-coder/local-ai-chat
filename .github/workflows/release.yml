@@ -6,6 +6,9 @@ name: Release
 #   local-ai-chat.exe          the new exe
 #   local-ai-chat.exe.sha256   "<hex>  local-ai-chat.exe" (2.2.0 and older clients require it)
 #   local-ai-chat.exe.minisig  minisign signature, trusted comment "local-ai-chat <tag>"
+#   Lemon-Setup-<version>-x64.exe          per-user installer for new users (Inno
+#                                          Setup 6, packaging/installer/lemon.iss)
+#   Lemon-Setup-<version>-x64.exe.minisig  its signature, trusted comment "Lemon-Setup <tag>"
 # plus a GitHub build-provenance attestation. Specs: docs/specs/auto-update.md,
 # docs/specs/signing.md (threat model, keys, owner setup).
 #
@@ -19,7 +22,8 @@ name: Release
 #   version  ubuntu, read-only, no checkout: reads Cargo.toml at this commit and
 #            asks the API whether tag `v<version>` exists. Outputs new=true when
 #            this run must release (main push with a new version, or a tag push).
-#   build    windows, read-only token, no secrets, no cache: test + build the exe.
+#   build    windows, read-only token, no secrets, no cache: test + build the exe
+#            and the installer.
 #   sign     bound to the `release` Environment (owner approval; allowed refs:
 #            branch main + v* tags; holds MINISIGN_SECRET_KEY / MINISIGN_PASSWORD).
 #            Runs NO repository code: downloads the build artifact, installs a
@@ -30,7 +34,7 @@ name: Release
 #            (the app's TRUSTED_PUBLIC_KEYS is empty too, a unit test ties them)
 #            it warns and skips: the release ships without a .minisig, as 2.2.0.
 #   publish  contents/attestations write: attests, creates a DRAFT release with the
-#            assets (3 when signed, 2 when signing is off; and the tag, at this
+#            assets (5 when signed, 3 when signing is off; and the tag, at this
 #            commit), checks they are all there, then publishes it.
 #   dry-run  (manual "Run workflow" only) signs with a throwaway key made in the
 #            job and verifies it with minisign AND the app's Rust verifier. No
@@ -158,6 +162,24 @@ jobs:
           sha256sum local-ai-chat.exe > local-ai-chat.exe.sha256
           cat local-ai-chat.exe.sha256
 
+      - name: Build the installer (Inno Setup 6)
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            # Not on this runner image: install the pinned free release.
+            choco install innosetup --version=6.7.1 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "could not install Inno Setup" }
+          }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup 6 not found at $iscc" }
+          & $iscc /Qp "/DAppVersion=$env:VERSION" "/DSourceExe=$PWD\target\release\local-ai-chat.exe" "/O$PWD\dist" packaging\installer\lemon.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $setup = "dist\Lemon-Setup-$env:VERSION-x64.exe"
+          if (-not (Test-Path $setup)) { throw "missing $setup" }
+          Get-Item $setup | Format-List Name, Length
+
       - name: Release notes from tag message
         if: github.ref_type == 'tag'
         shell: bash
@@ -271,6 +293,7 @@ jobs:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
           MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
           TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           umask 077
           key="$RUNNER_TEMP/minisign.key"
@@ -278,6 +301,8 @@ jobs:
           printf '%s\n' "${MINISIGN_SECRET_KEY}" > "$key"
           printf '%s\n' "${MINISIGN_PASSWORD}" |
             minisign -S -s "$key" -m dist/local-ai-chat.exe -t "local-ai-chat ${TAG}"
+          printf '%s\n' "${MINISIGN_PASSWORD}" |
+            minisign -S -s "$key" -m "dist/Lemon-Setup-${VERSION}-x64.exe" -t "Lemon-Setup ${TAG}"
 
       - name: Verify the signature against the committed public keys
         if: steps.keys.outputs.configured == 'true'
@@ -299,11 +324,35 @@ jobs:
           echo "::error::The signature does not verify with any committed public key (wrong MINISIGN_SECRET_KEY?)"
           exit 1
 
+      - name: Verify the installer's signature against the committed public keys
+        if: steps.keys.outputs.configured == 'true'
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          setup="dist/Lemon-Setup-${VERSION}-x64.exe"
+          expected="Lemon-Setup ${TAG}"
+          for pub in "$RUNNER_TEMP"/pub/*.pub; do
+            if minisign -Vm "$setup" -p "$pub"; then
+              comment=$(minisign -V -Q -m "$setup" -p "$pub")
+              if [ "$comment" = "$expected" ]; then
+                echo "Verified with $(basename "$pub"): $comment"
+                exit 0
+              fi
+              echo "::error::Trusted comment is '$comment', expected '$expected'"
+              exit 1
+            fi
+          done
+          echo "::error::The installer's signature does not verify with any committed public key"
+          exit 1
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.keys.outputs.configured == 'true'
         with:
           name: release-sig
-          path: dist/local-ai-chat.exe.minisig
+          path: |
+            dist/local-ai-chat.exe.minisig
+            dist/Lemon-Setup-*-x64.exe.minisig
           if-no-files-found: error
           retention-days: 7
 
@@ -327,13 +376,15 @@ jobs:
         working-directory: dist
         env:
           SIGNED: ${{ needs.sign.outputs.signed }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           sha256sum -c local-ai-chat.exe.sha256
-          files="local-ai-chat.exe local-ai-chat.exe.sha256"
+          setup="Lemon-Setup-${VERSION}-x64.exe"
+          files="local-ai-chat.exe local-ai-chat.exe.sha256 ${setup}"
           if [ "${SIGNED}" = "true" ]; then
-            files="$files local-ai-chat.exe.minisig"
-          elif [ -e local-ai-chat.exe.minisig ]; then
-            echo "::error::unexpected local-ai-chat.exe.minisig while signing is off"; exit 1
+            files="$files local-ai-chat.exe.minisig ${setup}.minisig"
+          elif ls ./*.minisig >/dev/null 2>&1; then
+            echo "::error::unexpected .minisig file while signing is off"; exit 1
           fi
           for f in $files; do
             [ -s "$f" ] || { echo "::error::missing $f"; exit 1; }
@@ -342,7 +393,9 @@ jobs:
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/local-ai-chat.exe
+          subject-path: |
+            dist/local-ai-chat.exe
+            dist/Lemon-Setup-*-x64.exe
 
       - name: Remove stale drafts of this tag (from an earlier failed run)
         env:

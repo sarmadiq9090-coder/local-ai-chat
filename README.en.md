@@ -85,13 +85,18 @@ Planned (see [ROADMAP.md](ROADMAP.md), Arabic):
 ## Install
 
 1. Install [Ollama](https://ollama.com/download).
-2. Download `local-ai-chat.exe` from the
-   [latest release](https://github.com/sarmadiq9090-coder/local-ai-chat/releases/latest).
-   Optionally verify it against `local-ai-chat.exe.sha256`:
+2. Download the installer `Lemon-Setup-<version>-x64.exe` from the
+   [latest release](https://github.com/sarmadiq9090-coder/local-ai-chat/releases/latest)
+   and run it. It installs for your account only (no admin prompt) into
+   `%LOCALAPPDATA%\Programs\Lemon`, adds Lemon to the Start menu (and optionally the
+   desktop), and appears in Settings → Apps for uninstalling. Uninstalling keeps your
+   chats and settings (`%APPDATA%\LocalAiChat`) and downloaded models
+   (`%LOCALAPPDATA%\LocalAiChat`).
+3. Prefer a portable copy? Download `local-ai-chat.exe` instead, optionally verify it
+   against `local-ai-chat.exe.sha256`, and run it from any folder:
    ```powershell
    (Get-FileHash .\local-ai-chat.exe -Algorithm SHA256).Hash
    ```
-3. Run it. No installer is needed; put the exe wherever you like.
 4. Open **Models** in the app and download a model (for example a small
    `qwen` or `gemma` model to start).
 

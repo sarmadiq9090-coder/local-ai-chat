@@ -29,7 +29,9 @@
 ## التثبيت
 
 1. ثبّت [Ollama](https://ollama.com/download).
-2. نزّل `local-ai-chat.exe` من صفحة [الإصدارات](https://github.com/sarmadiq9090-coder/local-ai-chat/releases) وشغّله.
+2. نزّل برنامج التثبيت `Lemon-Setup-<الإصدار>-x64.exe` من صفحة [الإصدارات](https://github.com/sarmadiq9090-coder/local-ai-chat/releases/latest) وشغّله. يثبّت ليمون لحسابك فقط بلا صلاحيات مدير، في `%LOCALAPPDATA%\Programs\Lemon`، ويضيفه إلى قائمة ابدأ (واختصار على سطح المكتب إن أردت). التحديثات بعدها تأتي من داخل البرنامج.
+   - لإزالته: الإعدادات ← التطبيقات ← Lemon ← إلغاء التثبيت. تبقى محادثاتك وإعداداتك (`%APPDATA%\LocalAiChat`) والموديلات التي نزّلتها (`%LOCALAPPDATA%\LocalAiChat`)؛ احذف المجلدين بنفسك إن أردت.
+   - ما زال `local-ai-chat.exe` وحده متاحًا في الصفحة نفسها لمن يريد نسخة محمولة بلا تثبيت.
 3. من «الموديلات» اختر موديلًا مقترحًا لجهازك ونزّله.
 
 ## البناء
