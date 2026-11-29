@@ -19,7 +19,9 @@
 // tools (toolsFor, isToolsUnsupported, toolChat, toolsEl: Kiwi tools turns for models that can take
 // them, one plain-chat retry when a template refuses tools, the "tools used" list),
 // report (reportButton: «Report this response» on every answer),
-// models (currentEngine, fmtSize, loadCatalog; downloads.offerVisionFile: the vision-file download).
+// models (currentEngine, fmtSize, loadCatalog; downloads.offerVisionFile: the vision-file download;
+// downloads.offerCatalog: the OCR helper download). «+» → «اقرأ النص من صورة بدقة»: POST /api/app/ocr
+// (the catalog's OCR helper; works with any chat model) → the text as an attachment.
 
 import { state, on, emit } from "../../core/state.js";
 import * as api from "../../core/api.js";
@@ -27,7 +29,7 @@ import { $, el, iconButton, copyText, toast, openModal } from "../../core/dom.js
 import { renderMarkdown } from "../../core/markdown.js";
 import { persistConversation, titleFrom } from "../sidebar/sidebar.js";
 import { supportsThinking, chatModels, openModelManager, currentEngine, fmtSize } from "../models/models.js";
-import { offerVisionFile } from "../models/downloads.js";
+import { offerVisionFile, offerCatalog } from "../models/downloads.js";
 import { loadCatalog } from "../models/catalog.js";
 import { fenceFor } from "../exporter/exporter.js";
 import { prepareAssistantTurn, sourcesEl } from "../assistants/assistants.js";
@@ -531,6 +533,33 @@ async function readAttachment(file) {
   }
 }
 
+/** Catalog id of the OCR helper (src/server/routes/ocr.rs). */
+const OCR_ID = "nuqta-ocr-4b";
+
+/** «اقرأ النص من صورة بدقة»: each picked image → its text (the OCR helper) as a text attachment. */
+async function addOcrFiles(fileList) {
+  for (const file of fileList || []) {
+    if (fileKind(file) !== "image") { toast(t("attach_unsupported", { name: file.name }), "error"); continue; }
+    toast(t("attach_ocrReading", { name: file.name }), "info", 8000);
+    try {
+      const res = await fetch("/api/app/ocr", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: await imageToJpeg(file) }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw Object.assign(new Error(j.error || `HTTP ${res.status}`), { code: j.code });
+      if (!j.text?.trim()) { toast(t("attach_ocrEmpty", { name: file.name }), "error", 6000); continue; }
+      state.pendingAttachments.push({ name: t("attach_ocrName", { name: file.name }), content: j.text });
+      renderChips();
+    } catch (e) {
+      if (e.code === "ocr_model_missing") { await offerOcrModel(); return; }
+      toast(t("attach_ocrFailed", { name: file.name, error: e.message }), "error", 8000);
+    }
+  }
+  updateSendButton();
+  inputEl.focus();
+}
+
+/** Offer the OCR helper's download (background manager). False when it is installed or unknown. */
+const offerOcrModel = () => offerCatalog(OCR_ID, { title: t("attach_ocrDlTitle"), text: t("attach_ocrDlText") });
+
 /** Read dropped/picked files: text (≤200 KB), PDF/Word (text from the server), images (vision models). */
 export async function addFiles(fileList) {
   for (const file of fileList || []) {
@@ -550,7 +579,9 @@ function setupPlusMenu() {
   plusBtn = $("#attachBtn");
   const fileInput = $("#fileInput");
   const imageInput = el("input", { type: "file", multiple: true, hidden: true, accept: ".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" });
-  fileInput.after(imageInput);
+  const ocrInput = el("input", { type: "file", multiple: true, hidden: true, accept: imageInput.accept });
+  fileInput.after(imageInput, ocrInput);
+  ocrInput.addEventListener("change", e => { addOcrFiles([...e.target.files]); e.target.value = ""; });
   // Copy the FileList first: clearing the input empties the live list while addFiles still awaits.
   for (const input of [fileInput, imageInput]) {
     input.addEventListener("change", e => { addFiles([...e.target.files]); e.target.value = ""; });
@@ -566,8 +597,13 @@ function setupPlusMenu() {
     imageInput.click();
   });
   visionNote = el("div", { class: "plus-note", dir: "auto", hidden: true });
+  // Not installed yet: offer the download instead of the file picker.
+  const ocrItem = item("search", "attach_ocr", "attach_ocrSub", async () => {
+    closePlusMenu(false);
+    if (!(await offerOcrModel())) ocrInput.click();
+  });
   plusMenu = el("div", { id: "plusMenu", class: "plus-menu", role: "menu", hidden: true, "aria-labelledby": "attachBtn" },
-    fileItem, imageItem, visionNote);
+    fileItem, imageItem, visionNote, ocrItem);
   boxEl.append(plusMenu);
 
   plusBtn.setAttribute("aria-haspopup", "menu");
