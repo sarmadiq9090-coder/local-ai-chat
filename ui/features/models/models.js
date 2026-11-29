@@ -208,7 +208,10 @@ function openModelMenu() {
     ...(items.length ? items : [el("div", { class: "dd-empty" }, state.models.length ? t("noChatModels") : t("noModels"))]),
     el("div", { class: "dd-sep" }),
     el("button", { type: "button", class: "dd-item", onclick: () => { closeModelMenu(); openModelManager(); } },
-      el("span", { class: "dd-icon", html: icon("cube", 16) }), el("span", { class: "dd-name" }, t("manageModels"))));
+      el("span", { class: "dd-icon", html: icon("cube", 16) }), el("span", { class: "dd-name" }, t("manageModels"))),
+    // «تجهيز ليمون» (features/setup listens to "open-setup").
+    el("button", { type: "button", class: "dd-item", onclick: () => { closeModelMenu(); emit("open-setup"); } },
+      el("span", { class: "dd-icon", html: icon("download", 16) }), el("span", { class: "dd-name" }, t("setup_menu"))));
   list.hidden = false;
   menuOpen = true;
   $("#modelBtn").setAttribute("aria-expanded", "true");

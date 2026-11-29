@@ -367,6 +367,7 @@ type Catalog = {
                                // (Qwen3.6 always runs at 16k at most: catalog::max_ctx, whatever num_ctx says)
   hardware: { ram_bytes: number | null; vram_mib: number /* largest discrete GPU; 0 = none */; gpu: string | null };
   starter: string | null;      // file name of a model shipped in <exe dir>\models\starter\, if any
+  models_free_bytes: number | null; // free space on the models folder's drive («تجهيز ليمون»); null = unknown
 };
 type CatalogEntry = {
   id: string; name: string; kind: "chat" | "embed" | "speech" | "asr" | "ocr" | "tts"; // asr/ocr: helpers in llama-server, never in /engine/models

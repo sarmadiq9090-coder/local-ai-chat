@@ -22,6 +22,8 @@
 // models (currentEngine, fmtSize, loadCatalog; downloads.offerVisionFile: the vision-file download;
 // downloads.offerCatalog: the OCR helper download). «+» → «اقرأ النص من صورة بدقة»: POST /api/app/ocr
 // (the catalog's OCR helper; works with any chat model) → the text as an attachment.
+// guide (selfNote: «دليل ليمون» on a turn about Lemon, withSelf: its one system line, offToolBar),
+// setup (explainNoVision: an image the model can't read → the image reader / another model / OCR).
 
 import { state, on, emit } from "../../core/state.js";
 import * as api from "../../core/api.js";
@@ -37,6 +39,8 @@ import { toolsFor, isToolsUnsupported, toolChat, toolsEl } from "../tools/tools.
 import { reportButton } from "../report/report.js";
 import { withNotebook, updateNotebook, pauseNotebook, recallNotes, dropStaleNotebook } from "./notebook.js";
 import { withMemory } from "../memory/memory.js";
+import { selfNote, withSelf, offToolBar } from "../guide/guide.js";
+import { explainNoVision } from "../setup/setup.js";
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, localizeDigits } from "../../core/i18n.js";
 import strings from "./strings.js";
@@ -562,10 +566,13 @@ const offerOcrModel = () => offerCatalog(OCR_ID, { title: t("attach_ocrDlTitle")
 
 /** Read dropped/picked files: text (≤200 KB), PDF/Word (text from the server), images (vision models). */
 export async function addFiles(fileList) {
+  const unreadable = []; // images the current model can't see: one explanation for all of them
   for (const file of fileList || []) {
+    if (fileKind(file) === "image" && !canSee(state.model)) { unreadable.push(file); continue; }
     const a = await readAttachment(file);
     if (a) { state.pendingAttachments.push(a); renderChips(); }
   }
+  if (unreadable.length) explainNoVision({ readText: () => addOcrFiles(unreadable) });
   renderChips();
   updateSendButton();
   inputEl.focus();
@@ -573,13 +580,13 @@ export async function addFiles(fileList) {
 
 // ---------- «+» menu ----------
 
-let plusBtn, plusMenu, imageItem, visionNote;
+let plusBtn, plusMenu, imageItem, visionNote, ocrInput;
 
 function setupPlusMenu() {
   plusBtn = $("#attachBtn");
   const fileInput = $("#fileInput");
   const imageInput = el("input", { type: "file", multiple: true, hidden: true, accept: ".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" });
-  const ocrInput = el("input", { type: "file", multiple: true, hidden: true, accept: imageInput.accept });
+  ocrInput = el("input", { type: "file", multiple: true, hidden: true, accept: imageInput.accept });
   fileInput.after(imageInput, ocrInput);
   ocrInput.addEventListener("change", e => { addOcrFiles([...e.target.files]); e.target.value = ""; });
   // Copy the FileList first: clearing the input empties the live list while addFiles still awaits.
@@ -592,7 +599,7 @@ function setupPlusMenu() {
     el("span", { class: "plus-text" }, el("span", { "data-i18n": key }, t(key)), el("small", { "data-i18n": subKey }, t(subKey))));
   const fileItem = item("file", "attach_file", "attach_fileSub", () => { closePlusMenu(); fileInput.click(); });
   imageItem = item("image", "attach_image", "attach_imageSub", () => {
-    if (imageItem.getAttribute("aria-disabled") === "true") return;
+    if (imageItem.getAttribute("aria-disabled") === "true") { closePlusMenu(false); explainNoVision({ readText: () => ocrInput.click() }); return; }
     closePlusMenu();
     imageInput.click();
   });
@@ -723,7 +730,7 @@ export async function send(presetText) {
   const attachments = presetText != null ? [] : state.pendingAttachments;
   if (!text && !attachments.length) return;
   if (!state.model) { toast(t("noModelSelected"), "error"); return; }
-  if (attachments.some(isImageAttachment) && !canSee(state.model)) { toast(t("attach_noVision"), "error", 6000); return; }
+  if (attachments.some(isImageAttachment) && !canSee(state.model)) { explainNoVision({ readText: () => ocrInput.click() }); return; }
 
   let conv = state.current;
   const isNew = !conv;
@@ -742,6 +749,7 @@ export async function send(presetText) {
   if (!conv.title) conv.title = titleFrom(text || attachments[0]?.name) || t("untitled");
 
   setComposer("");
+  offToolBar(text);
   if (isNew) { state.current = conv; emit("current"); } // also renders
   else renderConversation();
   persistConversation(conv);
@@ -779,14 +787,15 @@ async function generate(conv, fromSend = false) {
   const s = state.settings || {};
   // «دفتر ليمون»: older messages may be folded into conv.notebook (notebook.js).
   let recalled = ""; // exact old passages for this question (filled below, notebook chats only)
+  let selfText = ""; // «دليل ليمون» for a question about Lemon (guide.js), on the same user turn
   // Recalled passages ride on the newest user turn, not in the system prompt, so the cached
   // prompt prefix (system + notebook + history) stays the same from one turn to the next.
   const toSend = (system, m) => {
     const nb = withNotebook(conv, system);
     const out = buildChatMessages(nb.messages, nb.system, canSee(m));
     const i = out.findLastIndex(x => x.role === "user");
-    if (recalled && i >= 0) {
-      const note = `\n\n(Passages from earlier in this chat that may help:\n${recalled})`;
+    const note = (recalled ? `\n\n(Passages from earlier in this chat that may help:\n${recalled})` : "") + (selfText ? `\n\n${selfText}` : "");
+    if (note && i >= 0) {
       const c = out[i].content;
       out[i] = { ...out[i], content: typeof c === "string" ? c + note : [...c, { type: "text", text: note }] };
     }
@@ -794,7 +803,7 @@ async function generate(conv, fromSend = false) {
   };
   const payload = {
     model,
-    messages: toSend(withMemory(s.system_prompt), model),
+    messages: toSend(withSelf(withMemory(s.system_prompt)), model),
     temperature: Number(s.temperature ?? 0.7),
     num_ctx: Number(s.num_ctx ?? 8192),
   };
@@ -833,7 +842,9 @@ async function generate(conv, fromSend = false) {
   let useTools = false; // this turn goes through the Kiwi tools route (decided once rag is known)
   try {
     recalled = await recallNotes(conv, controller.signal);
-    if (recalled) payload.messages = toSend(withMemory(s.system_prompt), model);
+    const lastUser = conv.messages.findLast(x => x.role === "user");
+    selfText = lastUser ? await selfNote(lastUser.content || "").catch(() => "") : "";
+    if (recalled || selfText) payload.messages = toSend(withSelf(withMemory(s.system_prompt)), model);
     // Assistants (RAG): retrieve knowledge and use the assistant's system prompt/model (features/assistants).
     rag = conv.assistant_id ? await prepareAssistantTurn(conv, controller.signal) : null;
     if (rag) {
@@ -933,7 +944,7 @@ async function generate(conv, fromSend = false) {
     // Tool turns: the server builds that prompt (tool definitions), so no warm-up for them.
     const warm = !rag && !useTools
       ? async signal => {
-          const nb = withNotebook(conv, withMemory(s.system_prompt));
+          const nb = withNotebook(conv, withSelf(withMemory(s.system_prompt)));
           for await (const _ of api.chatStream({ ...payload, messages: buildChatMessages(nb.messages, nb.system, canSee(payload.model)), max_tokens: 1 }, signal)) { /* drain */ }
         }
       : null;

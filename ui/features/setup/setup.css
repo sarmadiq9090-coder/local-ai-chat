@@ -1,0 +1,33 @@
+/* setup.css — «تجهيز ليمون» list (dialog and first run) and the "no image reader" dialog. */
+
+.setup-modal { max-inline-size: 640px; }
+.setup-panel { display: flex; flex-direction: column; gap: 12px; }
+.setup-intro { margin: 0; line-height: 1.6; unicode-bidi: plaintext; text-align: start; }
+.setup-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; }
+.setup-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+.setup-row + .setup-row { border-top: 1px solid var(--line); }
+.setup-main { flex: 1; display: flex; align-items: flex-start; gap: 10px; min-inline-size: 0; cursor: default; }
+.setup-main input { margin-top: 3px; accent-color: var(--accent); cursor: pointer; }
+.setup-dot { flex: none; inline-size: 13px; block-size: 13px; margin-top: 4px; border-radius: 50%; border: 2px solid var(--line-strong); }
+.s-installed .setup-dot { background: var(--ok); border-color: var(--ok); }
+.setup-text { display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; }
+.setup-name { font-weight: 600; }
+.setup-desc { font-size: 12.5px; color: var(--muted); line-height: 1.5; unicode-bidi: plaintext; text-align: start; }
+.setup-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12.5px; text-align: end; }
+.s-installed .setup-status { color: var(--ok); }
+.s-missing .setup-status, .s-downloading .setup-status { color: var(--accent); }
+.s-unsuitable .setup-status, .s-na .setup-status, .s-ollama .setup-status { color: var(--muted); }
+.setup-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.setup-ok { margin: 0; color: var(--ok); }
+.setup-warn { margin: 0; color: var(--danger); font-size: 13px; line-height: 1.5; unicode-bidi: plaintext; text-align: start; }
+.setup-off h4 { margin: 4px 0; font-size: 14px; }
+.setup-off p { margin: 0 0 6px; font-size: 13px; }
+.setup-off-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.setup-off-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.vis-body { display: flex; flex-direction: column; gap: 8px; }
+.vis-body p { margin: 0; line-height: 1.6; unicode-bidi: plaintext; text-align: start; }
+.vis-modal .modal-foot { flex-wrap: wrap; }
+@media (max-width: 520px) {
+  .setup-row { flex-wrap: wrap; }
+  .setup-side { flex-direction: row; inline-size: 100%; justify-content: flex-end; }
+}

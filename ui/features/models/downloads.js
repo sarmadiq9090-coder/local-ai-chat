@@ -173,7 +173,8 @@ export function initDownloads() {
   $("#openModels")?.append(indicator);
   // A screen tool (or another tool) needed the model's vision file: offer it right away.
   on("needs-vision", async () => {
-    if (!(await offerVisionFile(state.model))) toast(t("attach_noVision"), "error", 8000);
+    // No vision file in the catalog for it: features/setup explains and offers another model.
+    if (!(await offerVisionFile(state.model))) emit("no-vision-file");
   });
   on("language", renderIndicator);
   poll();
