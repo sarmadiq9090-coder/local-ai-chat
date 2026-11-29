@@ -39,7 +39,8 @@ async fn start(State(s): State<AppState>, Json(b): Json<Id>) -> ApiResult<Json<V
         // The image model's main entry brings all its files (Z-Image: model, text encoder,
         // VAE), one after the other; complete ones are skipped. Each lands flat in
         // `imagegen::models_dir` (`imagegen::local_path`, also for a repo sub-folder).
-        let files: Vec<&CatalogEntry> = match imagegen::MODELS.iter().find(|m| m.entry().id == e.id) {
+        let model = imagegen::MODELS.iter().find(|m| m.entry().id == e.id);
+        let files: Vec<&CatalogEntry> = match model {
             Some(m) => m.files().map(|(_, f)| f).collect(),
             None => vec![e],
         };
