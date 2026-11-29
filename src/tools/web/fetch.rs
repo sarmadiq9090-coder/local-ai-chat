@@ -175,11 +175,13 @@ async fn pinned_get(u: &Url) -> Result<(u16, Option<String>, String, String), To
 // ---------- robots.txt ----------
 
 /// Origin → its rules for Lemon (None = everything disallowed).
+#[allow(clippy::type_complexity)]
 static ROBOTS: LazyLock<Mutex<HashMap<String, Option<Vec<(bool, String)>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The rules (allow?, path prefix) of robots.txt that apply to user agent
 /// "lemon": its own group if there is one, else the `*` group.
+#[allow(clippy::type_complexity)]
 pub fn robots_rules(txt: &str) -> Vec<(bool, String)> {
     let mut groups: Vec<(Vec<String>, Vec<(bool, String)>)> = Vec::new();
     let mut in_agents = false;
@@ -298,7 +300,7 @@ pub fn api_route(u: &Url) -> Option<(Url, Option<&'static str>, Kind, Source)> {
     let segs: Vec<String> = u
         .path_segments()?
         .filter(|s| !s.is_empty())
-        .map(|s| percent_decode(s))
+        .map(percent_decode)
         .collect();
     let wiki = |kind: &str, lang: &str| {
         (segs.len() == 2 && segs[0] == "wiki")
@@ -368,12 +370,13 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            out.push(v);
+            i += 3;
+            continue;
         }
         out.push(b[i]);
         i += 1;

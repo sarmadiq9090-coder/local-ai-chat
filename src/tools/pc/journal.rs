@@ -105,7 +105,7 @@ pub struct Undone {
     pub recycle_bin: bool,
 }
 
-fn need<'a>(v: &'a Option<String>) -> Result<&'a str, ToolError> {
+fn need(v: &Option<String>) -> Result<&str, ToolError> {
     v.as_deref()
         .ok_or_else(|| ToolError::new("journal_error", "the journal line is incomplete"))
 }

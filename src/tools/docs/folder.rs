@@ -127,8 +127,7 @@ pub fn walk(root: &Path, rules: &Rules) -> Walk {
             });
         }
     }
-    w.files
-        .sort_by(|a, b| a.rel.to_lowercase().cmp(&b.rel.to_lowercase()));
+    w.files.sort_by_key(|a| a.rel.to_lowercase());
     w
 }
 

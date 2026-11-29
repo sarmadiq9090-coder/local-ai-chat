@@ -158,11 +158,7 @@ pub fn diff(a: &[String], b: &[String]) -> Diff {
         ops.extend(added[pairs..].iter().map(|&b| Op::Added { b }));
     }
     let same = ops.iter().filter(|o| matches!(o, Op::Same)).count();
-    let similarity = if n + m == 0 {
-        100
-    } else {
-        (200 * same / (n + m)) as u32
-    };
+    let similarity = (200 * same).checked_div(n + m).unwrap_or(100) as u32;
     Diff { ops, similarity }
 }
 

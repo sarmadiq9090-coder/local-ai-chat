@@ -149,7 +149,7 @@ fn change<T>(
 pub fn list(data_dir: &Path) -> Vec<Fact> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut facts = read(&path_in(data_dir)).unwrap_or_default();
-    facts.sort_by(|a, b| b.created.cmp(&a.created));
+    facts.sort_by_key(|f| std::cmp::Reverse(f.created));
     facts
 }
 

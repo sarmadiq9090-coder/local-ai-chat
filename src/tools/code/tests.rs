@@ -66,7 +66,7 @@ fn setup(answer: bool, bypass: bool, history_tainted: bool) -> Setup {
             bypass,
             history_tainted,
             data_dir: data.clone(),
-            lemon: lemon_markers(&[data.clone()]),
+            lemon: lemon_markers(std::slice::from_ref(&data)),
             seen_data: Default::default(),
         },
     );

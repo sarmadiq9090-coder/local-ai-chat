@@ -396,6 +396,7 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 });
 
 /// Host → (next free slot, blocked until).
+#[allow(clippy::type_complexity)]
 static SLOTS: LazyLock<tokio::sync::Mutex<HashMap<String, (Instant, Option<Instant>)>>> =
     LazyLock::new(|| tokio::sync::Mutex::new(HashMap::new()));
 

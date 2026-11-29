@@ -250,7 +250,7 @@ fn windows_and_program_folders_are_protected_on_every_drive() {
 #[test]
 fn the_real_rules_protect_appdata_windows_and_lemons_data() {
     let data = temp_dir();
-    let r = Rules::system(&[data.clone()]);
+    let r = Rules::system(std::slice::from_ref(&data));
     let k = |p: &Path| safety::key(&s(&safety::canonical(p).unwrap_or(p.to_path_buf()))).unwrap();
     if let Some(app) = dirs::data_dir() {
         assert!(r.protected(&k(&app)), "APPDATA");

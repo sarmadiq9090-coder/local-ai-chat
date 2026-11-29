@@ -230,7 +230,7 @@ fn capture(max_side: u32) -> Result<Shot, String> {
         }
     }
     // GDI leaves the alpha byte 0; make it opaque.
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
     let scale = Scale::fit(w as u32, h as u32, max_side);

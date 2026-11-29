@@ -204,7 +204,7 @@ pub fn normalize(text: &str) -> String {
             let words =
                 tafqit::tafqit(&num, "none", &tafqit::Opts::default()).unwrap_or_else(|_| {
                     num.chars()
-                        .filter_map(|d| digit_word(d))
+                        .filter_map(digit_word)
                         .collect::<Vec<_>>()
                         .join(" ")
                 });
@@ -279,9 +279,8 @@ pub fn pieces(text: &str) -> Vec<String> {
         if matches!(
             c,
             '.' | '!' | '?' | '؟' | '،' | '؛' | ':' | '\n' | ',' | ';'
-        ) {
-            flush(&mut cur, &mut out);
-        } else if cur.chars().count() >= PIECE_CHARS && c.is_whitespace() {
+        ) || (cur.chars().count() >= PIECE_CHARS && c.is_whitespace())
+        {
             flush(&mut cur, &mut out);
         }
     }

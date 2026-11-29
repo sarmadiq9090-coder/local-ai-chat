@@ -586,6 +586,7 @@ fn docx_paragraph_runs_are_replaced_in_the_first_run() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn translate_md_writes_a_new_file_next_to_it() {
     let (ctx, cards, dir) = setup(true);
     let (llm, f) = fake();

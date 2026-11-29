@@ -234,6 +234,7 @@ impl Scale {
     }
 
     /// A screenshot point → the physical screen pixel it shows (its centre).
+    #[allow(clippy::wrong_self_convention)]
     pub fn to_screen(&self, x: i64, y: i64) -> Result<(i32, i32), ToolError> {
         if x < 0 || y < 0 || x >= i64::from(self.shot_w) || y >= i64::from(self.shot_h) {
             return Err(ToolError::new(
@@ -354,7 +355,7 @@ pub fn has_card_number(text: &str) -> bool {
                     }
                 })
                 .sum();
-            sum % 10 == 0
+            sum.is_multiple_of(10)
         }
     };
     let flush = |digits: &mut Vec<u32>| {
