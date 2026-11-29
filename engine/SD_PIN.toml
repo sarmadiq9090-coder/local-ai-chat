@@ -3,8 +3,9 @@
 #
 # CI and the packaging scripts fetch this zip at BUILD time with
 # `python -I tools/fetch_sd.py --out <layout>\engine\sd`, which checks size + SHA-256
-# and extracts only the files in `ship` (from the zip's root). Lemon never
-# downloads the engine at run time.
+# and extracts only the files in `ship` (from the zip's root). The portable build fetches
+# the same zip at run time the first time drawing is used (src/engine/extras.rs, same
+# checks; the pin is embedded).
 #
 # The binaries come from stable-diffusion.cpp's build-tagged release
 # `master-1104-5dcfa79` (https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1104-5dcfa79,

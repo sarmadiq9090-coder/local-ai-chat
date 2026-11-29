@@ -4,7 +4,8 @@
 # CI and the packaging scripts fetch these zips at BUILD time with
 # `python -I tools/fetch_whisper.py --arch x64 --out <layout>\engine\whisper`, which
 # checks size + SHA-256 and extracts only the files in `ship` (from the zip's
-# `zip_dir` folder). Lemon never downloads the engine at run time.
+# `zip_dir` folder). The portable build fetches the same zip at run time the first
+# time dictation is used (src/engine/extras.rs, same checks; the pin is embedded).
 #
 # The binaries come from whisper.cpp's build-tagged prerelease `b5907`
 # (https://github.com/ggml-org/whisper.cpp/releases/tag/b5907, commit below); the
