@@ -4,6 +4,18 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.2.0] — 2026-11-29
+
+### العربية
+- 🧠 **نموذج رئيسي أقوى للأجهزة القوية: Qwen3.6 35B.** اخترناه بعد مقارنة عمياء لستة نماذج. جودته في العربية تساوي Gemma 26B، لكنه أسرع منه بنحو 45% في الرد، وأسرع بخمس مرات في قراءة النصوص الطويلة. ينجح في البرمجة، ويفهم الصور. يختاره ليمون تلقائيًا للأجهزة التي فيها 48 GB رام وكرت شاشة 8 GB، وتبقى الأجهزة الأخرى على ما يناسبها.
+- 🎙️ **كتابة بالكلام أدق:** نموذج Qwen3-ASR يخطئ في العربية أقل من Whisper بنحو الثلث. يعمل على المعالج بجانب النموذج الرئيسي، ويبقى Whisper بديلًا.
+- 🔎 **«اقرأ النص من صورة بدقة»:** خيار جديد في قائمة «+»، يستعمل نموذج Nuqta المتخصص بقراءة الصفحات العربية الممسوحة.
+
+### English
+- 🧠 **Qwen3.6 35B-A3B is the recommended main model** on PCs with 48 GB RAM or more and an 8 GB GPU, at up to 16k context. It ties Gemma 26B on Arabic quality and is faster.
+- 🎙️ **Qwen3-ASR 1.7B for dictation:** about a third fewer Arabic errors than Whisper. It runs on the CPU, with Whisper as the fallback.
+- 🔎 **Accurate text from an image** with Nuqta Arabic OCR 4B, from the «+» menu.
+
 ## [3.1.0] — 2026-11-29
 
 ### العربية

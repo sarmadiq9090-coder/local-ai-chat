@@ -19,7 +19,8 @@
 //!   llama.cpp's default thread count (the physical cores): WP5 measured that
 //!   faster than offloading to an integrated GPU or using 4 threads.
 //! - Up to 3 starts per request (the first plus 2 restarts), each probing
-//!   `/health` for at most 60 s; then the error (with the log tail) goes to the
+//!   `/health` for at most 60 s (10 min while it answers 503, i.e. still loading
+//!   a large model from a cold disk); then the error (with the log tail) goes to the
 //!   caller.
 //! - After `idle_unload_minutes` without a request (setting, default 10,
 //!   0 = never) both instances are stopped to free RAM and VRAM.
@@ -63,6 +64,9 @@ pub const ENGINE_DIR_ENV: &str = "LEMON_ENGINE_DIR";
 
 /// Longest wait for `/health` to answer 200 after a spawn.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
+/// Longest wait while the server answers 503 (still loading the model): a cold first
+/// load of Qwen3.6 35B-A3B (22 GB) took 228 s on 2026-11-29.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(600);
 /// Starts per request: the first one plus 2 restarts.
 const MAX_STARTS: usize = 3;
 /// Log lines kept in memory (for errors and the FA check) and the size at
@@ -726,27 +730,32 @@ impl LlamaEngine {
     }
 
     async fn wait_ready(&self, inst: &mut Instance) -> anyhow::Result<()> {
-        let deadline = Instant::now() + READY_TIMEOUT;
+        let started = Instant::now();
         let url = format!("{}/health", inst.base());
         let mut delay = Duration::from_millis(100);
+        // The server answered 503 (`Loading model`): it is alive and reading the file.
+        let mut loading = false;
         loop {
             if let Some(Ok(Some(status))) = inst.child.as_mut().map(Child::try_wait) {
                 anyhow::bail!("engine exited during start ({status})");
             }
-            let ok = self
+            let status = self
                 .http
                 .get(&url)
                 .timeout(Duration::from_secs(2))
                 .send()
                 .await
-                .is_ok_and(|r| r.status().is_success());
-            if ok {
-                return Ok(());
+                .map(|r| r.status());
+            match status {
+                Ok(s) if s.is_success() => return Ok(()),
+                Ok(s) if s == reqwest::StatusCode::SERVICE_UNAVAILABLE => loading = true,
+                _ => {}
             }
+            let limit = if loading { LOAD_TIMEOUT } else { READY_TIMEOUT };
             anyhow::ensure!(
-                Instant::now() < deadline,
+                started.elapsed() < limit,
                 "engine did not answer within {} s",
-                READY_TIMEOUT.as_secs()
+                limit.as_secs()
             );
             tokio::time::sleep(delay).await;
             delay = (delay * 2).min(Duration::from_secs(1));
@@ -767,17 +776,20 @@ impl LlamaEngine {
             .map(|f| Arc::new(StdMutex::new(f)))
     }
 
-    async fn chat_ctx(&self, requested: Option<u32>) -> u32 {
-        match requested {
+    /// The context for a chat with `model`: the request's, else the setting, never above
+    /// the model's own limit ([`super::catalog::max_ctx`]).
+    async fn chat_ctx(&self, model: &str, requested: Option<u32>) -> u32 {
+        let n = match requested {
             Some(n) => n.clamp(512, 131_072),
             None => self.settings.read().await.num_ctx,
-        }
+        };
+        super::catalog::max_ctx(model).map_or(n, |max| n.min(max))
     }
 
     /// Load `model` as the chat instance ahead of the first message, so the first answer
     /// doesn't wait for the load. A model switch still waits for running streams.
     pub async fn warm(&self, model: &str) -> anyhow::Result<()> {
-        let ctx = self.chat_ctx(None).await;
+        let ctx = self.chat_ctx(model, None).await;
         self.ensure_chat(model, ctx).await.map(|_| ())
     }
 
@@ -931,8 +943,16 @@ impl Engine for LlamaEngine {
                 };
                 for entry in rd.flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    let is_model =
-                        valid_model_id(&name) && !name.to_ascii_lowercase().starts_with("mmproj");
+                    // Helpers (speech to text, OCR) are not chat models: never listed.
+                    let helper = super::catalog::by_file(&name).is_some_and(|e| {
+                        matches!(
+                            e.kind,
+                            super::catalog::Kind::Asr | super::catalog::Kind::Ocr
+                        )
+                    });
+                    let is_model = valid_model_id(&name)
+                        && !name.to_ascii_lowercase().starts_with("mmproj")
+                        && !helper;
                     let meta = entry.metadata().ok();
                     if is_model && meta.as_ref().is_some_and(|m| m.is_file()) {
                         let mut caps = capabilities(&name);
@@ -958,7 +978,7 @@ impl Engine for LlamaEngine {
     fn ensure_running<'a>(&'a self, model: &'a str) -> BoxFut<'a, ()> {
         Box::pin(async move {
             let _busy = Busy::new(&self.activity);
-            let ctx = self.chat_ctx(None).await;
+            let ctx = self.chat_ctx(model, None).await;
             self.ensure_chat(model, ctx).await.map(|_| ())
         })
     }
@@ -967,7 +987,7 @@ impl Engine for LlamaEngine {
         Box::pin(async move {
             // Taken first so idle unload cannot stop the server under us.
             let busy = Busy::new(&self.activity);
-            let ctx = self.chat_ctx(req.num_ctx).await;
+            let ctx = self.chat_ctx(&req.model, req.num_ctx).await;
             // The lease lives as long as the stream: no switch cuts it.
             let (base, key, lease) = self.ensure_chat(&req.model, ctx).await?;
             let mut body = json!({

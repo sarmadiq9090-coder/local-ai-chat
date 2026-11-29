@@ -34,6 +34,11 @@ pub enum Kind {
     Embed,
     /// Speech-to-text model for voice chat (whisper.cpp `.bin`, run by `crate::voice`).
     Speech,
+    /// Speech-to-text model run by a second, CPU-only llama-server (`crate::voice`);
+    /// its `mmproj` is the audio encoder. Preferred over [`Kind::Speech`] when installed.
+    Asr,
+    /// Text-from-image helper (`POST /ocr`), loaded into the chat instance on demand.
+    Ocr,
     /// Text-to-speech voice for read-aloud (VITS `.onnx`, run by `crate::voice::tts`).
     Tts,
     /// Image model (stable-diffusion.cpp, run by `crate::imagegen`); only in
@@ -113,12 +118,13 @@ pub fn mmproj_name(model_file: &str) -> String {
 
 const APACHE: &str = "Apache-2.0";
 const QWEN_LICENCE: &str = "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE";
+const QWEN36_LICENCE: &str = "https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/main/LICENSE";
 const GEMMA_LICENCE: &str = "https://ai.google.dev/gemma/docs/gemma_4_license";
 const MIT_BGE: &str = "https://huggingface.co/BAAI/bge-m3/blob/main/LICENSE";
 const MIT_WHISPER: &str = "https://github.com/openai/whisper/blob/main/LICENSE";
 const CC_BY_NC: &str = "https://creativecommons.org/licenses/by-nc/4.0/";
 
-/// Pinned entries, checked against the HF API on 2026-11-28.
+/// Pinned entries, checked against the HF API on 2026-11-28 (Qwen3.6, Qwen3-ASR and Nuqta on 2026-11-29).
 pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "qwen3.5-0.8b",
@@ -311,8 +317,43 @@ pub const CATALOG: &[CatalogEntry] = &[
         licence: APACHE,
         licence_url: GEMMA_LICENCE,
         desc: Text {
-            ar: "جودة نموذج كبير بسرعة نموذج صغير (MoE)، لجهاز بذاكرة \u{2066}32 GB\u{2069} أو أكثر؛ ممتاز في العربية.",
-            en: "Big-model quality at small-model speed (MoE), for a computer with 32 GB or more; excellent Arabic.",
+            ar: "جودة نموذج كبير بسرعة نموذج صغير (MoE)، لجهاز بذاكرة \u{2066}32 GB\u{2069} أو أكثر؛ ممتاز في العربية، والأفضل في الترجمة إلى العربية.",
+            en: "Big-model quality at small-model speed (MoE), for a computer with 32 GB or more; excellent Arabic, and the best at translating into Arabic.",
+        },
+    },
+    // The main model for strong PCs (`recommend`): the blind comparison of 2026-11-29 (brain
+    // projects/lemon/eval/2026-11-29/REPORT.md; RTX 2070 8 GB, 64 GB RAM): Arabic quality ties
+    // Gemma 4 26B (91 vs 93 Claude judge, 90 vs 90 GPT judge), 22.1 vs 15.4 tok/s generation,
+    // 976 vs 188 tok/s prompt reading, code 15/15, tool JSON 10/10; peak RAM 24.2 GB and
+    // VRAM 6.6 GB at 16k. Honours `enable_thinking=false`. Gemma stays the better EN→AR translator.
+    CatalogEntry {
+        id: "qwen3.6-35b-a3b",
+        name: "Qwen3.6 35B-A3B",
+        kind: Kind::Chat,
+        repo: "unsloth/Qwen3.6-35B-A3B-GGUF",
+        revision: "a483e9e6cbd595906af30beda3187c2663a1118c",
+        model: CatalogFile {
+            file: "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
+            size: 22_360_456_160,
+            sha256: "707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450",
+        },
+        mmproj: Some(CatalogFile {
+            file: "mmproj-F16.gguf",
+            size: 899_283_680,
+            sha256: "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f",
+        }),
+        params: "35B",
+        moe: true,
+        thinking: true,
+        ctx: 16384,
+        starter: false,
+        tools: true,
+        arabic: "good",
+        licence: APACHE,
+        licence_url: QWEN36_LICENCE,
+        desc: Text {
+            ar: "الأقوى والأسرع للأجهزة القوية (ذاكرة \u{2066}48 GB\u{2069} أو أكثر وكرت شاشة \u{2066}8 GB\u{2069}): عربية ممتازة، وبرمجة قوية، ويقرأ الصور.",
+            en: "The strongest and fastest for powerful PCs (48 GB of RAM or more and an 8 GB graphics card): excellent Arabic, strong coding, and it reads images.",
         },
     },
     CatalogEntry {
@@ -339,6 +380,42 @@ pub const CATALOG: &[CatalogEntry] = &[
         desc: Text {
             ar: "نموذج فهرسة للمساعدين (البحث في مستنداتك)، ممتاز في العربية. لا يصلح للمحادثة.",
             en: "An indexing model for assistants (searching your documents), excellent in Arabic. Not for chat.",
+        },
+    },
+    // Speech to text in llama-server (`crate::voice`, a second instance on the CPU:
+    // `--device none --no-mmproj-offload`, so it sits beside a GPU chat model). The
+    // 2026-11-29 comparison (synthetic Arabic voice, 5 clips): 33.3 % WER on the CPU vs
+    // whisper medium 48.7 %, turbo 51.3 %, small 56.4 %; 1.9 s per clip on an i9-10900; English tie.
+    // Apache-2.0 (model card of Qwen/Qwen3-ASR-1.7B; the repos ship no LICENSE file).
+    CatalogEntry {
+        id: "qwen3-asr-1.7b",
+        name: "Qwen3-ASR 1.7B",
+        kind: Kind::Asr,
+        repo: "ggml-org/Qwen3-ASR-1.7B-GGUF",
+        revision: "3b2c29585c2180452ccb14d3b6b58127f352400d",
+        model: CatalogFile {
+            file: "Qwen3-ASR-1.7B-Q8_0.gguf",
+            size: 2_165_035_232,
+            sha256: "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d",
+        },
+        // The audio encoder (`--mmproj`).
+        mmproj: Some(CatalogFile {
+            file: "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf",
+            size: 355_709_376,
+            sha256: "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883",
+        }),
+        params: "1.7B",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "good",
+        licence: APACHE,
+        licence_url: "https://huggingface.co/Qwen/Qwen3-ASR-1.7B",
+        desc: Text {
+            ar: "أدق نموذج لتحويل الكلام العربي إلى نص (أخطاؤه أقل بنحو الثلث من Whisper). يعمل على المعالج بجانب نموذج المحادثة، بلا إنترنت. لا يصلح للمحادثة.",
+            en: "The most accurate Arabic speech-to-text model (about a third fewer errors than Whisper). Runs on the CPU next to the chat model, offline. Not for chat.",
         },
     },
     CatalogEntry {
@@ -421,6 +498,40 @@ pub const CATALOG: &[CatalogEntry] = &[
         desc: Text {
             ar: "تحويل الكلام إلى نص للأجهزة الضعيفة: سريع جدًا، لكن دقة العربية أقل بوضوح. لا يصلح للمحادثة.",
             en: "Speech to text for slower PCs: very fast, but Arabic accuracy is clearly lower. Not for chat.",
+        },
+    },
+    // Reading text in hard images and scans (`POST /ocr`, run in the chat instance, so it
+    // swaps the GPU model out and back: about 29 s load + 12 s reload). The 2026-11-29
+    // comparison: hard scans 2.5 % CER vs Qwen3.6 vision 4.1 % (39 % fewer errors), 1.6 s
+    // per image; standard images tie. Fine-tuned from Qwen3.5-4B, Apache-2.0 (repo LICENSE).
+    CatalogEntry {
+        id: "nuqta-ocr-4b",
+        name: "Nuqta Arabic OCR 4B",
+        kind: Kind::Ocr,
+        repo: "SalahALHaismawi/Nuqta-Arabic-OCR-4B-GGUF",
+        revision: "f4fdd78f8bfce76caac5f9e9b6f12d5b0bede140",
+        model: CatalogFile {
+            file: "nuqta-ocr-4b-Q4_K_M.gguf",
+            size: 2_899_676_000,
+            sha256: "f404e54dbedd6984058b512c5401fa3288b3debf14f4213cd1bc2ce31e961e5e",
+        },
+        mmproj: Some(CatalogFile {
+            file: "nuqta-ocr-4b-mmproj-f16.gguf",
+            size: 672_423_072,
+            sha256: "69499fb23498321a16c6467084e55cf9a294d69b49809c8b962df5db4ab11026",
+        }),
+        params: "4B",
+        moe: false,
+        thinking: false,
+        ctx: 8192,
+        starter: false,
+        tools: false,
+        arabic: "good",
+        licence: APACHE,
+        licence_url: "https://huggingface.co/SalahALHaismawi/Nuqta-Arabic-OCR-4B-GGUF/blob/main/LICENSE",
+        desc: Text {
+            ar: "يقرأ النص العربي من الصور والصفحات الممسوحة بدقة عالية (أخطاؤه أقل من نموذج المحادثة في الصور الصعبة). يُستعمل عند الطلب فقط، ولا يصلح للمحادثة.",
+            en: "Reads Arabic text from images and scanned pages very accurately (fewer errors than the chat model on hard images). Used only on request; not for chat.",
         },
     },
     // Read-aloud voice (`crate::voice::tts`): Meta's MMS Arabic VITS voice (reads plain,
@@ -580,6 +691,19 @@ pub fn by_file(file: &str) -> Option<&'static CatalogEntry> {
         .find(|e| e.model.file.eq_ignore_ascii_case(file))
 }
 
+/// Models whose context is capped at their catalog `ctx`, whatever the setting.
+/// Qwen3.6 35B-A3B on an RTX 2070 8 GB (2026-11-29, Lemon's flags, `-ngl auto`): a 7.4k-token
+/// prompt runs at 16k, but at 32k (what «تلقائي» picks with 28 GiB+ and a card) the prompt
+/// fails with `ErrorOutOfDeviceMemory` after 2k tokens.
+const CTX_CAPPED: &[&str] = &["qwen3.6-35b-a3b"];
+
+/// The largest context `file` may run with, if it is limited ([`CTX_CAPPED`]).
+pub fn max_ctx(file: &str) -> Option<u32> {
+    by_file(file)
+        .filter(|e| CTX_CAPPED.contains(&e.id))
+        .map(|e| e.ctx)
+}
+
 /// The starter model (picked by WP5; WP9 bundles it).
 pub fn starter() -> Option<&'static CatalogEntry> {
     CATALOG.iter().find(|e| e.starter)
@@ -638,10 +762,16 @@ pub struct Recommendation {
 ///   the models that run well on the CPU (2.8 of 3, no Chinese/English drift,
 ///   about 15 tok/s on 4 threads). Qwen3.5 4B/9B and Gemma 4 E4B scored no
 ///   higher and run 2-3x slower on the CPU (4-8 tok/s).
-/// - Gemma 4 26B-A4B at 32k with 28 GiB of RAM or more AND a discrete card with
-///   7 GiB or more: the best score (2.9, tool calls 100 %) at about 18 tok/s with
-///   the experts on the CPU (`-ngl auto` fits them). On the CPU alone it makes
-///   6 tok/s and needs over 2 min for a 2k-token prompt, so not without a card.
+/// - The big MoE models need 28 GiB of RAM or more AND a discrete card of
+///   [`BIG_MOE_VRAM_MIB`] or more (`-ngl auto` fits them, the experts stay on the CPU;
+///   both used 6.6 GB of an 8 GB card). On the CPU alone Gemma 26B makes 6 tok/s and
+///   needs over 2 min for a 2k-token prompt, so not without a card.
+///   - Qwen3.6 35B-A3B from [`QWEN36_RAM_GIB`] (the 2026-11-29 comparison: the same Arabic
+///     quality as Gemma 26B, 44 % faster generation, 5x faster prompt reading, 15/15 code).
+///     Its peak RAM is 24.2 GB, 5 GB more than Gemma's 19.2 GB; keeping the spare Gemma
+///     has on a 32 GB PC (about 10 GiB) needs about 33 GiB, so 32 GB PCs keep Gemma.
+///   - Gemma 4 26B-A4B at 32k below that (a 32 GB PC): the best WP5 score (2.9, tool
+///     calls 100 %) at about 18 tok/s.
 pub fn recommend(ram_bytes: u64, vram_mib: u64) -> Recommendation {
     const GIB: u64 = 1024 * 1024 * 1024;
     let tier = match ram_bytes {
@@ -650,14 +780,23 @@ pub fn recommend(ram_bytes: u64, vram_mib: u64) -> Recommendation {
         r if r < 28 * GIB => "16",
         _ => "32",
     };
-    let id = if tier == "32" && vram_mib >= 7 * 1024 {
-        "gemma-4-26b-a4b"
-    } else {
+    let id = if tier != "32" || vram_mib < BIG_MOE_VRAM_MIB {
         STARTER_ID
+    } else if ram_bytes >= QWEN36_RAM_GIB * GIB {
+        QWEN36_ID
+    } else {
+        GEMMA26_ID
     };
     let ctx = by_id(id).map_or(8192, |e| e.ctx);
     Recommendation { tier, id, ctx }
 }
+
+/// Smallest discrete card (MiB) for the big MoE models (8 GB cards report 8176-8220).
+const BIG_MOE_VRAM_MIB: u64 = 7 * 1024;
+/// RAM (GiB) from which Qwen3.6 35B-A3B is the pick (a 48 GB PC reports about 47.8).
+const QWEN36_RAM_GIB: u64 = 40;
+const QWEN36_ID: &str = "qwen3.6-35b-a3b";
+const GEMMA26_ID: &str = "gemma-4-26b-a4b";
 
 /// Catalog id of the bundled starter model.
 const STARTER_ID: &str = "gemma-4-e2b";
@@ -712,6 +851,15 @@ mod tests {
             by_file("ggml-large-v3-turbo-q5_0.bin").unwrap().kind,
             Kind::Speech
         );
+        // The helpers run in llama-server: their projector is required.
+        for id in ["qwen3-asr-1.7b", "nuqta-ocr-4b"] {
+            let e = by_id(id).unwrap();
+            assert!(matches!(e.kind, Kind::Asr | Kind::Ocr) && e.mmproj.is_some());
+        }
+        assert_eq!(
+            by_id("qwen3-asr-1.7b").unwrap().mmproj_name(),
+            "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf"
+        );
         // The read-aloud voice, from its repo's onnx/ folder.
         let tts = by_id("mms-tts-ara").unwrap();
         assert_eq!(tts.kind, Kind::Tts);
@@ -750,12 +898,21 @@ mod tests {
                 "{ram} GB, {vram} MiB"
             );
         }
-        assert_eq!(
-            recommend(32 * GIB - 400_000_000, 8220).id,
-            "gemma-4-26b-a4b"
-        );
+        // A 32 GB PC with an 8 GB card: Gemma 26B at 32k.
+        assert_eq!(recommend(32 * GIB - 400_000_000, 8220).id, GEMMA26_ID);
+        assert_eq!(recommend(32 * GIB - 400_000_000, 8176).ctx, 32768);
+        assert_eq!(recommend(40 * GIB - 1, 8220).id, GEMMA26_ID);
+        // 48 GB or more with an 8 GB card: Qwen3.6 at 16k.
+        assert_eq!(recommend(48 * GIB - 400_000_000, 8176).id, QWEN36_ID);
         assert_eq!(recommend(64 * GIB, 8220).tier, "32");
-        assert_eq!(recommend(64 * GIB, 8220).ctx, 32768);
+        assert_eq!(recommend(64 * GIB, 8220).ctx, 16384);
+        assert_eq!(recommend(64 * GIB, 24576).id, QWEN36_ID);
+        let q = by_id(QWEN36_ID).unwrap();
+        assert_eq!(max_ctx(q.model.file), Some(16384));
+        assert_eq!(max_ctx("gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"), None);
+        assert_eq!(max_ctx("unknown.gguf"), None);
+        assert!(q.tools && q.thinking && q.moe && q.mmproj.is_some());
+        assert_eq!(q.mmproj_name(), "mmproj-Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf");
         assert_eq!(recommend(16 * GIB, 0).ctx, 8192);
         assert_eq!(starter().unwrap().id, STARTER_ID);
     }

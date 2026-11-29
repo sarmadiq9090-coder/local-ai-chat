@@ -50,7 +50,8 @@ impl Extra {
             Kind::Speech => Some(Extra::Whisper),
             Kind::Image => Some(Extra::Sd),
             Kind::Tts => Some(Extra::Tts),
-            Kind::Chat | Kind::Embed => None,
+            // Asr/Ocr run in llama-server, which every build has.
+            Kind::Chat | Kind::Embed | Kind::Asr | Kind::Ocr => None,
         }
     }
 }
@@ -285,5 +286,6 @@ mod tests {
         assert_eq!(Extra::for_kind(Kind::Image), Some(Extra::Sd));
         assert_eq!(Extra::for_kind(Kind::Tts), Some(Extra::Tts));
         assert_eq!(Extra::for_kind(Kind::Chat), None);
+        assert_eq!(Extra::for_kind(Kind::Asr), None);
     }
 }

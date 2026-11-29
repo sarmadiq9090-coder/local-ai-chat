@@ -52,7 +52,7 @@ struct FullStatus {
 async fn status(State(s): State<AppState>) -> Json<FullStatus> {
     let hw = hardware(&s).await;
     Json(FullStatus {
-        stt: voice::status(&s.paths, &hw.setting, &hw.devices).await,
+        stt: voice::status(&s.paths, &hw.setting, &hw.devices, &hw.llama_exe).await,
         tts: tts::status(&s.paths),
     })
 }

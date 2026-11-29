@@ -307,10 +307,15 @@ async fn catalog_list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
             v["total_size"] = json!(e.total_size());
             v["installed"] = json!(have.is_some());
             v["source"] = json!(have.map(|m| m.source));
-            // voice: the speech models and the read-aloud voice are not .gguf files, so
-            // the engine's list never has them.
-            if matches!(e.kind, catalog::Kind::Speech | catalog::Kind::Tts)
-                && crate::voice::entry_path(&s.paths, e).is_some()
+            // voice: the speech models and the read-aloud voice are not .gguf files, and the
+            // helpers (Asr, Ocr) are left out of it, so the engine's list never has them.
+            if matches!(
+                e.kind,
+                catalog::Kind::Speech
+                    | catalog::Kind::Tts
+                    | catalog::Kind::Asr
+                    | catalog::Kind::Ocr
+            ) && crate::voice::entry_path(&s.paths, e).is_some()
             {
                 v["installed"] = json!(true);
                 v["source"] = json!(ModelSource::User);
@@ -413,7 +418,9 @@ async fn remove(State(s): State<AppState>, Json(b): Json<DeleteBody>) -> ApiResu
         });
     }
     s.engines.llama.release(model).await;
-    if catalog::by_file(model).is_some_and(|e| e.kind == catalog::Kind::Speech) {
+    if catalog::by_file(model)
+        .is_some_and(|e| matches!(e.kind, catalog::Kind::Speech | catalog::Kind::Asr))
+    {
         crate::voice::stop().await; // the speech server holds its model file open
     }
     if catalog::by_file(model).is_some_and(|e| e.kind == catalog::Kind::Tts) {
