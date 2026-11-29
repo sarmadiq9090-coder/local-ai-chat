@@ -1,0 +1,10 @@
+/* code-run.css — «البرمجة»: commands, code and diffs on cards and in the tools list. */
+.cr-pre { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--code); color: var(--text); font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; max-block-size: 320px; overflow: auto; }
+.cr-diff .cr-add { color: var(--ok); }
+.cr-diff .cr-del { color: var(--danger); }
+.cr-diff .cr-hunk { color: var(--muted); }
+.cr-run .cr-cmd { margin: 4px 0; max-block-size: 140px; }
+.cr-out summary { cursor: pointer; }
+.cr-badge { display: inline-block; padding: 0 6px; border-radius: 6px; border: 1px solid var(--danger); color: var(--danger); font-size: 12px; }
+.cr-sub2 { margin-inline-start: 56px; }
+.cr-warn { color: var(--danger); }

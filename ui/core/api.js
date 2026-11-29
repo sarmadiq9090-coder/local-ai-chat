@@ -83,12 +83,17 @@ export const listModels = engine => request("GET", `/api/app/engine/models${engi
 export const getCatalog = () => request("GET", "/api/app/engine/catalog");
 export const warmModel = model => request("POST", "/api/app/engine/warmup", { model });
 export const deleteModel = model => request("DELETE", "/api/app/engine/delete", { model });
+/** «دفتر ليمون»: old passages of a chat matching a question. → {excerpts:[{role,text}], mode}. */
+export const recall = (body, signal) => request("POST", "/api/app/recall", body, signal);
 
 /** Stream a chat completion. Yields ChatEvent objects ({type: "loading" | "content" | "reasoning" | "tool_calls" | "done", ...}). */
 export const chatStream = (payload, signal) => streamPost("/api/app/engine/chat", payload, signal);
 
-/** Download a catalog model (bundled engine). Yields {status: "downloading", completed, total} | {status: "verifying"} | {status: "success", model}. */
-export const pullCatalog = (id, signal) => streamPost("/api/app/engine/pull", { id }, signal);
+/** Background downloads of catalog models (the server owns them; closing a dialog doesn't stop them). → {jobs: [{id, name, state, done, total, speed, error, code}]} */
+export const listDownloads = () => request("GET", "/api/app/downloads");
+/** Start (or join) the download of catalog entry `id` (chat, embedding, speech or image model). → {job} */
+export const startDownload = id => request("POST", "/api/app/downloads", { id });
+export const cancelDownload = id => request("POST", "/api/app/downloads/cancel", { id });
 
 /** Pull an Ollama model by tag. Yields Ollama's {status, digest?, total?, completed?}. */
 export const pullModel = (model, signal) => streamPost("/api/app/engine/pull", { engine: "ollama", model }, signal);
@@ -144,3 +149,48 @@ export const pickToolFile = (title, label) => request("POST", "/api/app/tools/pi
 /** Native Open dialog for InstaFind's bahth.exe (saved in settings). → {path | null}. */
 export const pickInstaFind = (title, label) => request("POST", "/api/app/tools/pick-instafind", { title, label });
 export const openReminders = () => request("POST", "/api/app/tools/open-reminders");
+/** «التحكم بالملفات»: allow / remove a folder read without a card. → {allowed_folders}. */
+export const allowToolFolder = path => request("POST", "/api/app/tools/folders", { add: path });
+export const removeToolFolder = path => request("POST", "/api/app/tools/folders", { remove: path });
+/** Undo the PC tools' last change (`id`: only if that entry is still the last). → {ok, undone: {op, path, to, recycle_bin}}; 400 nothing_to_undo | not_last. */
+export const undoToolChange = id => request("POST", "/api/app/tools/undo", id ? { id } : {});
+/** «⏹ إيقاف»: stop every screen task now (features/screen). */
+export const stopScreen = () => request("POST", "/api/app/screen/stop");
+
+// ---------- chat attachments (the composer's «+» menu) ----------
+/** Text of a PDF or Word file (`blob` = the file). → {name, text, truncated, warning}. */
+export async function extractAttachment(name, blob) {
+  const res = await fetch(`/api/app/attach/extract?name=${enc(name)}`, {
+    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: blob,
+  });
+  if (!res.ok) throw await httpError(res);
+  return res.json();
+}
+/** Stop the bundled engine's model now (it starts again, e.g. with a new vision file, on the next request). */
+export const unloadEngine = () => request("POST", "/api/app/engine/unload");
+// ---------- writing (features/writing) ----------
+/** The user's own prompt templates → {templates: [{id, title, text}]}. */
+export const getWritingTemplates = () => request("GET", "/api/app/writing/templates");
+/** Save the whole list of the user's templates → the saved list. */
+export const saveWritingTemplates = templates => request("PUT", "/api/app/writing/templates", { templates });
+
+// «ذاكرة ليمون» (features/memory)
+export const getMemory = () => request("GET", "/api/app/memory");
+export const addMemory = text => request("POST", "/api/app/memory", { text });
+export const editMemory = (id, text) => request("PUT", `/api/app/memory/${enc(id)}`, { text });
+export const deleteMemory = id => request("DELETE", `/api/app/memory/${enc(id)}`);
+export const clearMemory = () => request("DELETE", "/api/app/memory");
+export const getMemoryPrompt = () => request("GET", "/api/app/memory/prompt");
+// «البحث في الإنترنت» (features/memory)
+export const getWebSources = () => request("GET", "/api/app/web/sources");
+export const continueResearch = (researchId, source) => request("POST", "/api/app/web/research/continue", source ? { research_id: researchId, source } : { research_id: researchId });
+
+// Background tasks «المهام» (features/tasks; src/tasks).
+export const listTasks = () => request("GET", "/api/app/tasks");
+export const startTask = (goal, model) => request("POST", "/api/app/tasks", { goal, model });
+export const getTask = id => request("GET", `/api/app/tasks/${enc(id)}`);
+export const taskAction = (id, action) => request("POST", `/api/app/tasks/${enc(id)}/${enc(action)}`);
+
+// «حفظ كملف» under a reply (chat): format "docx" | "pdf" | "md" | "txt"; pdf takes `html`.
+export const saveReply = body => request("POST", "/api/app/save-reply", body);
+export const revealSavedReply = path => request("POST", "/api/app/save-reply/reveal", { path });

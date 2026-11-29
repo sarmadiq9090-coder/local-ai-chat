@@ -32,6 +32,13 @@ pub enum Kind {
     Chat,
     /// Embedding model for assistants (RAG).
     Embed,
+    /// Speech-to-text model for voice chat (whisper.cpp `.bin`, run by `crate::voice`).
+    Speech,
+    /// Text-to-speech voice for read-aloud (VITS `.onnx`, run by `crate::voice::tts`).
+    Tts,
+    /// Image model (stable-diffusion.cpp, run by `crate::imagegen`); only in
+    /// [`IMAGE_CATALOG`], downloaded to `models\images\` so chat lists never see it.
+    Image,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -44,7 +51,7 @@ pub struct Text {
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct CatalogEntry {
-    /// Stable catalog id (`POST /engine/pull {id}`).
+    /// Stable catalog id (`POST /downloads {id}`).
     pub id: &'static str,
     pub name: &'static str,
     pub kind: Kind,
@@ -53,7 +60,7 @@ pub struct CatalogEntry {
     pub revision: &'static str,
     pub model: CatalogFile,
     /// Vision projector (`--mmproj`), downloaded as `mmproj-<model file>`.
-    /// None for every 3.0 entry: the chat UI sends no images yet.
+    /// Set where the chat can send images (the «+» menu's Image item).
     pub mmproj: Option<CatalogFile>,
     pub params: &'static str,
     pub moe: bool,
@@ -76,9 +83,11 @@ pub struct CatalogEntry {
 
 impl CatalogEntry {
     /// `https://huggingface.co/<repo>/resolve/<revision>/<file>`.
+    /// Text-to-speech voices live in the repo's [`TTS_DIR`] folder.
     pub fn url(&self, file: &str) -> String {
+        let dir = if self.kind == Kind::Tts { TTS_DIR } else { "" };
         format!(
-            "https://huggingface.co/{}/resolve/{}/{}",
+            "https://huggingface.co/{}/resolve/{}/{dir}{}",
             self.repo, self.revision, file
         )
     }
@@ -94,6 +103,9 @@ impl CatalogEntry {
     }
 }
 
+/// Folder of the [`Kind::Tts`] files in their HF repo (Transformers.js layout).
+pub const TTS_DIR: &str = "onnx/";
+
 /// `mmproj-<model file>`: the projector for `model_file` (skipped by model listings).
 pub fn mmproj_name(model_file: &str) -> String {
     format!("mmproj-{model_file}")
@@ -103,6 +115,8 @@ const APACHE: &str = "Apache-2.0";
 const QWEN_LICENCE: &str = "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE";
 const GEMMA_LICENCE: &str = "https://ai.google.dev/gemma/docs/gemma_4_license";
 const MIT_BGE: &str = "https://huggingface.co/BAAI/bge-m3/blob/main/LICENSE";
+const MIT_WHISPER: &str = "https://github.com/openai/whisper/blob/main/LICENSE";
+const CC_BY_NC: &str = "https://creativecommons.org/licenses/by-nc/4.0/";
 
 /// Pinned entries, checked against the HF API on 2026-11-28.
 pub const CATALOG: &[CatalogEntry] = &[
@@ -281,7 +295,12 @@ pub const CATALOG: &[CatalogEntry] = &[
             size: 16_947_541_728,
             sha256: "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
         },
-        mmproj: None,
+        // Vision projector (images in chat); checked against the HF API on 2026-11-28.
+        mmproj: Some(CatalogFile {
+            file: "mmproj-F16.gguf",
+            size: 1_193_058_784,
+            sha256: "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f",
+        }),
         params: "26B",
         moe: true,
         thinking: false,
@@ -320,6 +339,232 @@ pub const CATALOG: &[CatalogEntry] = &[
         desc: Text {
             ar: "نموذج فهرسة للمساعدين (البحث في مستنداتك)، ممتاز في العربية. لا يصلح للمحادثة.",
             en: "An indexing model for assistants (searching your documents), excellent in Arabic. Not for chat.",
+        },
+    },
+    CatalogEntry {
+        id: "whisper-large-v3-turbo",
+        name: "Whisper large-v3 turbo",
+        kind: Kind::Speech,
+        repo: "ggerganov/whisper.cpp",
+        revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
+        model: CatalogFile {
+            file: "ggml-large-v3-turbo-q5_0.bin",
+            size: 574_041_195,
+            sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+        },
+        mmproj: None,
+        params: "809M",
+        moe: false,
+        thinking: false,
+        // Not a chat context: whisper decodes 30 s windows.
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "ok",
+        licence: "MIT",
+        licence_url: MIT_WHISPER,
+        desc: Text {
+            ar: "نموذج تحويل الكلام إلى نص للمحادثة الصوتية (يعمل على المعالج، بلا إنترنت). لا يصلح للمحادثة.",
+            en: "A speech-to-text model for voice chat (runs on the CPU, offline). Not for chat.",
+        },
+    },
+    // Smaller speech tiers for PCs without a usable GPU (`crate::voice::auto_tier`).
+    // Measured on an i9-10900 CPU, 8 threads, 14.6 s of English: turbo 16 s,
+    // medium 7.8 s, small 1.9 s.
+    CatalogEntry {
+        id: "whisper-medium",
+        name: "Whisper medium",
+        kind: Kind::Speech,
+        repo: "ggerganov/whisper.cpp",
+        revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
+        model: CatalogFile {
+            file: "ggml-medium-q5_0.bin",
+            size: 539_212_467,
+            sha256: "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
+        },
+        mmproj: None,
+        params: "769M",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "ok",
+        licence: "MIT",
+        licence_url: MIT_WHISPER,
+        desc: Text {
+            ar: "تحويل الكلام إلى نص، أسرع بمرتين من «turbo» على المعالج؛ دقة العربية أقل قليلًا. لا يصلح للمحادثة.",
+            en: "Speech to text, twice as fast as turbo on the CPU; Arabic accuracy is a little lower. Not for chat.",
+        },
+    },
+    CatalogEntry {
+        id: "whisper-small",
+        name: "Whisper small",
+        kind: Kind::Speech,
+        repo: "ggerganov/whisper.cpp",
+        revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
+        model: CatalogFile {
+            file: "ggml-small-q8_0.bin",
+            size: 264_464_607,
+            sha256: "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f",
+        },
+        mmproj: None,
+        params: "244M",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "weak",
+        licence: "MIT",
+        licence_url: MIT_WHISPER,
+        desc: Text {
+            ar: "تحويل الكلام إلى نص للأجهزة الضعيفة: سريع جدًا، لكن دقة العربية أقل بوضوح. لا يصلح للمحادثة.",
+            en: "Speech to text for slower PCs: very fast, but Arabic accuracy is clearly lower. Not for chat.",
+        },
+    },
+    // Read-aloud voice (`crate::voice::tts`): Meta's MMS Arabic VITS voice (reads plain,
+    // undiacritized Arabic letters; 16 kHz), the ONNX export from Xenova (Transformers.js).
+    // CC-BY-NC-4.0: allowed because Lemon is free (owner decision D-087).
+    CatalogEntry {
+        id: "mms-tts-ara",
+        name: "Arabic voice (MMS)",
+        kind: Kind::Tts,
+        repo: "Xenova/mms-tts-ara",
+        revision: "e9dd80f91dcc6fb96b590806bb15421ec6d381c4",
+        model: CatalogFile {
+            file: "model.onnx",
+            size: 114_259_574,
+            sha256: "2013fb0953a5689568b2abc1c2596ec1711c938d5ddbeabc73e2a41fc8efa08e",
+        },
+        mmproj: None,
+        params: "36M",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "ok",
+        licence: "CC-BY-NC-4.0",
+        licence_url: CC_BY_NC,
+        desc: Text {
+            ar: "صوت عربي لقراءة الردود بصوت عالٍ (يعمل على المعالج، بلا إنترنت). لا يصلح للمحادثة.",
+            en: "An Arabic voice that reads replies aloud (runs on the CPU, offline). Not for chat.",
+        },
+    },
+];
+
+/// Image models (`crate::imagegen`), kept out of [`CATALOG`] so the chat model
+/// lists and downloads never show them. Checked against the HF API on 2026-11-29.
+pub const IMAGE_CATALOG: &[CatalogEntry] = &[
+    // Z-Image-Turbo (Tongyi-MAI, Apache-2.0): the GPU model, three files that sd-cli loads
+    // together (src/imagegen MODELS). Measured 2026-11-29 on an RTX 2070 8 GB: 1024×1024,
+    // 8 steps, about 24 s per image, peak VRAM 6.6 GB (31 s when held to 4 GB).
+    CatalogEntry {
+        id: "z-image-turbo",
+        name: "Z-Image-Turbo",
+        kind: Kind::Image,
+        repo: "leejet/Z-Image-Turbo-GGUF",
+        revision: "c61c0e422dc8b541b7548cf33a4ef8302b0f8085",
+        model: CatalogFile {
+            file: "z_image_turbo-Q4_K.gguf",
+            size: 3_864_250_304,
+            sha256: "14b375ab4f226bc5378f68f37e899ef3c2242b8541e61e2bc1aff40976086fbd",
+        },
+        mmproj: None,
+        params: "6B",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        // Fed the English translation (Arabic descriptions are translated first).
+        arabic: "weak",
+        licence: "Apache-2.0",
+        licence_url: "https://www.apache.org/licenses/LICENSE-2.0",
+        desc: Text {
+            ar: "نموذج رسم عالي الجودة (\u{2066}1024×1024\u{2069}): وجوه وأيدٍ سليمة، صورة في نحو نصف دقيقة مع كرت شاشة. يفهم الوصف بالإنجليزية، ويُترجَم الوصف العربي تلقائيًا.",
+            en: "A high-quality image model (1024×1024): clean faces and hands, an image in about half a minute with a graphics card. It reads English; Arabic descriptions are translated first.",
+        },
+    },
+    CatalogEntry {
+        id: "z-image-text-encoder",
+        name: "Qwen3-4B-Instruct-2507",
+        kind: Kind::Image,
+        repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+        revision: "a06e946bb6b655725eafa393f4a9745d460374c9",
+        model: CatalogFile {
+            file: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            size: 2_497_281_120,
+            sha256: "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+        },
+        mmproj: None,
+        params: "4B",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "weak",
+        licence: "Apache-2.0",
+        licence_url: "https://www.apache.org/licenses/LICENSE-2.0",
+        desc: Text {
+            ar: "قارئ الوصف لنموذج Z-Image-Turbo.",
+            en: "The description reader of Z-Image-Turbo.",
+        },
+    },
+    CatalogEntry {
+        id: "z-image-vae",
+        name: "FLUX.1 VAE",
+        kind: Kind::Image,
+        repo: "Comfy-Org/z_image_turbo",
+        revision: "6fc90a3b1b653e935a0d175e260736de25b84df5",
+        model: CatalogFile {
+            file: "split_files/vae/ae.safetensors",
+            size: 335_304_388,
+            sha256: "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+        },
+        mmproj: None,
+        params: "84M",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "weak",
+        licence: "Apache-2.0",
+        licence_url: "https://www.apache.org/licenses/LICENSE-2.0",
+        desc: Text {
+            ar: "مفكّك الصورة لنموذج Z-Image-Turbo.",
+            en: "The image decoder of Z-Image-Turbo.",
+        },
+    },
+    // SD-Turbo: the small model for drawing on the CPU (no suitable graphics card).
+    CatalogEntry {
+        id: "sd-turbo",
+        name: "SD-Turbo",
+        kind: Kind::Image,
+        repo: "Green-Sky/SD-Turbo-GGUF",
+        revision: "19a31586d02d64a73b4419bc193b3ecfaf38e1f0",
+        model: CatalogFile {
+            file: "sd_turbo-f16-q8_0.gguf",
+            size: 2_023_745_376,
+            sha256: "d50be7655f0a554cf8041c145d88b210bd5f3c545423119dee62ae08cae51580",
+        },
+        mmproj: None,
+        params: "865M",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        // Its text encoder reads English only: Arabic descriptions are translated first.
+        arabic: "weak",
+        licence: "Stability AI Community License",
+        licence_url: "https://huggingface.co/stabilityai/sd-turbo/blob/main/LICENSE.md",
+        desc: Text {
+            ar: "نموذج رسم صغير وسريع (\u{2066}512×512\u{2069}): صورة في ثوانٍ مع كرت شاشة. يفهم الوصف بالإنجليزية، ويُترجَم الوصف العربي تلقائيًا.",
+            en: "A small, fast image model (512×512): an image in seconds with a graphics card. It reads English; Arabic descriptions are translated first.",
         },
     },
 ];
@@ -434,7 +679,12 @@ mod tests {
                 assert_eq!(f.sha256.len(), 64, "{}", f.file);
                 assert!(f.sha256.chars().all(|c| c.is_ascii_hexdigit()));
                 assert!(f.size > 0);
-                assert!(f.file.ends_with(".gguf") && !f.file.contains(['/', '\\']));
+                let ext = match e.kind {
+                    Kind::Speech => ".bin",
+                    Kind::Tts => ".onnx",
+                    _ => ".gguf",
+                };
+                assert!(f.file.ends_with(ext) && !f.file.contains(['/', '\\']));
             }
             assert!(e.licence_url.starts_with("https://"));
             assert!(!e.desc.ar.is_empty() && !e.desc.en.is_empty());
@@ -448,6 +698,27 @@ mod tests {
         );
         assert_eq!(by_file("qwen3.5-4b-q4_k_m.GGUF").unwrap().id, "qwen3.5-4b");
         assert_eq!(e.mmproj_name(), "mmproj-Qwen3.5-4B-Q4_K_M.gguf");
+        // Speech tiers, best first (voice chat falls back in this order).
+        let speech: Vec<_> = CATALOG
+            .iter()
+            .filter(|e| e.kind == Kind::Speech)
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(
+            speech,
+            ["whisper-large-v3-turbo", "whisper-medium", "whisper-small"]
+        );
+        assert_eq!(
+            by_file("ggml-large-v3-turbo-q5_0.bin").unwrap().kind,
+            Kind::Speech
+        );
+        // The read-aloud voice, from its repo's onnx/ folder.
+        let tts = by_id("mms-tts-ara").unwrap();
+        assert_eq!(tts.kind, Kind::Tts);
+        assert_eq!(
+            tts.url(tts.model.file),
+            "https://huggingface.co/Xenova/mms-tts-ara/resolve/e9dd80f91dcc6fb96b590806bb15421ec6d381c4/onnx/model.onnx"
+        );
     }
 
     #[test]

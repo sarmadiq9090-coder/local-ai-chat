@@ -20,6 +20,7 @@ mod config;
 mod crash_log;
 mod engine;
 mod error;
+mod imagegen;
 mod more_from;
 mod online;
 mod server;
@@ -28,9 +29,11 @@ mod storage;
 #[cfg_attr(not(feature = "store"), allow(dead_code))]
 mod store;
 mod system;
+mod tasks;
 mod tools;
 #[cfg(not(feature = "store"))]
 mod update;
+mod voice;
 mod window;
 
 // The Store build has no self-updater (src/update.rs), the only user of this crate.

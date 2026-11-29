@@ -52,6 +52,7 @@ Statically linked into `local-ai-chat.exe`.
 | getrandom | 0.4.3 | MIT OR Apache-2.0 |
 | mime_guess | 2.0.5 | MIT |
 | minisign-verify | 0.3.0 | MIT |
+| ort | 2.0.0-rc.15 | MIT OR Apache-2.0 |
 | pdf-extract | 0.12.1 | MIT |
 | reqwest | 0.13.5 | MIT OR Apache-2.0 |
 | rust-embed | 8.13.0 | MIT |
@@ -64,6 +65,7 @@ Statically linked into `local-ai-chat.exe`.
 | unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | uuid | 1.29.0 | Apache-2.0 OR MIT |
 | webview2-com (Windows only) | 0.39.1 | MIT |
+| windows (Windows only) | 0.62.2 | MIT OR Apache-2.0 |
 | windows-core (Windows only) | 0.62.2 | MIT OR Apache-2.0 |
 | windows-sys (Windows only) | 0.61.2 | MIT OR Apache-2.0 |
 | winresource (build-time only, not shipped) | 0.1.34 | MIT |
@@ -74,21 +76,21 @@ Statically linked into `local-ai-chat.exe`.
 
 <!-- generated:licence-groups -->
 <!-- Written by tools/make_notices.py; do not edit by hand. -->
-The Windows build ships 219 crates. Their licenses, as declared in
+The Windows build ships 227 crates. Their licenses, as declared in
 each crate's `Cargo.toml` (spellings of the same OR-list merged):
 
 | License expression | Crates |
 |---|---|
-| Apache-2.0 OR MIT | 129 |
+| Apache-2.0 OR MIT | 136 |
 | MIT | 41 |
 | Unicode-3.0 | 18 |
 | Apache-2.0 OR MIT OR Zlib | 4 |
 | MIT OR Unlicense | 4 |
+| ISC | 3 |
 | Proprietary (FastKiwi own code, vendored) | 3 |
 | (MIT OR Apache-2.0) AND Unicode-3.0 | 2 |
 | Apache-2.0 | 2 |
 | Apache-2.0 OR ISC OR MIT | 2 |
-| ISC | 2 |
 | (Apache-2.0 OR MIT) AND BSD-3-Clause | 1 |
 | 0BSD OR Apache-2.0 OR MIT | 1 |
 | Apache-2.0 AND ISC | 1 |

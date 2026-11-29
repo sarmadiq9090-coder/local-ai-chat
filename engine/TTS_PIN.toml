@@ -1,0 +1,44 @@
+# Pinned ONNX Runtime for Lemon's read-aloud voice (src/voice/tts.rs, CPU only).
+#
+# The packaging scripts fetch these archives at BUILD time with
+# `python -I tools/fetch_tts.py --arch x64 --out <layout>\engine\tts`, which checks
+# size + SHA-256 and extracts only the files in `ship` (from the archive's `dir`
+# folder). The portable build fetches the same archive at run time the first time
+# read-aloud is used (src/engine/extras.rs, same checks; the pin is embedded). The
+# voice itself is a catalog model (`mms-tts-ara`, Kind::Tts).
+#
+# onnxruntime.dll is Microsoft's official build (1.28.2, MIT) as shipped in
+# sherpa-onnx's Windows release v2.0.3 (Apache-2.0,
+# https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3), taken from its
+# `sherpa-onnx-native-lib-win-<arch>-2.0.3.jar` (a plain zip, 8 MB instead of the
+# 30 MB .tar.bz2; its onnxruntime.dll is byte-identical to the one in the
+# `win-<arch>-shared-MT-Release.tar.bz2`, checked 2026-11-29). Only that one DLL is
+# used: sherpa-onnx's own TTS can't run the voice (since v2.0.0 it has no espeak-ng
+# phonemizer, and its VITS runner expects a different model signature), so Lemon
+# runs the MMS model with ONNX Runtime directly. The "MT" build links the C runtime
+# statically: no Visual C++ redistributable needed. Sizes and digests match
+# GitHub's asset digests (checked 2026-11-29).
+#
+# To upgrade: change `version`, the URLs, sizes, digests and `dir`, keep
+# `PINNED_ORT` in src/voice/tts.rs in step (the ort crate needs ONNX Runtime 1.17 or
+# newer), and re-run the read-aloud smoke test.
+
+version = "2.0.3"
+onnxruntime = "1.28.2"
+licence = "MIT (ONNX Runtime), distributed in sherpa-onnx's Apache-2.0 release"
+
+[arch.x64]
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-native-lib-win-x64-2.0.3.jar"
+size = 8427962
+sha256 = "26a9072f4a47be3a73bfbbba5f25e6e8b84b24734be651de2d480ae753ae6508"
+dir = "sherpa-onnx/native/win-x64/"
+# onnxruntime.dll: 17799168 B, sha256 7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25
+ship = ["onnxruntime.dll"]
+
+[arch.arm64]
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-native-lib-win-arm64-2.0.3.jar"
+size = 8024289
+sha256 = "8b3cb58bf3d31d9c6c80d3742455ecfea9df06ed0409d8bf90d12208063f1d30"
+dir = "sherpa-onnx/native/win-arm64/"
+# onnxruntime.dll: 17635328 B, sha256 968d081836cad9af537105f59e34d4997bca2ce6d78ff39d3e47660620e8a642
+ship = ["onnxruntime.dll"]

@@ -24,6 +24,7 @@ export function conversationToMarkdown(conv) {
     if (m.role === "user") {
       out.push(`## ${t("you")}`, "", m.content || "", "");
       for (const a of m.attachments || []) {
+        if (a.kind === "image") { out.push(`**${t("fileHeader")}: ${a.name}**`, ""); continue; } // images: name only
         const f = fenceFor(a.content);
         out.push(`**${t("fileHeader")}: ${a.name}**`, "", f, a.content, f, "");
       }

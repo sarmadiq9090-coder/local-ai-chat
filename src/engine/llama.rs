@@ -144,6 +144,19 @@ pub(crate) struct ArgSpec<'a> {
     pub mmproj: Option<&'a Path>,
     /// No discrete GPU: run on the CPU (see [`server_args`]).
     pub cpu_only: bool,
+    /// Enough RAM to read the whole model into memory (`--load-mode none`, no mmap).
+    pub load_all: bool,
+}
+
+/// Chat batch size on a GPU (`-b`/`-ub`): measured on Gemma 4 26B-A4B, RTX 2070 8 GB,
+/// 4k-token prompt: 161 → 195-215 prompt tok/s (2026-11-28; generation unchanged).
+const GPU_BATCH: &str = "2048";
+/// Read the model fully into RAM when total RAM ≥ model size + this much (GiB).
+const LOAD_ALL_SPARE_GIB: f64 = 8.0;
+
+/// Whether to load a model of `model_bytes` fully into RAM on a PC with `ram_gib`. Pure.
+pub(crate) fn should_load_all(model_bytes: u64, ram_gib: f64) -> bool {
+    ram_gib > 0.0 && ram_gib >= model_bytes as f64 / (1u64 << 30) as f64 + LOAD_ALL_SPARE_GIB
 }
 
 /// Prompt cache limit of the chat server in MiB (`--cache-ram`).
@@ -184,6 +197,14 @@ pub(crate) fn server_args(s: &ArgSpec) -> Vec<OsString> {
             // The server keeps old prompts' caches in RAM, up to 8 GiB by default; for
             // Qwen3.5 that took the 4B to 12 GB of RAM in WP5. 1 GiB keeps the speed.
             push(&["--cache-ram", CACHE_RAM_MIB]);
+            // Measured (see GPU_BATCH): bigger batches and no mmap read prompts 20-30 % faster
+            // and use ~3 GB less RAM; `--fit` still places the layers.
+            if !s.cpu_only {
+                push(&["-b", GPU_BATCH, "-ub", GPU_BATCH]);
+            }
+            if s.load_all {
+                push(&["--load-mode", "none"]);
+            }
             if let Some(n) = s.n_cpu_moe {
                 push(&["--n-cpu-moe", &n.to_string()]);
             }
@@ -651,6 +672,13 @@ impl LlamaEngine {
             n_cpu_moe: None,
             mmproj: mmproj.as_deref(),
             cpu_only,
+            load_all: role == Role::Chat
+                && should_load_all(
+                    std::fs::metadata(model)
+                        .map(|m| m.len())
+                        .unwrap_or(u64::MAX / 2),
+                    crate::system::total_ram_gb(),
+                ),
         });
         let mut cmd = Command::new(exe);
         cmd.args(&args)
@@ -797,25 +825,95 @@ async fn pump<R: AsyncRead + Unpin>(
     }
 }
 
+/// `(request tokens, context size)` from llama-server's "request (8208 tokens) exceeds the
+/// available context size (8192 tokens)" error, else `None`.
+fn overflow_tokens(err: &str) -> Option<(usize, usize)> {
+    if !err.contains("exceeds the available context size") {
+        return None;
+    }
+    let mut nums = err
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|s| s.parse().ok());
+    // Skip the HTTP status code if it is in the text.
+    let mut first: usize = nums.next()?;
+    if first == 400 {
+        first = nums.next()?;
+    }
+    Some((first, nums.next()?))
+}
+
+/// Drop the oldest turns so the prompt fits in about 70 % of `have` tokens (the rest is
+/// room for the answer). Keeps the leading system messages and the last message; a kept
+/// part always starts with a user turn so tool calls never lose their call. `None` when
+/// nothing can be dropped.
+fn trim_history(msgs: &[Value], need: usize, have: usize) -> Option<Vec<Value>> {
+    // An image part counts as a fixed ~1 KB, not its base64 size (images cost a few hundred
+    // tokens each, whatever their file size).
+    let size = |m: &Value| match m["content"].as_array() {
+        Some(parts) => parts
+            .iter()
+            .map(|p| match p["type"].as_str() {
+                Some("image_url") => 1000,
+                _ => p.to_string().len(),
+            })
+            .sum::<usize>()
+            .max(1),
+        None => m.to_string().len().max(1),
+    };
+    let total: usize = msgs.iter().map(size).sum();
+    let per_byte = need as f64 / total as f64;
+    let target = (have as f64 * 0.7) as usize;
+    let head = msgs.iter().take_while(|m| m["role"] == "system").count();
+    if msgs.len() <= head + 1 {
+        return None;
+    }
+    let mut est = need as f64;
+    let mut start = head;
+    // Drop at least one turn, then keep going until the estimate fits.
+    while start < msgs.len() - 1 && (start == head || est > target as f64) {
+        est -= size(&msgs[start]) as f64 * per_byte;
+        start += 1;
+    }
+    // Start the kept tail at a user message.
+    while start < msgs.len() - 1 && msgs[start]["role"] != "user" {
+        start += 1;
+    }
+    let mut out: Vec<Value> = msgs[..head].to_vec();
+    out.extend_from_slice(&msgs[start..]);
+    (out.len() < msgs.len()).then_some(out)
+}
+
 /// What a GGUF can do: from its catalog entry, else guessed from the name.
+/// "tools" (the chat sends turns through the Kiwi tools route): catalog entries with
+/// `tools: true`, and chat files that are not in the catalog (unknown: allowed; the chat
+/// falls back to a plain reply once when the engine refuses tools, `tools_unsupported`).
 pub(crate) fn capabilities(file: &str) -> Vec<String> {
     use super::catalog::{Kind, by_file};
-    let caps: &[&str] = match by_file(file) {
-        Some(e) if e.kind == Kind::Embed => &["embedding"],
-        Some(e) if e.thinking => &["completion", "thinking"],
-        Some(_) => &["completion"],
+    let mut caps: Vec<&str> = match by_file(file) {
+        Some(e) if e.kind == Kind::Embed => vec!["embedding"],
+        Some(e) => {
+            let mut c = vec!["completion"];
+            if e.thinking {
+                c.push("thinking");
+            }
+            if e.tools {
+                c.push("tools");
+            }
+            c
+        }
         None => {
             let n = file.to_ascii_lowercase();
             if ["embed", "bge", "minilm", "nomic", "e5-"]
                 .iter()
                 .any(|k| n.contains(k))
             {
-                &["embedding"]
+                vec!["embedding"]
             } else {
-                &["completion"]
+                vec!["completion", "tools"]
             }
         }
     };
+    caps.dedup();
     caps.iter().map(|c| c.to_string()).collect()
 }
 
@@ -837,8 +935,13 @@ impl Engine for LlamaEngine {
                         valid_model_id(&name) && !name.to_ascii_lowercase().starts_with("mmproj");
                     let meta = entry.metadata().ok();
                     if is_model && meta.as_ref().is_some_and(|m| m.is_file()) {
+                        let mut caps = capabilities(&name);
+                        // Its projector next to it (`mmproj-<file>`): the model can see images.
+                        if dir.join(super::catalog::mmproj_name(&name)).is_file() {
+                            caps.push("vision".into());
+                        }
                         out.push(ModelInfo {
-                            capabilities: Some(capabilities(&name)),
+                            capabilities: Some(caps),
                             id: name,
                             source: *source,
                             size: meta.map(|m| m.len()),
@@ -887,18 +990,56 @@ impl Engine for LlamaEngine {
             // No switch sent (deep thinking off, or a model without one): ask the template to
             // answer directly. Templates without the flag (Gemma 4 E2B in WP5) ignore it.
             body["chat_template_kwargs"] = json!({ "enable_thinking": req.think.unwrap_or(false) });
-            let resp = self
-                .http
-                .post(format!("{base}/v1/chat/completions"))
-                .bearer_auth(&key)
-                .json(&body)
-                .send()
-                .await
-                .context("engine is not reachable")?;
-            if !resp.status().is_success() {
-                anyhow::bail!("engine: {}", super::error_text(resp).await);
+            // A long chat outgrows the context: drop the oldest turns and try again.
+            let mut tries = 0;
+            let mut repaired = false;
+            loop {
+                let resp = self
+                    .http
+                    .post(format!("{base}/v1/chat/completions"))
+                    .bearer_auth(&key)
+                    .json(&body)
+                    .send()
+                    .await
+                    .context("engine is not reachable")?;
+                if resp.status().is_success() {
+                    return Ok(super::sse::chat_events(resp, (busy, lease)));
+                }
+                let err = super::error_text(resp).await;
+                // A tool call in the history whose arguments are not JSON (cut short, or
+                // saved by an older version): replace them with `{}` and try once more.
+                if super::is_tool_args_error(&err) {
+                    let fixed = !repaired
+                        && body["messages"]
+                            .as_array_mut()
+                            .is_some_and(|m| super::repair_tool_args(m));
+                    if fixed {
+                        repaired = true;
+                        continue;
+                    }
+                    // The UI maps the `tool_args_invalid` marker to its own message.
+                    anyhow::bail!("tool_args_invalid: {err}");
+                }
+                // The model's chat template cannot take tools: the UI answers once without them.
+                if body.get("tools").is_some() && super::is_tool_template_error(&err) {
+                    anyhow::bail!("tools_unsupported: {err}");
+                }
+                let fit = overflow_tokens(&err).and_then(|(need, have)| {
+                    let msgs = body["messages"].as_array()?;
+                    trim_history(msgs, need, have)
+                });
+                match fit {
+                    Some(msgs) if tries < 4 => {
+                        body["messages"] = Value::Array(msgs);
+                        tries += 1;
+                    }
+                    // The UI maps the `context_too_long` marker to its own message.
+                    _ if overflow_tokens(&err).is_some() => anyhow::bail!(
+                        "context_too_long: the message is too long for the context length ({ctx} tokens)"
+                    ),
+                    _ => anyhow::bail!("engine: {err}"),
+                }
             }
-            Ok(super::sse::chat_events(resp, (busy, lease)))
         })
     }
 
@@ -973,6 +1114,73 @@ mod unit {
     use super::*;
     use crate::engine::ChatEvent;
 
+    #[test]
+    fn load_all_needs_model_plus_spare_ram() {
+        let gib = 1u64 << 30;
+        assert!(should_load_all(17 * gib, 64.0));
+        assert!(!should_load_all(17 * gib, 24.0));
+        assert!(!should_load_all(2 * gib, 0.0)); // RAM unknown
+        let mut a = server_args(&ArgSpec {
+            model: Path::new("m.gguf"),
+            port: 1,
+            api_key: "k",
+            ctx: 8192,
+            flash_attn: true,
+            role: Role::Chat,
+            n_cpu_moe: None,
+            mmproj: None,
+            cpu_only: false,
+            load_all: true,
+        });
+        let s: Vec<String> = a
+            .drain(..)
+            .map(|o| o.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            s.windows(2).any(|w| w == ["-ub", "2048"])
+                && s.windows(2).any(|w| w == ["--load-mode", "none"])
+        );
+    }
+
+    #[test]
+    fn overflow_error_is_parsed() {
+        let e = "400 Bad Request: request (8208 tokens) exceeds the available context size (8192 tokens), try increasing it";
+        assert_eq!(overflow_tokens(e), Some((8208, 8192)));
+        assert_eq!(
+            overflow_tokens(
+                "request (9000 tokens) exceeds the available context size (4096 tokens)"
+            ),
+            Some((9000, 4096))
+        );
+        assert_eq!(overflow_tokens("400 Bad Request: something else"), None);
+    }
+
+    #[test]
+    fn trim_keeps_system_last_and_starts_at_user() {
+        let m = |r: &str, c: &str| json!({ "role": r, "content": c });
+        let long = "x".repeat(1000);
+        let msgs = vec![
+            m("system", "sys"),
+            m("user", &long),
+            m("assistant", &long),
+            m("user", &long),
+            json!({ "role": "assistant", "content": null, "tool_calls": [] }),
+            m("tool", &long),
+            m("assistant", &long),
+            m("user", "last question"),
+        ];
+        let out = trim_history(&msgs, 8208, 8192).unwrap();
+        assert_eq!(out[0]["role"], "system");
+        assert_eq!(out.last().unwrap()["content"], "last question");
+        assert!(out.len() < msgs.len());
+        assert_eq!(out[1]["role"], "user");
+        // Far over budget: everything but system + last goes.
+        let out = trim_history(&msgs, 100_000, 8192).unwrap();
+        assert_eq!(out.len(), 2);
+        // Nothing to drop.
+        assert!(trim_history(&[m("system", "s"), m("user", "q")], 9000, 8192).is_none());
+    }
+
     fn strings(a: &[OsString]) -> Vec<String> {
         a.iter().map(|s| s.to_string_lossy().into_owned()).collect()
     }
@@ -988,6 +1196,7 @@ mod unit {
             n_cpu_moe: None,
             mmproj: None,
             cpu_only: false,
+            load_all: false,
         }))
     }
 
@@ -1028,6 +1237,7 @@ mod unit {
             n_cpu_moe: None,
             mmproj: None,
             cpu_only: true,
+            load_all: false,
         }));
         assert_eq!(val(&a, "-ngl"), Some("0"));
         assert_eq!(val(&a, "--device"), Some("none"));
@@ -1062,6 +1272,7 @@ mod unit {
             n_cpu_moe: Some(20),
             mmproj: Some(Path::new(r"C:\m\mmproj-m.gguf")),
             cpu_only: false,
+            load_all: false,
         }));
         assert_eq!(val(&a, "--n-cpu-moe"), Some("20"));
         assert_eq!(val(&a, "--mmproj"), Some(r"C:\m\mmproj-m.gguf"));
@@ -1133,12 +1344,62 @@ mod unit {
     fn capabilities_from_catalog_or_name() {
         assert_eq!(
             capabilities("Qwen3.5-4B-Q4_K_M.gguf"),
-            ["completion", "thinking"]
+            ["completion", "thinking", "tools"]
         );
+        // Catalog `tools: false`: plain chat only.
         assert_eq!(capabilities("gemma-4-E4B-it-Q4_K_M.gguf"), ["completion"]);
         assert_eq!(capabilities("bge-m3-Q8_0.gguf"), ["embedding"]);
         assert_eq!(capabilities("bge-m3.gguf"), ["embedding"]);
-        assert_eq!(capabilities("my-model.gguf"), ["completion"]);
+        // Not in the catalog: tools allowed (fallback on a tools_unsupported error).
+        assert_eq!(capabilities("my-model.gguf"), ["completion", "tools"]);
+        // Every catalog chat entry: "tools" exactly when its flag says so.
+        for e in crate::engine::catalog::CATALOG {
+            if e.kind == crate::engine::catalog::Kind::Chat {
+                let caps = capabilities(e.model.file);
+                assert_eq!(caps.iter().any(|c| c == "tools"), e.tools, "{}", e.id);
+            }
+        }
+    }
+
+    /// A projector next to a model (`mmproj-<file>`) adds "vision"; it is not listed itself.
+    #[tokio::test]
+    async fn projector_next_to_a_model_means_vision() {
+        let dir = std::env::temp_dir().join(format!("lemon-vis-{}", uuid::Uuid::new_v4()));
+        let models = dir.join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        for f in ["a.gguf", "mmproj-a.gguf", "b.gguf"] {
+            std::fs::write(models.join(f), b"x").unwrap();
+        }
+        let cfg = LlamaConfig {
+            engine_dir: dir.join("engine"),
+            model_dirs: vec![(ModelSource::User, models)],
+            state_file: dir.join("engine.json"),
+            log_file: dir.join("engine.log"),
+        };
+        let e = LlamaEngine::new(
+            cfg,
+            Arc::new(RwLock::new(Settings::default())),
+            reqwest::Client::new(),
+        );
+        let list = e.models().await.unwrap();
+        let caps: Vec<(&str, Vec<String>)> = list
+            .iter()
+            .map(|m| (m.id.as_str(), m.capabilities.clone().unwrap()))
+            .collect();
+        assert_eq!(
+            caps,
+            [
+                (
+                    "a.gguf",
+                    vec!["completion".into(), "tools".into(), "vision".into()]
+                ),
+                (
+                    "b.gguf",
+                    vec!["completion".to_string(), "tools".to_string()]
+                ),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A model load holds the slot for up to 3 × 60 s; status must not wait for it.
@@ -1325,6 +1586,95 @@ mod unit {
         assert_eq!((x.len(), y.len()), (6, 6));
         assert_eq!(n.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// llama-server answers 500 "Failed to parse tool call arguments as JSON" when a
+    /// history tool call's arguments are not JSON: the request is retried once with
+    /// those arguments as `{}`; a second refusal is the `tool_args_invalid` marker.
+    #[tokio::test]
+    async fn bad_tool_args_in_the_history_are_repaired_and_retried_once() {
+        use axum::{Json, Router, body::Body, http::StatusCode, routing::post};
+        use futures_util::StreamExt as _;
+        async fn spawn(always_fail: bool, seen: Arc<StdMutex<Vec<Value>>>) -> u16 {
+            let app = Router::new().route(
+                "/v1/chat/completions",
+                post(move |Json(b): Json<Value>| {
+                    let seen = seen.clone();
+                    async move {
+                        seen.lock().unwrap().push(b.clone());
+                        let bad = b["messages"].as_array().unwrap().iter().any(|m| {
+                            m["tool_calls"].as_array().is_some_and(|c| {
+                                c.iter().any(|c| {
+                                    serde_json::from_str::<Value>(
+                                        c["function"]["arguments"].as_str().unwrap_or(""),
+                                    )
+                                    .is_err()
+                                })
+                            })
+                        });
+                        if bad || always_fail {
+                            return axum::response::Response::builder()
+                                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                                .body(Body::from(
+                                    r#"{"error":{"message":"Failed to parse tool call arguments as JSON: missing closing quote"}}"#,
+                                ))
+                                .unwrap();
+                        }
+                        axum::response::Response::new(Body::from(
+                            "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",
+                        ))
+                    }
+                }),
+            );
+            let l = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap();
+            let port = l.local_addr().unwrap().port();
+            tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+            port
+        }
+        for always_fail in [false, true] {
+            let dir = std::env::temp_dir().join(format!("lemon-ta-{}", uuid::Uuid::new_v4()));
+            let models = dir.join("models");
+            std::fs::create_dir_all(&models).unwrap();
+            std::fs::write(models.join("a.gguf"), b"").unwrap();
+            let cfg = LlamaConfig {
+                engine_dir: dir.join("engine"),
+                model_dirs: vec![(ModelSource::User, models)],
+                state_file: dir.join("engine.json"),
+                log_file: dir.join("engine.log"),
+            };
+            let e = LlamaEngine::new(
+                cfg,
+                Arc::new(RwLock::new(Settings::default())),
+                reqwest::Client::new(),
+            );
+            let seen: Arc<StdMutex<Vec<Value>>> = Arc::default();
+            let port = spawn(always_fail, seen.clone()).await;
+            e.set_scripted(Arc::new(move |_: &Path| port));
+            let mut r = req("a.gguf");
+            r.messages.push(json!({"role": "assistant", "content": "", "tool_calls": [
+                {"id": "c1", "type": "function",
+                 "function": {"name": "create_docx", "arguments": "{\"title\":\"t\",\"markdown\":\"cut"}}]}));
+            r.messages
+                .push(json!({"role": "tool", "tool_call_id": "c1", "content": "{}"}));
+            r.messages.push(json!({"role": "user", "content": "again"}));
+            let res = e.chat_stream(r).await;
+            let bodies = seen.lock().unwrap().clone();
+            assert_eq!(bodies.len(), 2, "one retry");
+            assert_eq!(
+                bodies[1]["messages"][1]["tool_calls"][0]["function"]["arguments"],
+                "{}"
+            );
+            if always_fail {
+                let err = format!("{:#}", res.err().expect("still refused"));
+                assert!(err.starts_with("tool_args_invalid:"), "{err}");
+            } else {
+                let evs: Vec<_> = res.unwrap().collect().await;
+                assert!(evs.iter().all(|e| e.is_ok()), "{evs:?}");
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]

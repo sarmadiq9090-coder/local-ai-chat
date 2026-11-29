@@ -1,0 +1,20 @@
+/* tasks.css — «المهام»: sidebar badge, task list, progress, log. */
+.tk-badge { margin-inline-start: auto; min-inline-size: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 12px; line-height: 20px; text-align: center; }
+.tk-modal { inline-size: min(720px, 94vw); }
+.tk-new { display: grid; gap: 6px; margin-bottom: 14px; }
+.tk-goal-input { inline-size: 100%; resize: vertical; unicode-bidi: plaintext; text-align: start; }
+.tk-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.tk-row { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.tk-row.tk-attention { border-color: var(--accent); }
+.tk-goal, .tk-text { unicode-bidi: plaintext; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tk-goal { font-weight: 600; margin-bottom: 6px; }
+.tk-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; }
+.tk-status { padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); }
+.tk-waiting { border-color: var(--accent); color: var(--accent); }
+.tk-done { color: var(--ok); }
+.tk-failed, .tk-cancelled { color: var(--danger); }
+.tk-bar { block-size: 4px; border-radius: 2px; background: var(--line); margin: 8px 0 4px; overflow: hidden; }
+.tk-bar span { display: block; block-size: 100%; background: var(--accent); }
+.tk-log h3 { font-size: 14px; margin: 12px 0 6px; }
+.tk-steps { margin: 0; padding-inline-start: 20px; display: grid; gap: 6px; font-size: 13px; }
+.tk-steps code { font-family: var(--mono); font-size: 12px; }

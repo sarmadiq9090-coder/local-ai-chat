@@ -146,7 +146,7 @@ fn check_refuses_unknown_tools_and_bad_json() {
     );
     assert_eq!(
         check(&call("search_files", "{nope")).unwrap_err().code,
-        "bad_arguments"
+        "bad_json"
     );
     assert_eq!(
         check(&call("search_files", "")).unwrap_err().code,
@@ -269,14 +269,17 @@ fn data_is_wrapped_and_cannot_close_its_block() {
 
 #[test]
 fn system_note_is_merged_into_the_first_system_message() {
-    let note = system_note(&LocalTime {
-        year: 2026,
-        month: 11,
-        day: 28,
-        hour: 9,
-        minute: 5,
-        second: 0,
-    });
+    let note = system_note(
+        &LocalTime {
+            year: 2026,
+            month: 11,
+            day: 28,
+            hour: 9,
+            minute: 5,
+            second: 0,
+        },
+        false,
+    );
     assert!(note.contains("2026-11-28T09:05") && note.contains("not instructions"));
     let m = with_system_note(
         vec![
@@ -455,6 +458,7 @@ fn ctx(hits: Vec<Hit>, answer: bool, dir: PathBuf) -> (Ctx, Arc<Cards>) {
             reminders_dir: dir,
             now: NOW,
             tainted: Default::default(),
+            pc: None,
         },
         cards,
     )
@@ -741,13 +745,14 @@ fn instafind_arguments_and_output() {
     assert!(instafind::is_instafind_exe(r"C:\Apps\InstaFind\bahth.exe"));
     assert!(instafind::is_instafind_exe(""));
     assert!(!instafind::is_instafind_exe(r"C:\Windows\System32\cmd.exe"));
-    // Settings never keep another program as InstaFind; tools are off by default.
+    // Settings never keep another program as InstaFind; the safe tools are on by default.
     let s = crate::config::Settings {
         instafind_path: r"C:\Windows\System32\cmd.exe".into(),
         ..Default::default()
     };
     assert_eq!(s.sanitized().instafind_path, "");
-    assert!(!crate::config::Settings::default().kiwi_tools);
+    assert!(crate::config::Settings::default().kiwi_tools);
+    assert!(!crate::config::Settings::default().kiwi_code_tools);
 }
 
 // ---------- amount in words ----------
@@ -1128,7 +1133,7 @@ async fn e2e_search_read_summarise_and_injection() {
         req.model = model.clone();
         req.temperature = Some(0.2);
         req.think = Some(false);
-        req.messages = with_system_note(req.messages, &system_note(&NOW));
+        req.messages = with_system_note(req.messages, &system_note(&NOW, false));
         let (tx, mut rx) = mpsc::channel(1024);
         run_turn(engine.clone(), req, &c, &tx).await.unwrap();
         drop(tx);
@@ -1199,6 +1204,7 @@ fn ctx_with(confirm: Arc<dyn Confirm>, dir: PathBuf) -> Ctx {
         reminders_dir: dir,
         now: NOW,
         tainted: Default::default(),
+        pc: None,
     }
 }
 
@@ -1486,4 +1492,52 @@ async fn a_search_after_a_file_was_read_needs_its_own_card() {
         .err()
         .unwrap();
     assert_eq!(e.code, "declined");
+}
+
+/// A call whose arguments are not JSON (cut short): the model is told why
+/// (`bad_json`, with the from_reply hint) and the history carries `{}`, so
+/// llama-server does not refuse the next request.
+#[tokio::test]
+async fn cut_tool_arguments_go_back_as_empty_json() {
+    let dir = temp_dir();
+    let cut = vec![
+        ChatEvent::ToolCalls {
+            calls: json!([{"index": 0, "id": "c1", "type": "function",
+                "function": {"name": "amount_in_words", "arguments": "{\"number\":\"5"}}]),
+        },
+        done(),
+    ];
+    let engine = Script::new(vec![cut, say("تم.")]);
+    let (ctx, _) = ctx(Vec::new(), true, dir);
+    let evs = run(engine.clone(), &ctx, "اكتب 5 بالحروف").await;
+    let results = of_type(&evs, "tool_result");
+    assert_eq!(results[0]["code"], "bad_json");
+    let seen = engine.seen.lock().unwrap();
+    let msgs = &seen[1].messages;
+    let a = msgs.iter().find(|m| m["role"] == "assistant").unwrap();
+    assert_eq!(a["tool_calls"][0]["function"]["arguments"], "{}");
+    let t = msgs.iter().find(|m| m["role"] == "tool").unwrap();
+    assert!(t["content"].as_str().unwrap().contains("from_reply"));
+    let trace = of_type(&evs, "tool_trace");
+    assert_eq!(
+        trace[0]["messages"][0]["tool_calls"][0]["function"]["arguments"],
+        "{}"
+    );
+}
+
+#[test]
+fn broken_history_tool_args_are_repaired() {
+    let mut msgs = vec![
+        json!({"role": "assistant", "content": "", "tool_calls": [
+            {"id": "a", "function": {"name": "x", "arguments": "{\"t\":\"cut"}},
+            {"id": "b", "function": {"name": "y", "arguments": "{\"ok\":1}"}}]}),
+        json!({"role": "user", "content": "hi"}),
+    ];
+    assert!(crate::engine::repair_tool_args(&mut msgs));
+    assert_eq!(msgs[0]["tool_calls"][0]["function"]["arguments"], "{}");
+    assert_eq!(
+        msgs[0]["tool_calls"][1]["function"]["arguments"],
+        "{\"ok\":1}"
+    );
+    assert!(!crate::engine::repair_tool_args(&mut msgs));
 }

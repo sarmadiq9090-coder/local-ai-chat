@@ -1,0 +1,14 @@
+/* imagegen: «🎨 ارسم» in the composer, images under assistant messages, download dialog. */
+.ig-btn { width: auto; padding-inline: 10px; gap: 4px; font-size: 13px; }
+.ig-btn.ig-off { opacity: .55; }
+.ig-btn.ig-on { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); border-radius: 999px; }
+.ig-x { font-size: 11px; margin-inline-start: 2px; opacity: .8; }
+.ig-images { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 6px 2px; }
+.ig-image { padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--panel-2); cursor: zoom-in; max-width: 100%; }
+.ig-image img { display: block; width: 320px; max-width: 100%; height: auto; }
+.ig-disclosure { flex-basis: 100%; color: var(--muted); font-size: 12px; unicode-bidi: plaintext; text-align: start; }
+.ig-preview img { display: block; max-width: 100%; height: auto; margin-inline: auto; border-radius: 8px; }
+.ig-note { color: var(--muted); font-size: 13px; unicode-bidi: plaintext; text-align: start; }
+.ig-dl { display: flex; align-items: center; gap: 10px; }
+.ig-dl .progress { flex: 1; }
+.ig-dl-text { font-size: 12px; color: var(--muted); white-space: nowrap; }

@@ -1,0 +1,38 @@
+/* writing.css — «الكتابة»: the composer menu (reuses chat's .plus-menu look), result dialog with
+   the proofreading changes, templates dialog, the writing tools' cards. */
+.wr-menu { inset-inline-start: 56px; max-block-size: min(420px, calc(100vh - 120px)); overflow-y: auto; }
+.wr-menu .plus-item { padding-block: 6px; }
+
+.wr-modal { inline-size: min(720px, calc(100vw - 32px)); }
+.wr-out {
+  white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; line-height: 1.8;
+  max-block-size: 55vh; overflow: auto; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--panel-2);
+}
+.wr-error { color: var(--danger); }
+.wr-note { margin: 0 0 8px; color: var(--muted); font-size: 13px; unicode-bidi: plaintext; text-align: start; }
+ins.wr-ins { text-decoration: none; background: color-mix(in srgb, var(--ok) 25%, transparent); border-radius: 3px; }
+del.wr-del + ins.wr-ins { margin-inline-start: 3px; }
+del.wr-del { background: color-mix(in srgb, var(--danger) 22%, transparent); border-radius: 3px; text-decoration: line-through; }
+
+.wr-h { margin: 12px 0 6px; font-size: 14px; color: var(--muted); }
+.wr-tpl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.wr-tpl { display: flex; align-items: center; gap: 8px; }
+.wr-tpl-pick {
+  flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; text-align: start;
+  border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--text); cursor: pointer;
+  unicode-bidi: plaintext;
+}
+.wr-tpl-pick:hover, .wr-tpl-pick:focus-visible { background: var(--hover); outline: none; }
+.wr-tpl-pick small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.wr-add { margin-top: 12px; }
+details.wr-add summary { cursor: pointer; color: var(--accent); }
+.wr-form { display: grid; gap: 8px; margin-top: 8px; }
+.wr-form textarea { resize: vertical; }
+
+.wr-preview {
+  white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; max-block-size: 160px; overflow: auto;
+  font-size: 13px; padding: 8px 10px; border-radius: 8px; background: var(--code); margin-bottom: 10px;
+}
+.wr-list { margin: 0 0 10px; padding-inline-start: 20px; font-size: 13px; }
+.wr-list li { unicode-bidi: plaintext; text-align: start; }

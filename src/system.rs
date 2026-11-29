@@ -124,7 +124,7 @@ fn merge_gpus(mut nvidia: Vec<Gpu>, others: Vec<Gpu>) -> Vec<Gpu> {
 }
 
 #[cfg(windows)]
-fn total_ram_gb() -> f64 {
+pub(crate) fn total_ram_gb() -> f64 {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     // SAFETY: zeroed POD struct with dwLength set, as the API requires.
     unsafe {
@@ -138,7 +138,7 @@ fn total_ram_gb() -> f64 {
 }
 
 #[cfg(not(windows))]
-fn total_ram_gb() -> f64 {
+pub(crate) fn total_ram_gb() -> f64 {
     0.0
 }
 

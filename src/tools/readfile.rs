@@ -92,8 +92,22 @@ fn final_path(_file: &std::fs::File) -> std::io::Result<String> {
 /// path, a file, small enough, a known type, and really the listed file (the
 /// handle's final path equals the requested one, so a link or a junction that
 /// leads elsewhere is refused). Blocking: call it from `spawn_blocking`.
+#[cfg(test)]
 pub fn open_checked(conversation: &str, path: &str) -> Result<Opened, ToolError> {
-    if !super::may_read(conversation, path) {
+    open_checked_as(conversation, path, None)
+}
+
+/// [`open_checked`]; with the PC tools on (`rules`), any path that passes
+/// [`super::pc::safety::resolve`] (not protected, not hidden or system, not a
+/// link) may be read, not only the found or picked ones.
+pub fn open_checked_as(
+    conversation: &str,
+    path: &str,
+    rules: Option<&super::pc::safety::Rules>,
+) -> Result<Opened, ToolError> {
+    if let Some(rules) = rules {
+        super::pc::safety::resolve(path, rules)?.existing_plain()?;
+    } else if !super::may_read(conversation, path) {
         return Err(ToolError::new(
             "not_allowed",
             "only a file that search_files returned in this conversation, or that the user \
@@ -160,15 +174,28 @@ pub fn cap(text: &str, max: usize) -> (&str, bool) {
 pub async fn run(ctx: &Ctx, args: &Value) -> Result<Done, ToolError> {
     let path = args["path"].as_str().unwrap_or_default().trim().to_string();
     let (conv, p) = (ctx.conversation_id.clone(), path.clone());
-    let opened = tokio::task::spawn_blocking(move || open_checked(&conv, &p))
+    let rules = ctx.pc.as_ref().map(|pc| pc.rules.clone());
+    let opened = tokio::task::spawn_blocking(move || open_checked_as(&conv, &p, rules.as_ref()))
         .await
         .map_err(|e| ToolError::new("read_error", e.to_string()))??;
-    super::ask_user(
-        ctx,
-        json!({ "name": "read_file", "path": path }),
-        "the user did not allow reading this file",
-    )
-    .await?;
+    // No card only inside a folder the user allowed, and only while no file's text
+    // is in the turn yet (see `Ctx::tainted`).
+    let key = super::pc::safety::key(&path).unwrap_or_default();
+    let allowed = ctx.pc.as_ref().is_some_and(|pc| pc.in_allowed(&key))
+        && !ctx.tainted.load(std::sync::atomic::Ordering::SeqCst);
+    if !allowed {
+        // With the PC tools on, the card may offer to allow the file's folder.
+        let folder = ctx.pc.as_ref().and_then(|pc| {
+            let parent = std::path::Path::new(&path).parent()?;
+            super::pc::allowable_folder(&parent.to_string_lossy(), &pc.rules).ok()
+        });
+        super::ask_user(
+            ctx,
+            json!({ "name": "read_file", "path": path, "folder": folder }),
+            "the user did not allow reading this file",
+        )
+        .await?;
+    }
     // Read the handle that was checked, never the path again, and never more than the cap.
     let bytes = tokio::task::spawn_blocking(move || {
         // Same file as when the card was shown.

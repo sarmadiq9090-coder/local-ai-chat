@@ -49,6 +49,17 @@
 .actions .icon-btn { width: 30px; height: 30px; border-radius: 8px; }
 .msg:hover .actions, .msg.ai:last-child .actions, .actions:focus-within { opacity: 1; }
 body.streaming .actions { opacity: 0 !important; pointer-events: none; }
+/* The user's own messages: «نسخ» and «تعديل» always shown (touch, keyboard), also while a reply runs. */
+.msg.user .actions, body.streaming .msg.user .actions { opacity: .75 !important; pointer-events: auto; }
+.msg.user:hover .actions, .msg.user .actions:focus-within { opacity: 1 !important; }
+.actions { position: relative; }
+.act-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px;
+  border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 13px;
+}
+.act-btn:hover, .act-btn:focus-visible, .act-btn[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+.act-btn span:first-child { display: inline-flex; }
+.save-menu { min-width: 200px; } /* opens upwards, like the composer menus (.plus-menu) */
 .actions .meta { font-size: 12px; color: var(--muted); padding-inline: 8px; }
 .actions .meta.stopped { color: var(--accent); }
 
@@ -120,7 +131,10 @@ details.think[open] summary { margin-bottom: 8px; }
 }
 .send-btn:hover:not(:disabled) { transform: scale(1.05); }
 .send-btn:disabled { opacity: .3; }
-.send-btn.stop { background: var(--text); }
+.send-btn.stop {
+  width: auto; padding-inline: 12px 14px; gap: 6px; border-radius: 18px;
+  background: var(--danger); color: #fff; font-size: 14px; font-weight: 600;
+}
 .drop-hint {
   position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
   border-radius: inherit; background: color-mix(in srgb, var(--panel) 88%, transparent);
@@ -145,6 +159,33 @@ details.think[open] summary { margin-bottom: 8px; }
 .chip-x { display: inline-flex; border: 0; background: none; color: var(--muted); padding: 2px; border-radius: 6px; }
 .chip-x .ic { width: 14px; height: 14px; }
 .chip-x:hover { color: var(--danger); background: var(--hover); }
+.chip-cut { color: var(--muted); font-size: 11px; border: 1px solid var(--line); border-radius: 6px; padding: 0 4px; white-space: nowrap; }
+.chip-img { padding: 3px; padding-inline-end: 4px; }
+.chip-thumb { display: block; border: 0; padding: 0; background: none; border-radius: 7px; overflow: hidden; }
+.chip-thumb img { display: block; width: 44px; height: 44px; object-fit: cover; }
+.attach-preview { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 10px; }
+
+/* «+» menu (File / Image) */
+.plus-menu {
+  position: absolute; bottom: calc(100% + 6px); inset-inline-start: 8px; z-index: 30;
+  min-width: 240px; max-width: min(340px, calc(100vw - 48px)); padding: 6px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+}
+.plus-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  border: 0; border-radius: 9px; background: none; text-align: start; font-size: 14px;
+}
+.plus-item:hover, .plus-item:focus-visible { background: var(--hover); outline: none; }
+.plus-item.disabled { opacity: .5; cursor: default; }
+.plus-ic { display: inline-flex; color: var(--muted); }
+.plus-text { display: flex; flex-direction: column; }
+.plus-text small { color: var(--muted); font-size: 12px; }
+.plus-note { padding: 4px 10px 6px; font-size: 12px; color: var(--muted); unicode-bidi: plaintext; text-align: start; }
+.plus-get { display: block; margin-top: 4px; font-size: 13px; }
+
+.msg-images { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 80%; }
+.msg-image { border: 1px solid var(--line); padding: 0; background: none; border-radius: 12px; overflow: hidden; }
+.msg-image img { display: block; max-width: 220px; max-height: 220px; object-fit: cover; }
 
 .edit-bar {
   max-width: var(--content-w); margin: 0 auto 8px; display: flex; align-items: center; gap: 8px;

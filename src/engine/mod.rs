@@ -23,6 +23,8 @@
 pub mod catalog;
 pub mod devices;
 pub mod download;
+pub mod downloads;
+pub mod extras;
 // The portable build fetches the pinned engine on first run; the Store package ships it.
 #[cfg(not(feature = "store"))]
 pub mod install;
@@ -183,6 +185,64 @@ pub(crate) async fn error_text(resp: reqwest::Response) -> String {
         })
         .unwrap_or(body);
     format!("{status}: {}", truncate(&msg, 500))
+}
+
+/// Tool-call arguments as llama-server accepts them back in the history: the
+/// model's text when it is a JSON object, else `{}` (a call cut short or badly
+/// quoted would make every later request fail with "Failed to parse tool call
+/// arguments as JSON").
+pub fn safe_tool_args(raw: &str) -> String {
+    match serde_json::from_str::<Value>(raw.trim()) {
+        Ok(Value::Object(_)) => raw.to_string(),
+        _ => "{}".into(),
+    }
+}
+
+/// [`safe_tool_args`] for every assistant `tool_calls` entry in `messages`.
+/// Returns true if one was changed.
+pub fn repair_tool_args(messages: &mut [Value]) -> bool {
+    let mut changed = false;
+    for m in messages {
+        let Some(calls) = m.get_mut("tool_calls").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for c in calls {
+            let Some(f) = c.get_mut("function") else {
+                continue;
+            };
+            let fixed = match f.get("arguments") {
+                Some(Value::String(s)) => {
+                    let safe = safe_tool_args(s);
+                    (safe != *s).then_some(safe)
+                }
+                Some(Value::Object(_)) | None => None,
+                Some(_) => Some("{}".to_string()),
+            };
+            if let Some(safe) = fixed {
+                f["arguments"] = Value::String(safe);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// The message llama-server answers (HTTP 500) when a history tool call's
+/// arguments are not JSON.
+pub fn is_tool_args_error(err: &str) -> bool {
+    err.contains("Failed to parse tool call arguments")
+}
+
+/// An engine answer meaning the model's chat template cannot take `tools` (llama-server
+/// without `--jinja`, or a template it cannot render tools with). Matched loosely on
+/// "tool" plus a support/template word; a tool call with bad arguments is not one.
+pub fn is_tool_template_error(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    !is_tool_args_error(err)
+        && e.contains("tool")
+        && ["not support", "unsupported", "jinja", "template"]
+            .iter()
+            .any(|k| e.contains(k))
 }
 
 /// `s` cut to at most `max` bytes on a char boundary.

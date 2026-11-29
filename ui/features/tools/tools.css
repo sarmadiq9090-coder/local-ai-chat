@@ -23,3 +23,10 @@
 .kt-status { font-size: 13px; }
 .kt-status code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .kt-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
+/* «التحكم بالملفات» (PC tools): sub-toggle, allowed folders, undo */
+.kt-sub { margin-inline-start: 28px; }
+.kt-folders { margin-inline-start: 28px; font-size: 13px; }
+.kt-folders ul { margin: 4px 0; padding-inline-start: 18px; display: grid; gap: 4px; }
+.kt-folders code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.kt-steps li .btn.small { margin-inline-start: 6px; }

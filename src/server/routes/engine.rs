@@ -4,8 +4,7 @@
 //! The backend is the request's `engine` field/query, else the `engine`
 //! setting. See `docs/API.md`.
 
-use std::collections::HashSet;
-use std::sync::{LazyLock, Mutex};
+#[cfg(not(feature = "store"))]
 use std::time::{Duration, Instant};
 
 use axum::{
@@ -22,7 +21,9 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::engine::catalog::{self, CATALOG, STORE_MODE};
-use crate::engine::download::{self, DlError};
+use crate::engine::download;
+#[cfg(not(feature = "store"))]
+use crate::engine::download::DlError;
 use crate::engine::{ChatRequest, EngineKind, ModelSource, devices};
 use crate::error::{ApiError, ApiResult};
 use crate::server::AppState;
@@ -295,7 +296,6 @@ async fn catalog_list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
         .filter(|d| !catalog::is_integrated(&d.name) && d.total_mib == vram)
         .map(|d| d.name.clone())
         .next();
-    let active = ACTIVE.lock().unwrap().clone();
     let entries: Vec<Value> = CATALOG
         .iter()
         .map(|e| {
@@ -307,8 +307,16 @@ async fn catalog_list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
             v["total_size"] = json!(e.total_size());
             v["installed"] = json!(have.is_some());
             v["source"] = json!(have.map(|m| m.source));
+            // voice: the speech models and the read-aloud voice are not .gguf files, so
+            // the engine's list never has them.
+            if matches!(e.kind, catalog::Kind::Speech | catalog::Kind::Tts)
+                && crate::voice::entry_path(&s.paths, e).is_some()
+            {
+                v["installed"] = json!(true);
+                v["source"] = json!(ModelSource::User);
+            }
             v["partial"] = json!(std::fs::metadata(part).map_or(0, |m| m.len()));
-            v["downloading"] = json!(active.contains(e.id));
+            v["downloading"] = json!(crate::engine::downloads::MANAGER.is_active(e.id));
             v
         })
         .collect();
@@ -327,31 +335,14 @@ async fn catalog_list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
 
 // ---------- pull ----------
 
-/// Catalog ids being downloaded right now (one download per entry).
-static ACTIVE: LazyLock<Mutex<HashSet<&'static str>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
-
-struct ActiveGuard(&'static str);
-
-impl Drop for ActiveGuard {
-    fn drop(&mut self) {
-        ACTIVE.lock().unwrap().remove(self.0);
-    }
-}
-
 #[derive(Deserialize)]
 struct PullBody {
-    /// Catalog id (bundled engine).
-    id: Option<String>,
     engine: Option<EngineKind>,
-    /// Ollama model tag (`engine: "ollama"`; not in Store mode).
+    /// Ollama model tag (`engine: "ollama"`; not in Store mode). Catalog models: `POST /downloads`.
     model: Option<String>,
 }
 
 async fn pull(State(s): State<AppState>, Json(b): Json<PullBody>) -> ApiResult<Response> {
-    if let Some(id) = b.id {
-        return pull_catalog(s, &id);
-    }
     let model = b
         .model
         .map(|m| m.trim().to_string())
@@ -382,59 +373,6 @@ async fn pull(State(s): State<AppState>, Json(b): Json<PullBody>) -> ApiResult<R
         .into_response())
 }
 
-fn pull_catalog(s: AppState, id: &str) -> ApiResult<Response> {
-    let entry = catalog::by_id(id).ok_or_else(|| ApiError::not_found("not in the catalog"))?;
-    if !ACTIVE.lock().unwrap().insert(entry.id) {
-        return Err(ApiError::new(StatusCode::CONFLICT, "already downloading").with_code("busy"));
-    }
-    let guard = ActiveGuard(entry.id);
-    let (tx, rx) = mpsc::channel::<Value>(64);
-    let http = s.ollama.http().clone();
-    tokio::spawn(async move {
-        let _guard = guard;
-        let total = entry.total_size();
-        let mmproj = entry.mmproj.map(|m| (entry.mmproj_name(), m));
-        let files = std::iter::once((entry.model.file.to_string(), entry.model)).chain(mmproj);
-        let mut before = 0u64;
-        for (name, f) in files {
-            let dest = s.paths.models_dir.join(&name);
-            if std::fs::metadata(&dest).is_ok_and(|m| m.len() == f.size) {
-                before += f.size;
-                continue;
-            }
-            let mut last = Instant::now() - Duration::from_secs(1);
-            let progress = |done: u64| {
-                if done == f.size {
-                    let _ = tx.try_send(json!({ "status": "verifying" }));
-                } else if last.elapsed() >= Duration::from_millis(250) {
-                    last = Instant::now();
-                    let _ = tx.try_send(json!({
-                        "status": "downloading", "completed": before + done, "total": total,
-                    }));
-                }
-            };
-            let url = entry.url(f.file);
-            let r =
-                download::fetch(&http, &url, &dest, f.size, f.sha256, progress, tx.closed()).await;
-            match r {
-                Ok(()) => before += f.size,
-                Err(DlError::Canceled) => return,
-                Err(e) => {
-                    eprintln!("download {}: {e}", entry.id);
-                    let _ = tx
-                        .send(json!({ "error": e.to_string(), "code": e.code() }))
-                        .await;
-                    return;
-                }
-            }
-        }
-        let _ = tx
-            .send(json!({ "status": "success", "model": entry.model.file }))
-            .await;
-    });
-    Ok(ndjson(rx))
-}
-
 // ---------- delete ----------
 
 #[derive(Deserialize)]
@@ -452,7 +390,9 @@ async fn remove(State(s): State<AppState>, Json(b): Json<DeleteBody>) -> ApiResu
     let valid = !model.is_empty()
         && !model.contains(['/', '\\', ':'])
         && !model.contains("..")
-        && model.to_ascii_lowercase().ends_with(".gguf");
+        && (model.to_ascii_lowercase().ends_with(".gguf")
+            || catalog::by_file(model)
+                .is_some_and(|e| matches!(e.kind, catalog::Kind::Speech | catalog::Kind::Tts)));
     if !valid {
         return Err(ApiError::bad_request("not a model file name"));
     }
@@ -473,6 +413,12 @@ async fn remove(State(s): State<AppState>, Json(b): Json<DeleteBody>) -> ApiResu
         });
     }
     s.engines.llama.release(model).await;
+    if catalog::by_file(model).is_some_and(|e| e.kind == catalog::Kind::Speech) {
+        crate::voice::stop().await; // the speech server holds its model file open
+    }
+    if catalog::by_file(model).is_some_and(|e| e.kind == catalog::Kind::Tts) {
+        crate::voice::tts::stop(); // the loaded voice holds its file
+    }
     std::fs::remove_file(&path)?;
     for extra in [
         s.paths.models_dir.join(catalog::mmproj_name(model)),
@@ -496,6 +442,7 @@ struct ChatBody {
 /// be loaded; a failure is an `{"error","code"}` line. Closing the response
 /// stops the generation.
 async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<Response> {
+    imagegen_guard()?;
     let kind = pick(&s, b.engine).await;
     let engine = s.engines.get(kind);
     let req = b.req;
@@ -517,6 +464,8 @@ async fn chat(State(s): State<AppState>, Json(b): Json<ChatBody>) -> ApiResult<R
         .is_ok_and(|st| st.running && st.model.as_deref() == Some(req.model.as_str()));
     let (tx, rx) = mpsc::channel::<Value>(64);
     tokio::spawn(async move {
+        // Background tasks wait between steps while this reply runs.
+        let _busy = crate::tasks::chat_busy();
         if !loaded && tx.send(json!({ "type": "loading" })).await.is_err() {
             return;
         }
@@ -566,7 +515,7 @@ struct Warm {
 /// Built-in engine only: start loading `model` in the background and answer at once.
 /// No-op when Ollama is the engine (it loads on the first request itself).
 async fn warmup(State(s): State<AppState>, Json(w): Json<Warm>) -> Json<Value> {
-    if pick(&s, None).await == EngineKind::Llama {
+    if pick(&s, None).await == EngineKind::Llama && !crate::imagegen::busy() {
         let llama = s.engines.llama.clone();
         tokio::spawn(async move {
             if let Err(e) = llama.warm(&w.model).await {
@@ -575,6 +524,18 @@ async fn warmup(State(s): State<AppState>, Json(w): Json<Warm>) -> Json<Value> {
         });
     }
     Json(json!({ "ok": true }))
+}
+
+/// imagegen: no chat model may load while an image is being made (one GPU job at a time).
+pub(crate) fn imagegen_guard() -> ApiResult<()> {
+    if crate::imagegen::busy() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "an image is being made; the chat continues when it is done",
+        )
+        .with_code("imagegen_busy"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

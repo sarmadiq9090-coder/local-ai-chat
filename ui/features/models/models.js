@@ -2,8 +2,8 @@
 //  * the top-bar model switcher (custom dropdown) + "deep thinking" toggle,
 //  * capabilities from GET /api/app/engine/models (cached in state.caps),
 //  * the model manager modal: backend switch (bundled engine | Ollama), installed list
-//    with delete (the starter model is read-only), the curated catalog (catalog.js) with
-//    verified, resumable downloads and licence links, and for Ollama a tag box
+//    with delete (the starter model is read-only), the curated catalog (catalog.js) with background
+//    (server-owned: downloads.js), verified, resumable downloads and licence links, and for Ollama a tag box
 //    (hidden in Store mode),
 //  * the "download the Lemon engine" card (portable build without an engine folder;
 //    also used by the first-run screen): progress, cancel, retry, then the bundled
@@ -23,6 +23,7 @@ import { saveSettings } from "../settings/settings.js";
 import { icon } from "../../core/icons.js";
 import { t, registerStrings, localizeDigits } from "../../core/i18n.js";
 import { loadCatalog, describe, downloadTimeText, hardwareParts } from "./catalog.js";
+import { initDownloads, startDownload, cancelDownload, jobOf, isActive, jobPct, jobText } from "./downloads.js";
 import strings from "./strings.js";
 
 registerStrings("models", strings);
@@ -93,6 +94,7 @@ export function initModels() {
   $("#openModels").addEventListener("click", () => openModelManager());
   renderModelButton();
   updateThinkToggle();
+  initDownloads();
   on("language", () => { closeModelMenu(); renderModelButton(); updateThinkToggle(); });
 }
 
@@ -234,55 +236,39 @@ export function pullErrorText(e) {
 }
 
 /**
- * Download catalog entry `entry` with a progress UI: returns { node, start(), busy() }.
- * `onDone(ok)` runs when it ends (ok = verified and installed). Used by the manager and the first-run screen.
+ * The progress UI of catalog entry `entry`'s background download (downloads.js): returns
+ * { node, start(), busy(), abort() }. It follows the server's job, so it also shows a download that
+ * was started elsewhere or before the dialog was opened. `onDone(ok)` runs when a job it saw ends.
  */
 export function catalogDownloader(entry, onDone) {
   const bar = el("div", { class: "progress-bar" });
   const progress = el("div", { class: "progress", hidden: true }, bar);
   const status = el("div", { class: "pull-status muted", dir: "auto" });
   const error = el("div", { class: "pull-error", dir: "auto", hidden: true });
-  let ctl = null;
-  const cancel = el("button", { class: "btn small", type: "button", hidden: true, onclick: () => ctl?.abort() }, t("cancel"));
-  const start = async () => {
-    if (ctl) return;
-    let ok = false;
-    ctl = new AbortController();
-    progress.hidden = false;
-    cancel.hidden = false;
-    error.hidden = true;
-    status.textContent = t("downloading");
-    try {
-      for await (const p of api.pullCatalog(entry.id, ctl.signal)) {
-        if (p.status === "verifying") { status.textContent = t("pull_verifying"); bar.style.width = "100%"; continue; }
-        if (p.total) {
-          const pct = Math.min(100, ((p.completed || 0) / p.total) * 100);
-          bar.style.width = pct.toFixed(1) + "%";
-          status.textContent = `${t("pull_downloading")} — ⁦${fmtSize(p.completed)} / ${fmtSize(p.total)} (${localizeDigits(pct.toFixed(0))}%)⁩`;
-        }
-      }
-      toast(t("downloadDone", { name: entry.name }), "success");
-      status.textContent = "";
-      ok = true;
-      await loadModels();
-    } catch (e) {
-      status.textContent = "";
-      if (e.name === "AbortError") toast(t("downloadPaused"));
-      else {
-        const msg = pullErrorText(e);
+  const cancel = el("button", { class: "btn small", type: "button", hidden: true, onclick: () => cancelDownload(entry.id) }, t("cancel"));
+  const node = el("div", { class: "dl-box" }, el("div", { class: "dl-line" }, progress, cancel), status, error);
+  let was = false;
+  const render = () => {
+    const j = jobOf(entry.id);
+    const active = isActive(j);
+    progress.hidden = cancel.hidden = !active;
+    status.textContent = active ? jobText(j) : "";
+    if (active) { error.hidden = true; bar.style.width = `${jobPct(j)}%`; }
+    if (was && !active) {
+      if (j?.state === "failed") {
+        const msg = pullErrorText({ code: j.code, message: j.error });
         error.replaceChildren(el("div", {}, t("downloadFailed", { error: msg })),
-          msg !== e.message && el("small", { class: "muted", dir: "ltr" }, e.message));
+          msg !== j.error && el("small", { class: "muted", dir: "ltr" }, j.error));
         error.hidden = false;
       }
-    } finally {
-      ctl = null;
-      progress.hidden = true;
-      cancel.hidden = true;
-      onDone?.(ok);
+      onDone?.(j?.state === "done");
     }
+    was = active;
   };
-  const node = el("div", { class: "dl-box" }, el("div", { class: "dl-line" }, progress, cancel), status, error);
-  return { node, start, busy: () => !!ctl, abort: () => ctl?.abort() };
+  const off = on("downloads", () => { if (!node.isConnected) { off(); return; } render(); });
+  render();
+  const start = async () => { await startDownload(entry.id); render(); };
+  return { node, start, busy: () => isActive(jobOf(entry.id)), abort: () => cancelDownload(entry.id) };
 }
 
 // ---------- engine download (portable build) ----------
@@ -362,13 +348,9 @@ async function engineInstalled() {
 export function openModelManager() {
   const engine = currentEngine();
   const rows = el("div", { class: "model-rows" });
-  const downloads = new Set(); // running downloaders (closing the dialog pauses them)
-  // One download at a time: while one runs, the other catalog Download buttons are disabled.
-  let catalogBtns = [];
-  const syncCatalogBtns = () => {
-    const busy = [...downloads].some(d => d.busy());
-    for (const b of catalogBtns) b.disabled = busy;
-  };
+  // Streaming downloads (Ollama pull, engine) that closing the dialog would stop. Catalog models
+  // download in the background on the server (downloads.js) and go on after the dialog closes.
+  const downloads = new Set();
 
   const renderRows = () => {
     if (!state.models.length) { rows.replaceChildren(el("p", { class: "muted" }, t("noModels"))); return; }
@@ -423,26 +405,20 @@ export function openModelManager() {
     }
     // Recommended first, then the other chat models, then embedding models.
     const rank = e => (e.id === cat.recommended?.id ? 0 : e.kind === "chat" ? 1 : 2);
-    catalogBtns = [];
     const cards = cat.entries.slice().sort((x, y) => rank(x) - rank(y)).map(e => catalogCard(e, cat));
     catalogBox.replaceChildren(
       el("div", { class: "hw-summary" }, `${t("hwYour")} `, ...hwNodes(cat.hardware)),
       el("p", { class: "suggest-explain muted" }, t("catalogExplain")),
       ...cards);
-    syncCatalogBtns();
   };
   const catalogCard = (e, cat) => {
     const rec = cat.recommended?.id === e.id;
     const dl = catalogDownloader(e, ok => {
-      downloads.delete(dl);
-      syncCatalogBtns();
       if (ok) { renderRows(); renderCatalog(true); } else if (btn.tagName === "BUTTON") btn.lastChild.textContent = t("resumeDownload");
     });
     const btn = e.installed ? el("span", { class: "suggest-fact ok" }, `✔ ${t("suggestInstalled")}`)
-      : el("button", { class: "btn small primary", type: "button", html: icon("download", 14),
-        onclick: () => { downloads.add(dl); dl.start(); syncCatalogBtns(); } },
+      : el("button", { class: "btn small primary", type: "button", html: icon("download", 14), onclick: () => dl.start() },
         e.partial > 0 ? t("resumeDownload") : t("download"));
-    if (btn.tagName === "BUTTON") catalogBtns.push(btn);
     const fact = (label, value) => el("span", { class: "suggest-fact" }, el("span", { class: "muted" }, `${label}: `), el("bdi", {}, value));
     return el("div", { class: "suggest-card catalog-card" + (rec ? " lvl-best" : "") },
       el("div", { class: "suggest-head" },

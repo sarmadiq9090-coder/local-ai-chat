@@ -17,7 +17,7 @@
   --hl-keyword: #8b2fc9;
   --hl-string: #2e7d32;
   --hl-number: #c2410c;
-  --hl-comment: #8a8a8a;
+  --hl-comment: #6b6b6b; /* ≥4.5:1 on the light code background */
   --hl-function: #1d4ed8;
   --hl-type: #a16207;
   --hl-attr: #b91c1c;

@@ -295,3 +295,25 @@ async fn ollama_embeds() {
         .unwrap();
     assert_eq!((v.len(), v[0].len()), (2, 1024));
 }
+
+#[test]
+fn tool_template_errors_are_recognised() {
+    use super::{is_tool_args_error, is_tool_template_error};
+    for e in [
+        "500 Internal Server Error: tools param requires --jinja flag",
+        "400 Bad Request: this model does not support tools",
+        "500: Unsupported param: tools",
+        "500: error rendering chat template with tools",
+    ] {
+        assert!(is_tool_template_error(e), "{e}");
+    }
+    let args = "500: Failed to parse tool call arguments as JSON";
+    assert!(is_tool_args_error(args) && !is_tool_template_error(args));
+    for e in [
+        "context size exceeded",
+        "400 Bad Request: something else",
+        "template not found",
+    ] {
+        assert!(!is_tool_template_error(e), "{e}");
+    }
+}

@@ -7,7 +7,7 @@
 
 mod assets;
 mod guard;
-mod routes;
+pub(crate) mod routes;
 
 use std::sync::{Arc, mpsc};
 
@@ -84,6 +84,8 @@ pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow:
         system: Arc::new(OnceCell::new()),
         paths,
     };
+    crate::tools::memory::bind(state.settings.clone(), state.paths.data_dir.clone());
+    crate::imagegen::init(&state);
 
     // Ollama users: start Ollama in the background so it is usually ready by the
     // time the UI asks. The bundled engine starts on the first chat instead.
@@ -99,6 +101,11 @@ pub async fn run(paths: Paths, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow:
         let state = state.clone();
         tokio::spawn(async move {
             state.system_info().await;
+            // «تلقائي» context: re-pick now that the GPU is known (not saved).
+            let (ram, vram) = routes::settings::hardware(&state);
+            let mut st = state.settings.write().await;
+            *st = st.clone().with_auto_ctx(ram, vram);
+            drop(st);
             // GPUs as the engine sees them (first-run screen, catalog tiers).
             state.engines.llama.devices().await;
         });

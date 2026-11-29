@@ -1,0 +1,38 @@
+/* voice.css — mic button, «محادثة صوتية» toggle, status text, speaker buttons (features/voice). */
+.voice-mic.voice-rec, .voice-field-mic.voice-rec { color: var(--on-accent); background: var(--danger); animation: voice-pulse 1.2s ease-in-out infinite; }
+.voice-mic.voice-busy, .voice-field-mic.voice-busy { opacity: .6; cursor: progress; }
+@keyframes voice-pulse { 50% { opacity: .65; } }
+@media (prefers-reduced-motion: reduce) { .voice-mic.voice-rec, .voice-field-mic.voice-rec { animation: none; } }
+
+/* the mic inside the sidebar search box */
+.voice-field-mic { flex: none; width: 26px; height: 26px; border-radius: 13px; margin-inline-end: -4px; }
+.voice-field-mic .ic { width: 15px; height: 15px; }
+.voice-set-note { font-size: 12.5px; margin-block: 6px 0; }
+
+.voice-mode {
+  display: inline-flex; align-items: center; gap: 4px; height: 30px; padding-inline: 10px;
+  border: 1px solid var(--line); border-radius: 15px; background: none; color: var(--muted);
+  font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap;
+}
+.voice-mode:hover { background: var(--hover); color: var(--text); }
+.voice-mode.voice-on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.voice-mode-ic { display: inline-flex; }
+.voice-mode-ic .ic { width: 15px; height: 15px; }
+
+.voice-status {
+  font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  unicode-bidi: plaintext;
+}
+
+/* voice chat, «إرسال تلقائي»: the text about to be sent, with «إلغاء» */
+.voice-pending { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; }
+.voice-pending-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 40ch; unicode-bidi: plaintext; }
+.voice-auto-send { margin-block-start: 10px; }
+
+.voice-speak.voice-on { color: var(--accent); }
+.voice-hint ol { margin-block: 8px; padding-inline-start: 22px; }
+.voice-hint li { margin-block: 4px; }
+
+@media (max-width: 560px) {
+  .voice-mode > span:last-child { display: none; } /* icon only on phones-width windows */
+}

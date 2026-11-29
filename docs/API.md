@@ -33,8 +33,17 @@ type Settings = {
   ollama_url: string;        // default "http://127.0.0.1:11434"
   system_prompt: string;     // default Arabic "answer in user's language" prompt
   temperature: number;       // 0..2, default 0.7
-  num_ctx: number;           // context length, default 8192
-  theme: "dark" | "light" | "system"; // default "dark"
+  num_ctx: number;           // context length 512..131072. While num_ctx_auto is on it is the value
+                             // picked for this PC, re-picked on every load and save
+  num_ctx_auto: boolean;     // «تلقائي» (default true): num_ctx by RAM: < 14 GiB 8192, < 28 GiB 16384,
+                             // else 32768; without a discrete GPU at most 16384 (until the hardware
+                             // probe has run, the GPU counts as none). A file from before this field is auto unless it stores a
+                             // num_ctx other than the old default 8192; a PUT with num_ctx but no
+                             // num_ctx_auto sets it false (that exact value is kept). With kiwi_tools
+                             // on, never below 16384 from 14 GiB of RAM up (tool definitions ≈ 3,500 tokens)
+  theme: "dark" | "light" | "system" | "lemon" | "navy" | "sage" | "contrast"; // default "dark";
+                             // unknown → "dark". lemon/navy/contrast are dark-based, sage light-based
+                             // (<html data-theme> = base, data-palette = name; ui/core/base.css)
   default_model: string | null;
   think: boolean;            // default false
   language: "ar" | "en";     // UI language (unknown → "ar"). With no saved choice (no settings.json,
@@ -52,9 +61,23 @@ type Settings = {
                              // (a 2.x user) loads as "ollama". Ollama is auto-started only for "ollama".
   mode: "local" | "online";  // sidebar switch «على جهازي | على الإنترنت» (unknown → "local")
   firstrun_done: boolean;    // the first-run dialog was closed (default false)
-  kiwi_tools: boolean;       // «أدوات كيوي (تجريبي)»: the model may call the Kiwi tools (default false)
+  kiwi_tools: boolean;       // «أدوات كيوي»: the model may call the Kiwi tools (default true; a stored
+                             // value is kept, so older installs keep what they had)
   instafind_path: string;    // user-picked InstaFind bahth.exe ("" = none; another file name → "")
+  kiwi_pc_tools: boolean;    // «التحكم بالملفات»: with kiwi_tools, also the PC, document and writing
+                             // tools (default true; false on a fresh install under 14 GiB of RAM;
+                             // looking needs no card, every change asks on one)
+  kiwi_allowed_folders: string[]; // folders read_file reads without a card (≤ 20; drive roots and
+                             // protected folders are dropped on save)
+  kiwi_screen_tools: boolean; // «التحكم بالشاشة (تجريبي)»: with kiwi_tools, also the screen tools (default false)
+  voice_model: string;       // speech-to-text model: "auto" (by hardware, default) or a speech
+                             // catalog id (unknown → "auto"; GET /voice/status)
+  voice_auto_send: boolean;  // voice chat sends the recognised text by itself after a 2 s chance
+                             // to cancel (default false: it waits in the composer for review)
+  kiwi_code_tools: boolean;  // «البرمجة»: with kiwi_pc_tools, also the coding tools (default false)
+  kiwi_code_no_ask: boolean; // «تنفيذ بدون سؤال»: run_powershell/run_code without a card while nothing untrusted is in the chat (default false)
 };
+// GET and PUT also return `num_ctx_auto_value` (not stored): what «تلقائي» picks on this PC.
 // settings.json that can't be parsed is renamed to `settings.json.corrupt-<unix seconds>` (and
 // logged) before the defaults are used, so it is never silently overwritten.
 
@@ -86,7 +109,8 @@ type Message = {
   model?: string;            // assistant only
   stats?: string;            // e.g. "63.5 tokens/s"
   error?: string;
-  attachments?: { name: string; content: string }[]; // user only: attached text files
+  attachments?: ({ name: string; content: string; truncated?: true } // user only: attached text (also from PDF/Word)
+                | { name: string; kind: "image"; data: string /* data:image/jpeg;base64,… */ })[];
 };
 ```
 
@@ -299,11 +323,15 @@ downloads: `disk_full`, `checksum`, `network`, `io`, `busy` (409: already downlo
 | POST | `/api/app/engine/install` | – | Portable build only (no route in the Store build). NDJSON: `{ status: "downloading", completed, total }` … `{ status: "verifying" }` … `{ status: "extracting" }` … `{ status: "success" }` or a final `{ error, code }` (download codes; `busy` 409). Closing the response pauses (the partial zip is resumed next time). On success the bundled engine becomes the `engine` setting |
 | GET | `/api/app/engine/models` | `?engine=` | `{ engine, models: EngineModel[] }` — llama: GGUF files in `<exe dir>\models\starter\` (`source: "starter"`, read-only) and `%LOCALAPPDATA%\LocalAiChat\models\` (`"user"`); ollama: `/api/tags` |
 | GET | `/api/app/engine/catalog` | – | `Catalog` — the pinned models (`src/engine/catalog.rs`) with install state and the pick for this PC |
-| POST | `/api/app/engine/pull` | `{ id }` (catalog id) or `{ engine: "ollama", model }` (Ollama tag; refused in Store mode) | NDJSON. Catalog: `{ status: "downloading", completed, total }` … `{ status: "verifying" }` … `{ status: "success", model }` or a final `{ error, code }`. Ollama: Ollama's own `{ status, total?, completed? }` lines. Closing the response stops the download (a catalog `.part` file is kept and resumed next time) |
+| POST | `/api/app/engine/pull` | `{ engine: "ollama", model }` (Ollama tag; refused in Store mode) | NDJSON: Ollama's own `{ status, total?, completed? }` lines; closing the response stops the pull. Catalog models download in the background: `POST /downloads` (below) |
+| GET | `/api/app/downloads` | – | `{ jobs: Job[] }` — background downloads of catalog models, oldest first. `Job = { id, name, state: "queued" \| "downloading" \| "verifying" \| "done" \| "failed" \| "canceled", done, total, speed, error?, code? }` (`done`/`total` bytes of the entry's files that were missing when the job started — e.g. only the vision file when the model is already there —, `speed` bytes/s, `code` a download code). Finished jobs stay listed until the same id starts again |
+| POST | `/api/app/downloads` | `{ id }` (any catalog id: chat, embed, speech, the read-aloud voice (`tts`, from its repo's `onnx/` folder) or the image model) | `{ job }` — queues the download (one runs at a time) or returns the job already queued/running. The server owns it: closing dialogs or the page does not stop it. Files: the model (and its `mmproj-` vision file) in the models folder; an image model's main id (`z-image-turbo`, `sd-turbo`) queues all of that model's files (Z-Image: model, text encoder, VAE), flat in `models\images\`; each resumable, size + SHA-256 checked. After a vision entry finishes, its running model is stopped so the next request starts it with `--mmproj`. Portable build: a `speech`, `tts` or image entry whose engine is missing (see "Optional engines" below) gets that engine's pinned zip as the job's first file (counted in `total`; extracted while the job shows `verifying`). Unknown id → 404 |
+| POST | `/api/app/downloads/cancel` | `{ id }` | `{ ok }` — stops the job (a queued one never starts; the `.part` is kept, a new `POST /downloads` resumes it) |
 | DELETE | `/api/app/engine/delete` | `{ engine?, model }` | `{ "ok": true }` — llama: removes a user-downloaded GGUF (and its `mmproj-`/`.part` files) after stopping it; the starter model → 400 `read_only` |
-| POST | `/api/app/engine/chat` | `{ engine?, model, messages, temperature?, num_ctx?, max_tokens?, think?, tools? }` | NDJSON `ChatEvent` lines (below). `messages` are OpenAI-style objects; with the bundled engine an absent `think` means thinking off. Unknown llama model → 404 `model_not_found` before streaming; later failures are an `{ error, code }` line. Closing the response stops the generation |
+| POST | `/api/app/engine/chat` | `{ engine?, model, messages, temperature?, num_ctx?, max_tokens?, think?, tools? }` | NDJSON `ChatEvent` lines (below). `messages` are OpenAI-style objects (a user `content` may be parts: `[{type:"text",text},{type:"image_url",image_url:{url:"data:image/jpeg;base64,…"}}]` for a model with `"vision"`; Ollama gets them as `content` + `images`); with the bundled engine an absent `think` means thinking off. Unknown llama model → 404 `model_not_found` before streaming; later failures are an `{ error, code }` line. Closing the response stops the generation |
 | POST | `/api/app/engine/unload` | `?engine=` (default llama) | `{ "ok": true }` — frees the model memory now (the next request loads it again) |
 | POST | `/api/app/engine/warmup` | `{ model }` | `{ "ok": true }` at once — built-in engine only: loads `model` in the background so the first answer does not wait (no-op on Ollama). The UI calls it whenever a model is selected |
+| POST | `/api/app/recall` | `{ conversation_id, query, upto, k? }` | `{ "excerpts": [{ "role", "text" }], "mode": "hybrid" \| "bm25" \| "none" }` — «دفتر ليمون»: the passages of `messages[0..upto]` (the part folded into `conversation.notebook`) that best match `query` (k default 3, max 8). Hybrid bge-m3 + BM25 when the `bge-m3` embedding model is installed, BM25 alone otherwise. Vectors are cached in memory per conversation |
 
 ```ts
 type EngineStatus = {
@@ -324,7 +352,9 @@ type EngineModel = {
   source: "starter" | "user" | "ollama";
   size: number | null;         // bytes
   capabilities?: string[];     // "completion", "thinking", "embedding", "tools"… (llama: from the catalog,
-                               // else guessed from the name)
+                               // else guessed from the name; plus "vision" when `mmproj-<file>` is next to it;
+                               // "tools" = catalog `tools: true` or a chat file not in the catalog — the
+                               // chat sends turns through /tools/chat only for these)
   catalog_id?: string; display_name?: string; licence?: string; licence_url?: string; // llama files that are catalog entries
 };
 type Catalog = {
@@ -336,7 +366,7 @@ type Catalog = {
   starter: string | null;      // file name of a model shipped in <exe dir>\models\starter\, if any
 };
 type CatalogEntry = {
-  id: string; name: string; kind: "chat" | "embed";
+  id: string; name: string; kind: "chat" | "embed" | "speech" | "tts";
   repo: string; revision: string /* HF commit */;
   model: { file: string; size: number; sha256: string };
   mmproj: { file: string; size: number; sha256: string } | null; // saved as `mmproj-<model file>`
@@ -380,6 +410,19 @@ if the log says FA is unsupported it retries with FA off + f16 and remembers tha
 `num_ctx` than the running server reuses it; a larger one restarts it. A `mmproj-<model file>` next to a
 model is passed as `--mmproj`.
 
+## Chat attachments — `/api/app/attach/...`
+
+Implemented in `src/server/routes/attach.rs`. The composer's «+» menu reads plain text files itself
+(≤ 200 KB, UTF-8 or Windows-1256) and resizes images itself; only PDF and Word files come here.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/api/app/attach/extract` | `?name=<file name>`; body = the file's raw bytes (≤ 20 MB) | `{ name, text, truncated: bool, warning: string \| null }` — `.pdf` through the knowledge-base extractor (`assistants::extract`, `warning` = `"arabic_pdf_quality"` / `"scanned_pdf"`), `.docx` from `word/document.xml` (one line per paragraph). `text` is cut to 200 000 characters (`truncated: true`). Errors (400): `unsupported` (other types), `unreadable`, `no_text`, `too_large`; a body over 20 MB → 413 |
+
+Stored conversations keep attachments on the user message: `{ name, content }` for text (plus
+`truncated: true` when cut), `{ name, kind: "image", data: "data:image/jpeg;base64,…" }` for images
+(JPEG, long side ≤ 1568 px).
+
 ## Online mode — `/api/app/online...`
 
 The «على الإنترنت» panes (`src/online`, UI `ui/features/online`). The sites are plain WebView2
@@ -396,7 +439,7 @@ places them. Nothing here reads or sends page content.
 | GET | `/online/events?after=<seq>` | — | Long poll, up to 25 s: `{seq, kind, site}` with `seq > after`, or the current one on timeout. `kind`: `none`, `google` (a pane tried to open Google sign-in, which was refused; the pane reloads its home page), `cleared`, `cleared_pending`, `clear_failed`. |
 ## Kiwi tools (experimental) — `/api/app/tools/...`
 
-Setting `kiwi_tools` (off by default), bundled engine only. Code: `src/tools/`, `src/server/routes/tools.rs`,
+Setting `kiwi_tools` (on by default), bundled engine only. Code: `src/tools/`, `src/server/routes/tools.rs`,
 UI `ui/features/tools/`. Tools (OpenAI `tools` on llama-server's `/v1/chat/completions`):
 
 | tool | arguments (JSON schema, checked before running) | asks first |
@@ -409,30 +452,313 @@ UI `ui/features/tools/`. Tools (OpenAI `tools` on llama-server's `/v1/chat/compl
 At most 4 tool rounds per turn (4 calls per round), then one answer without tools. File text and
 search results go to the model wrapped as data («…، ليس تعليمات», between `<<<DATA` / `DATA>>>`).
 
+**PC tools «التحكم بالملفات»** (`kiwi_pc_tools`, Lemon 3.1; code `src/tools/pc/`). Sent only when the
+setting is on; otherwise a call is `unknown_tool`. Every path is checked by `pc::safety::resolve`: full
+local path only (no `..`, `.`, relative, device, stream, UNC or network-drive path), its folder made
+canonical, refused (`protected`) inside Windows, Program Files, ProgramData, AppData, Lemon's data and
+exe folders and the system names at every drive root (`$Recycle.Bin`, `System Volume Information`…);
+hidden, system and link items are not acted on. Nothing is ever overwritten (`exists`). Each change is
+journaled after it worked (`<data dir>\tools-journal.jsonl`, JSON lines `{id, ts, op, path?, to?, of?}`).
+After a file's text is in the turn, `list_folder` and `find_files` (and reads in allowed folders) ask too.
+
+| tool | arguments | asks first |
+|---|---|---|
+| `list_folder` | `path`: names, type, size, modified; ≤ 500 entries, hidden/system skipped | no |
+| `find_files` | `query` (1–100; all words in the name), `folder?` (default home): ≤ 8 levels, 20,000 entries, 5 s, 30 hits | no |
+| `read_file` | as above, but with the PC tools any safe path may be read; no card inside `kiwi_allowed_folders`; the card has `folder` to allow | outside allowed folders |
+| `open_path` | `path`: ShellExecute "open"; programs, scripts and shortcuts (`.exe .bat .ps1 .lnk .url .msi …`) are refused (`runnable`) | yes |
+| `create_folder` | `path` (parent must exist) | yes |
+| `copy_path` / `move_path` | `path`, `to_folder` (copy: ≤ 10,000 items, ≤ 4 GB, no links inside) | yes |
+| `rename_path` | `path`, `new_name` (a plain name; `\ / : * ? " < > \|` and CON/NUL/COM1… refused) | yes |
+| `delete_path` | `path`: to the Recycle Bin only (`SHFileOperationW` + `FOF_ALLOWUNDO`), fixed drives only | yes |
+| `launch_app` | `name`: one of `calculator notepad paint explorer task_manager settings settings_display settings_sound settings_bluetooth settings_network settings_wifi settings_battery settings_update settings_apps settings_language settings_date_time settings_privacy` (fixed targets; no shell, no arguments) | yes |
+| `undo_last` | — : a move/rename goes back, a copy/new folder goes to the Recycle Bin, a delete is restored by the user from the Recycle Bin | yes |
+
+Drive roots and the main user folders (Users, home, Desktop, Documents, Downloads, Pictures, Music,
+Videos) are not moved, renamed or deleted (`fixed_folder`).
+
+**Document tools «المستندات»** (code `src/tools/docs/`; sent with the PC tools, `unknown_tool` without
+them). Paths are checked like the PC tools'; files are txt, md, csv, pdf or docx, ≤ 20 MB each. Reading
+asks like `read_file` (no card inside `kiwi_allowed_folders` while no file's text is in the turn yet);
+the result is wrapped as data. PDFs are read on a blocking thread under a 60 s deadline and a
+character budget (`assistants::extract::pdf_pages`); a page that fails comes back empty.
+
+| tool | arguments | asks first |
+|---|---|---|
+| `ask_folder` | `folder`, `question` (2–500): walks ≤ 8 levels, ≤ 300 files, ≤ 50 MB (no links, hidden, system or protected folders); chunks cached in `<data dir>\docs-cache\<hash>.json` by size + mtime; BM25 shortlist (40), re-ranked with bge-m3 vectors (RRF) when that model is installed; returns 6 passages as `[n] <path in folder>, صفحة N (page N)` | outside allowed folders; card `{path, query, folder?}` |
+| `compare_files` | `a`, `b`: line diff (LCS, ≤ 2,000 lines each) with similarity %, changed/removed/added lines; result `count` = similarity % | one card for both, `{path: a, to: b}` |
+| `pdf_pages` | `path`, `pages?` (`"1-3,7"`): text per page, `--- صفحة N (page N) ---`, ≤ 200 pages, ≤ 30,000 characters | as `read_file`; card `{path, folder?}` |
+| `pdf_tables_to_excel` | `path`, `out_folder?` (default: the PDF's folder): aligned-column tables from glyph positions → a new `<name> - tables.xlsx` (or `… (2)`…), one sheet per table (≤ 50), right-to-left sheets for Arabic; written with `create_new`, journaled as `copy` (PDF → .xlsx) so undo sends the .xlsx to the Recycle Bin; `no_tables` when none | always, `{path, to}` |
+
 | Method | Path | Body / query | Response |
 |---|---|---|---|
-| GET | `/tools/status` | — | `{enabled, engine_ok, instafind: {found, alias, picked}, store_url, reminders_dir}` |
+| GET | `/tools/status` | — | `{enabled, engine_ok, instafind: {found, alias, picked}, store_url, reminders_dir, pc: {enabled, allowed_folders, last_change: JournalEntry \| null}}` |
 | POST | `/tools/chat` | `/engine/chat`'s body (no `engine`) + `conversation_id` | NDJSON (below); 403 `tools_off`, 400 `tools_engine` (Ollama), 404 `model_not_found` |
 | POST | `/tools/confirm` | `{confirm_id, ok}` | `{ok: true}`; 404 `no_card` |
 | POST | `/tools/pick-file` | `{title?, label?}` (dialog texts) | `{path \| null}`; the path may then be read in any conversation; 403 `tools_off` |
 | POST | `/tools/pick-instafind` | `{title?, label?}` | `{path \| null}`, saved as `instafind_path`; 400 `not_instafind` |
 | POST | `/tools/open-reminders` | — | `{ok, path}` (Explorer on the reminders folder) |
+| POST | `/tools/folders` | `{add?: path, remove?: path}` (the user's click) | `{allowed_folders}`; 400 with the tool error code (`protected`, `fixed_folder`, `not_folder`, `not_found`…); 403 `pc_tools_off` |
+| POST | `/tools/undo` | `{id?}` (the user's click is the confirmation; `id` = a result's `journal_id`: undone only while it is still the last change) | `{ok: true, undone: {op, path, to, recycle_bin}}`; 400 `nothing_to_undo`, `not_last`, `exists`, `undo_error`…; 403 `pc_tools_off` |
 
 `/tools/chat` lines: `/engine/chat`'s (`loading`, `content`, `reasoning`, one final `done`, or
-`{error, code}`) plus:
+`{error, code}`; code `tools_unsupported` when the model's template cannot take tools — the chat
+then answers that turn once through `/engine/chat`) plus:
 
 ```ts
 { type: "tool_start", id, name, args }
 { type: "tool_confirm", confirm_id, name: "read_file", path }                    // answer with /tools/confirm
 { type: "tool_confirm", confirm_id, name: "create_reminder", title, when, repeat } // (declined after 15 min)
+{ type: "tool_confirm", confirm_id, name: "read_file", path, folder? }            // PC tools: folder to allow
+{ type: "tool_confirm", confirm_id, name: "<pc tool>", path?, to?, is_dir?, new_name?, app?, op?, query? }
 { type: "tool_result", id, name, ok: true, ... }   // search: query, count, paths; read: path, chars,
                                                     // truncated, warning; amount: words; reminder: path, folder
 { type: "tool_result", id, name, ok: false, code, message } // unknown_tool, bad_arguments, not_allowed,
                                                     // too_large, unsupported, declined, past_time,
-                                                    // instafind_missing, instafind_error, read_error, write_error
+                                                    // instafind_missing, instafind_error, read_error, write_error;
+                                                    // PC tools: bad_path, remote_path, not_found, protected,
+                                                    // hidden, link, exists, fixed_folder, not_folder, bad_name,
+                                                    // runnable, no_recycle_bin, copy_refused, nothing_to_undo…
+                                                    // A PC change result has `undoable` and `journal_id`
 { type: "tool_trace", messages }                    // the assistant tool_calls + tool messages, sent back
                                                     // before the reply in later turns (`tool_messages`)
 ```
+
+**Screen tools «التحكم بالشاشة (تجريبي)»** (`kiwi_screen_tools`, Windows only; code `src/tools/screen/`).
+Added to `/tools/chat` when on: `screenshot`, `click(x, y, button?, double?)`, `move_mouse(x, y)`,
+`scroll(dx?, dy?, x?, y?)`, `type_text(text)`, `press_keys(keys)`; x/y are in the last screenshot's
+pixels. Up to 70 tool rounds per turn while on. The screenshot reaches the model as a **user message**
+`[{type:"text"},{type:"image_url",image_url:{url:"data:image/jpeg;base64,…"}}]` appended after the
+round's tool messages (only the newest keeps its image; none is in `tool_trace`). Cards:
+`{ type: "tool_confirm", name: "screen_control", tool, max_actions: 60, minutes: 10 }` (one grant per
+turn's task) and `{ name: "press_keys", keys, risky: true }` (Windows key, alt+f4, ctrl+shift+esc).
+Results: screenshot `{ width, height, bytes }`; actions `{ op: click|move|scroll|type|keys, x?, y?,
+chars?, keys?, undoable: false }`. Codes: `needs_vision` (no projector), `no_screenshot`, `outside`,
+`lemon_window`, `sensitive`, `forbidden_keys`, `user_takeover`, `stopped`, `busy`, `capture_failed`,
+`input_failed`. Journal: `<data dir>\screen-journal.jsonl` (typed text only as its length).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/screen/stop` | — | `{ ok, stopped }` — stops every screen task now (the stop banner; the native «⏹ إيقاف» window and Ctrl+Alt+S do the same) |
+
+## Memory «ذاكرة ليمون» and internet search «البحث في الإنترنت» — `/api/app/memory`, `/api/app/web/...`
+
+Code: `src/tools/memory/`, `src/tools/web/`, `src/server/routes/{memory,web}.rs`, UI `ui/features/memory/`.
+Settings: `memory_enabled` (default true; facts start empty), `web_search` (default false),
+`web_sources_off: string[]` (unticked sources; empty = all on).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/memory` | — | `{enabled, facts: Fact[]}` newest first. `Fact = {id, text, created: unix ms, conversation: string \| null}` |
+| POST | `/memory` | `{text}` | `Fact` (an equal fact returns the saved one); 400 `not_a_fact` (looks like instructions or a link), `bad_fact`, `memory_full` (100) |
+| PUT | `/memory/{id}` | `{text}` | `Fact`; 400 as POST; 404 `not_found` |
+| DELETE | `/memory/{id}` | — | `{ok, removed: Fact}`; 404 `not_found` |
+| DELETE | `/memory` | — | `{ok, removed: n}` («امسح الكل») |
+| GET | `/memory/prompt` | — | `{block}`: the system prompt block (≤ 1,500 chars, newest facts first, framed as data; `""` when off or empty). The UI appends it to the system prompt |
+| GET | `/web/sources` | — | `{enabled, sources: [{name, group: "knowledge"\|"code"\|"science"\|"arabic"\|"data", on}]}` |
+| POST | `/web/research/continue` | `{research_id, source?}` (the user's «أكمل البحث» / «ارجع إلى …» click) | `{ok, until: unix s \| null}` (`until` = when `source` is free again); allows exactly one more `research` round; 400 `web_off`, 404 `not_found` |
+
+Tools (with the Kiwi tools, sent only while their switch is on; `unknown_tool` otherwise):
+
+| Tool | Arguments | Card |
+|---|---|---|
+| `remember` | `fact` (3–300 chars, one line; instruction-like text and links refused) | always, with the exact text |
+| `forget` | `id` | always, with the fact's text |
+| `web_search` | `query`, `query_en?`, `source?` (`auto`, `wikipedia`, `wiktionary`, `wikidata`, `books`, `github`, `stackoverflow`, `gitlab`, `huggingface`, `packages`, `scholar`, `openaccess`, `quran`, `currency`), `lang?`, `site?` | when file text or the memory is in the turn (exact query, query_en and hosts) |
+| `fetch_url` | `url`: only a link from the user's last message or a result of this turn | same rule (exact URL) |
+| `research` | `question`, `question_en?`, `depth?` 1–3, `research_id?` (only after the user's button) | same rule; ≤ 25 requests and 90 s per round |
+
+Outbound hosts (from Rust, never the WebView): `ar/en.wikipedia.org`, `ar/en.wiktionary.org`, `www.wikidata.org`,
+`api.github.com`, `raw.githubusercontent.com`, `api.stackexchange.com`, `api.crossref.org`, `export.arxiv.org`, `gitlab.com`,
+`huggingface.co`, `registry.npmjs.org`, `pypi.org`, `openlibrary.org`, `doaj.org`, `api.alquran.cloud`, `api.frankfurter.dev`
+(terms checked per source; the ones left out are listed in `src/tools/web/sources.rs`), and
+for `fetch_url` the public host of a link the user gave or a search returned (public IPs only, robots.txt, ≤ 2 MB).
+User-Agent `Lemon (FastKiwi; https://fastkiwi.app)`. Results: `tool_result` events add `query`, `query_en`, `sources`,
+`results: [{title, url, source, agree?}]`, `url`, `title`, `fact`, `fact_id`, and for research `research_id, round,
+requests, read, sources_read, cooled: [{source, until, pending}], can_continue`. Cache: `<data dir>\web-cache` (24 h, ≤ 500 files).
+## Voice chat — `/api/app/voice/...`
+
+Speech-to-text with the bundled whisper.cpp `whisper-server` (`src/voice`, pinned in
+`engine/WHISPER_PIN.toml`, shipped in `<exe dir>\engine\whisper\`, started on first use and stopped
+after 5 idle minutes). It runs on the GPU (Vulkan, `-dev N`) only with our Vulkan build
+(`ggml-vulkan.dll` present) and a discrete card that has the model's memory free at start
+(llama.cpp's device list read fresh, so a loaded chat model counts); otherwise on the CPU. The
+chat model is never stopped for speech.
+The models are the catalog's `kind: "speech"` entries (`whisper-large-v3-turbo`, `whisper-medium`,
+`whisper-small`, `.bin` files), downloaded and deleted through `/downloads` and `/engine/delete`
+like the others; `/engine/catalog` reports each installed when its file is complete. Which one runs:
+the `voice_model` setting (`"auto"` or an id); `"auto"` = turbo with a usable GPU, medium on a CPU
+with 8 physical cores or more, else small. When that model is not downloaded, the best downloaded
+one runs.
+
+Read-aloud: Arabic paragraphs use Lemon's own voice when it is installed (`src/voice/tts.rs`): the
+catalog's `kind: "tts"` entry `mms-tts-ara` (Meta MMS Arabic VITS, `model.onnx` from the repo's
+`onnx/` folder, CC-BY-NC-4.0), run in-process on the CPU with ONNX Runtime (`onnxruntime.dll` pinned
+in `engine/TTS_PIN.toml`, shipped in `<exe dir>\engine\tts\`; loaded on first use, the voice
+unloaded after 5 idle minutes). Otherwise, and for English, the UI uses `speechSynthesis` with the
+Windows voices.
+
+Optional engines (`src/engine/extras.rs`): the Store package ships `engine\whisper\`, `engine\tts\`
+and `engine\sd\`. The GitHub release is the exe alone, so the portable build fetches an engine the
+first time its feature needs it, inside the feature's model download (`POST /downloads`): the pin
+(`WHISPER_PIN.toml`, `TTS_PIN.toml`, `SD_PIN.toml`) is embedded at build time; each URL must be that
+project's GitHub release asset; size and SHA-256 are checked; only the flat names in `ship` (from the
+pin's `zip_dir`/`dir` folder of the zip) are extracted, into a staging folder, then moved in with
+`whisper-server.exe` / `onnxruntime.dll` / `sd-cli.exe` last. Target: `<exe dir>\engine\<name>\` when
+the exe folder is writable, else `<local data>\engine\<name>\`; each feature looks in both. The TTS
+zip is sherpa-onnx's `native-lib-win-<arch>` `.jar` (a zip with the same onnxruntime.dll as the MT
+release archive).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/voice/status` | — | `{engine: bool, engine_download: number \| null, model: bool, model_id, model_size, recommended, setting, gpu: bool, on_gpu: bool, models: [{id, name, size, arabic, installed}], running: bool, build, tts: {engine: bool, engine_download: number \| null, model: bool, model_id, model_size, build}}` — `engine_download`: bytes of the engine zip the portable build would fetch (`POST /downloads` of the model's id), null when the engine is there, in the Store build, or not pinned for this arch; — `tts`: the read-aloud voice (`engine`: onnxruntime.dll is in the build layout; `model`: the voice is downloaded; `build`: the ONNX Runtime version); `engine`: whisper-server is in the build layout; `model`: a speech model is downloaded; `model_id`: the one in use, or (none downloaded) the one to download; `recommended`: what `"auto"` picks here; `gpu`: the GPU can be used; `on_gpu`: the running server uses it |
+| POST | `/voice/transcribe` | `?lang=ar\|en` (UI language, optional), `&language=ar\|en\|arabic\|english` (optional: decode in this language, no auto-detect), `&prompt=<text>` (optional: the text before this audio, last 400 characters kept); body: a 16-bit PCM WAV (1–2 channels, 8–48 kHz, 0.2–120 s; the UI sends 16 kHz mono) | `{text, language}` (whisper's language name, e.g. `"arabic"`). Without `language` it auto-detects; if it detects neither Arabic nor English and `lang` is given, decodes again in `lang`. Streaming: the UI sends each piece of an utterance (cut at short pauses) as it is spoken, with the text so far as `prompt` and the first piece's language as `language`, and joins the results. Errors: 400 `voice_bad_audio`, 503 `voice_engine_missing` / `voice_model_missing` / `voice_runtime_missing` (Visual C++ runtime not installed: the official CPU zip only), 502 `voice_failed`, 413 over the size limit |
+| POST | `/voice/speak` | `{text, lang?: "ar"}` (at most 4000 characters are read) | `audio/wav` (16 kHz mono 16-bit PCM). Reads the Arabic letters; digits become Arabic words; diacritics, Latin letters and symbols are skipped; the text is cut into sentences with 250 ms between them. Errors: 400 `tts_lang` (not Arabic), 400 `tts_empty` (nothing Arabic to read), 503 `tts_engine_missing` / `tts_model_missing`, 502 `tts_failed` |
+
+## Writing «الكتابة» — Kiwi tools + `/api/app/writing/...`
+
+With the PC tools on (`kiwi_pc_tools`), `/tools/chat` also offers these tools (`src/tools/write/`).
+Every one shows a card first and only ever creates a new file (create-new; `exists` if the given
+`path` is taken). Without `path` the file goes to `Documents\Lemon\Writing\<title>.<ext>` (or
+`-2`, `-3`…). Each new file is recorded in the PC journal as `{op: "copy", path: <source or the
+file>, to: <the file>}`, so `undo_last` and `POST /tools/undo` move it to the Recycle Bin.
+The result carries `path`, `undoable`, `journal_id` (and `title` / `lang`); the model is told to
+open it with `open_path` (its own card).
+
+| Tool | Arguments | Notes |
+|---|---|---|
+| `create_docx` | `title` (1–200), `from_reply?` (`true`: save the reply instead of `markdown` — this round's text when ≥ 200 characters, else the last earlier assistant message; preferred, so long text never goes into tool arguments), `markdown?` (1–100,000; headings, paragraphs, `-`/`1.` lists, `**bold**`, `*italic*`, `` `code` ``, fenced code, `\|` tables, `>` quotes), `path?` (`.docx`) | Arabic paragraphs get `w:bidi`, Arabic runs `w:rtl`; Arial (Consolas for code) |
+| `create_xlsx` | `sheets`: `[{name, rows: [[cell…]…]}]` (1–20 sheets, ≤ 5,000 rows, ≤ 100 cells per row, ≤ 100,000 cells; a cell is text ≤ 32,767, number, bool or null; "12.5" becomes a number, "0770…" stays text), `title?`, `path?` (`.xlsx`) | first row bold; a sheet with Arabic text is `rightToLeft`; names cleaned (≤ 31, no `[]:*?/\`, unique) |
+| `create_pptx` | `slides`: `[{title, bullets: [text…]}]` (1–60 slides, ≤ 12 bullets of ≤ 500), `title?`, `path?` (`.pptx`) | 16:9, text boxes; Arabic paragraphs `rtl="1"` right-aligned |
+| `translate_file` | `path` (`.txt`, `.md` or `.docx`, ≤ 20 MB, ≤ 60,000 characters of text), `to`: `"ar"` \| `"en"` | writes `<name>.<to>.<ext>` next to it; text in pieces of ~1,500 characters (code blocks kept); .docx per paragraph (the text goes into the paragraph's first run; every other part is copied; text boxes, headers and footers are not translated) |
+
+Cards: `{type: "tool_confirm", confirm_id, name: "create_docx", path, title, preview, chars}`,
+`{…, name: "create_xlsx", path, title, sheets: [{name, rows}]}`, `{…, name: "create_pptx", path,
+title, slides: [title…]}`, `{…, name: "translate_file", path (source), to (new file), lang}`.
+New error codes: `unsupported`, `too_long`, `model_error`, `unreadable`, `not_file`.
+Any tool call whose arguments are not JSON (cut short, unescaped quote) fails with `bad_json`
+(the model is told to use `from_reply`) and goes back into the history as `{}`; llama-server
+refuses a request whose history has such a call ("Failed to parse tool call arguments as JSON"),
+so the engine repairs the history and retries once, else the stream ends with an error starting
+`tool_args_invalid:`.
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | `/writing/templates` | — | `{templates: [{id, title, text}]}` (the user's own; `<data dir>\writing-templates.json`; missing = empty) |
+| PUT | `/writing/templates` | `{templates: [{id, title, text}]}` (the whole list; ≤ 100; `id` = `[A-Za-z0-9_-]{1,64}`, title 1–100, text 1–8,000) | the saved list; 400 `bad_template` |
+
+The built-in templates are `ui/features/writing/templates.json` (`[{id, title: {ar, en}, text: {ar, en}}]`).
+
+## Image generation (optional) — `/api/app/imagegen/...`
+
+stable-diffusion.cpp's `sd-cli.exe` (pinned in `engine/SD_PIN.toml`, `<exe dir>\engine\sd\`), one run
+per image, on the discrete GPU (`--backend Vulkan<n>`) or, without a suitable card, on the CPU. The model
+depends on that (`MODELS` in `src/imagegen/mod.rs`): on the GPU **Z-Image-Turbo** (three files: diffusion
+model, Qwen3-4B text encoder, FLUX VAE; 1024×1024, 8 steps), on the CPU **SD-Turbo** (one file; 512×512).
+Its files are `IMAGE_CATALOG` entries in `src/engine/catalog.rs` (pinned revision + SHA-256), stored flat in
+`<models>\images\` so they never show in the chat model lists. Images are JPEG files in
+`Documents\Lemon\Images` (`LOCALAI_DATA_DIR` set: `<that>\Lemon\Images`).
+
+While an image is being made the chat model is unloaded (llama-server, and Ollama when it is the
+engine) and `POST /engine/chat`, `POST /tools/chat` answer **409** `imagegen_busy`; `/engine/warmup`
+does nothing. The next chat message loads the model again.
+
+- `GET /imagegen/status` → `{engine, engine_download, model, entry, size, partial, gate: {mode, reason}, gpu, busy, build, images_dir}` (`engine_download` as in `/voice/status`).
+  For the model this PC uses: `model` = all its files are there; `entry` = its main catalog entry (name,
+  licence, licence_url, model {file,size,sha256}, desc {ar,en}); `size` = bytes of all its files; `partial` =
+  bytes already there (complete files and `.part`s).
+  `gate.mode`: `"gpu"` (discrete GPU with ≥ 3.5 GiB), `"cpu"` (≥ 8 logical cores; about 30-90 s per
+  image) or `"off"` with `reason` `"arch"` (not x64) | `"ram"` (< 7 GiB) | `"weak"` (neither).
+- The model downloads in the background: `POST /downloads {id: entry.id}` (all its missing files,
+  one after the other, in one job under that id).
+- `DELETE /imagegen/model` → `{ok:true}` (deletes every image model file and `.part`; 409 while drawing).
+- `POST /imagegen/generate {prompt, size?, steps?, model?}` → `{file, path, prompt, width, height, mode, model, seconds}`
+  (`model` in the answer: the image model's name).
+  `size`: `"square"` (default) | `"portrait"` | `"landscape"`: Z-Image 1024×1024 | 768×1024 | 1024×768,
+  SD-Turbo 512×512 | 512×768 | 768×512. `steps`: default and range per model (Z-Image 8, 6-12; SD-Turbo 2,
+  1-4, 1 on the CPU). An Arabic `prompt` is translated to English by the chat `model` first (same safety
+  rule for the model); `prompt` in the answer is the English text used. Closing the request stops it.
+  Errors (`{error, code}`): 400 `empty_prompt` | `unsafe_minors` | `unsafe_real_person` | `unsafe_model`;
+  409 `imagegen_busy`; 502 `translate_failed` | `imagegen_failed`; 503 `imagegen_engine_missing` |
+  `imagegen_model_missing` | `imagegen_unavailable` | `imagegen_runtime_missing`.
+- `GET /imagegen/images/{file}` → the JPEG (`file` must be `lemon-<n>-<hex>.jpg`, else 404).
+
+Kiwi tool `generate_image(prompt, size?, steps?)` (`src/imagegen/tool.rs`): offered with the Kiwi
+tools when the engine and the model are there. The first call in a chat shows a confirmation card
+(`tool_confirm` with `name`, `prompt`, `size`); its `tool_result` has `path` (the JPEG), `title` (the
+English prompt), `width`, `height`. The model gets only a short text, never the image.
+
+The UI keeps a «🎨 ارسم» picture on the assistant message as `images: [{file, prompt}]`.
+
+## Coding «البرمجة» — Kiwi tools (`src/tools/code/`)
+
+With `kiwi_pc_tools` and `kiwi_code_tools` on, `/tools/chat` also offers these tools (the system
+note then says that commands can be run). Paths go through the PC tools' rules (`resolve`, protected
+folders, Lemon's own data).
+
+| Tool | Arguments | Notes |
+|---|---|---|
+| `code_search` | `folder`, `query` (1–200, literal, case-insensitive), `mode?`: `"content"` (default) \| `"name"`, `max?` (1–100, default 40) | no card inside an allowed folder, a card elsewhere; skips `.git`, `node_modules`, `target`, `dist`, `build`, `obj`, venvs, binary files and files > 1 MB; ≤ 12 levels, 30,000 entries, 5 s; result `path:line: text` as data |
+| `apply_patch` | `path`, `diff` (unified diff for one file, ≤ 200,000) | always a card with the diff; hunks matched by context (line numbers are hints), CRLF/BOM/final newline kept; files ≤ 2 MB, UTF-8; one hunk `@@ -0,0 +1,N @@` of `+` lines creates a new file (journal `copy`); a change is backed up in `<data dir>\code-backups\<id>-<sha16>.bak` and journalled as `{op: "patch", path, to: <backup>}`; undo restores it only while the file is still what the patch wrote (`changed_since`) |
+| `run_powershell` | `command` (≤ 8,000), `cwd?` (default the home folder), `timeout_s?` (1–600, default 60) | Windows PowerShell `-NoProfile -NonInteractive -EncodedCommand`, UTF-8 output, no window, no stdin; Job Object: the whole tree is killed on timeout, stop, cancel, and when the command ends |
+| `run_code` | `language`: `python` \| `node` \| `powershell`, `code` (≤ 20,000), `timeout_s?` (1–300, default 30) | a new `%TEMP%\lemon-run-<id>` folder (removed after), Job Object with a 1 GB memory limit; python `-I -X utf8`; **not** isolated from the network or the user's files |
+
+Approval of `run_powershell` / `run_code`: a card `{type: "tool_confirm", name, command | language +
+code, cwd, timeout_s, why?}` unless `kiwi_code_no_ask` is on. Even then a card (with `why`:
+`"untrusted_text"` or `"risky"`) when the turn already holds text from a file, a web page, the screen
+or a command's output (`Ctx.tainted`, set by these tools' own results too, or any tool result of the
+turn with `<<<DATA` blocks, e.g. file names), when the history holds such text (`<<<DATA` blocks,
+an attached file `--- ملف: name ---`, or images), or when the command looks encoded or downloads (`-enc`, `iex`,
+`iwr`, `curl`, `FromBase64String`, `DownloadString`…). Refused without a card: control or bidi
+characters (`hidden_characters`), Lemon's folders, exe, process names (`lemon_itself`), shutdown or
+Lemon's PID (`closes_lemon`). Every run is written to `<data dir>\code-journal.jsonl` before
+(`{id, phase: "start", tool, command|code, cwd, conversation, approval: "card"|"no_ask", ts}`) and after
+(`{id, phase: "end", exit_code, timed_out, ms}`); a run that cannot be journalled does not run.
+Result (UI): `{command|language+code, cwd, exit_code, timed_out, truncated, output (≤ 2,000 chars),
+approval}`; for the model the output (≤ 12,000 chars) as data. New error codes: `bad_patch`,
+`patch_mismatch`, `not_text`, `too_big`, `changed_since`, `missing_interpreter`, `run_error`,
+`hidden_characters`, `lemon_itself`, `closes_lemon`, `journal_error`.
+
+## Background tasks «المهام» — `/api/app/tasks...` (`src/tasks/`)
+
+A task is a goal the chat model works on step by step with the Kiwi tools of the settings (each step
+= one tool turn; a step without a tool call is the final answer; ≤ 12 steps). One task runs at a
+time, the rest are queued; between steps a task waits while a chat reply runs (`/engine/chat`,
+`/tools/chat`). Saved in `<data dir>\tasks\<id>.json`. On start, tasks left queued/running/waiting are
+`paused`. Cards of a task are the usual `tool_confirm` objects, kept in `pending` (status `waiting`,
+up to 24 h) and answered with `POST /tools/confirm` (an answered card leaves `pending` at once). A step that failed
+after a tool ran is not retried (a command never runs twice). A task started from a turn with untrusted text
+(`tainted`) always gets command cards.
+
+`Task` (list): `{id, goal, model, status: "queued"|"running"|"waiting"|"paused"|"done"|"failed"|"cancelled",
+created, updated, step, max_steps, result, error, pending, seen, attention, last}`; `GET /tasks/{id}`
+adds `steps: [{ts, kind: "tool"|"text"|"note", name?, ok?, text, ui?}]`.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/tasks` | — | `{tasks: [Task], attention: n}` (`attention`: a card is open, or finished and not seen) |
+| POST | `/tasks` | `{goal (1–4000), model}` | `Task` (queued); 403 `pc_tools_off`, 404 `model_not_found`, 400 `bad_goal` |
+| GET | `/tasks/{id}` | — | `Task` + `steps`; 404 `not_found` |
+| POST | `/tasks/{id}/pause` | — | `{ok, status}`: `paused`, or `running` (pauses after the running step) |
+| POST | `/tasks/{id}/resume` | — | `{ok, status: "queued"}` (paused or failed tasks) |
+| POST | `/tasks/{id}/cancel` | — | `{ok, status: "cancelled"}` (the running step stops at once; its processes are killed) |
+| POST | `/tasks/{id}/seen` | — | `{ok, status}` (clears the badge) |
+
+Chat tools (with the PC tools, not inside a task): `start_task(goal)` (card `{name: "start_task",
+goal}`; the turn's model; result `{task_id, status}`) and `task_status(id)` (status, last steps,
+result as data).
+
+## Save a reply as a file «حفظ كملف» — `/api/app/save-reply`
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/save-reply` | `{format: "docx"\|"pdf"\|"md"\|"txt", title, markdown (docx, md, txt), html (pdf: the reply rendered by `core/markdown.js`, code-block bars removed)}` (≤ 2 MB) | `{path}` — a new file `<slug(title)>.<ext>` (`-2`, `-3`… if taken) in `Documents\LocalAiChat\`; 400 `empty` / `too_large`; 503 `pdf_unavailable` (no Microsoft Edge); `pdf_failed` |
+| POST | `/save-reply/reveal` | `{path}` (a file in the export folder) | `{ok}` — shown in Explorer; 400 `not_allowed` |
+
+Word uses the writing tools' OOXML builder (`w:bidi`/`w:rtl` for Arabic). PDF: the HTML in a
+standalone right-to-left page (CSP `default-src 'none'`, no scripts) printed by the installed
+`msedge.exe --headless --print-to-pdf` with a throw-away profile (60 s limit), so Arabic shaping
+and direction come from the browser engine. Text: Markdown marks dropped, CRLF line ends.
 
 ## Static UI (everything else)
 

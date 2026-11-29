@@ -72,7 +72,7 @@ fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
         .expect("some free name")
 }
 
-fn reveal_in_explorer(path: &std::path::Path) {
+pub(super) fn reveal_in_explorer(path: &std::path::Path) {
     let mut cmd = std::process::Command::new("explorer");
     // explorer doesn't understand a fully quoted `"/select,..."` argument, so
     // pass it raw with only the path quoted (paths often contain spaces).
