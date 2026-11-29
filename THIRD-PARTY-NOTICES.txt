@@ -1783,7 +1783,7 @@ SHA-256 checked; the licence of each is its author's, not Lemon's):
     BGE-M3 (BAAI) has no LICENSE file: its model card declares MIT, and the text is the MIT text
     of the authors' FlagEmbedding repository (vendor/licenses/SOURCE).
 
-Other catalog models (Qwen3.5 0.8B, Qwen3.5 2B, Qwen3.5 4B, Qwen3.5 9B, Gemma 4 E4B, Gemma 4 26B-A4B, Whisper large-v3 turbo) are not part of the package: the user downloads
+Other catalog models (Qwen3.5 0.8B, Qwen3.5 2B, Qwen3.5 4B, Qwen3.5 9B, Gemma 4 E4B, Gemma 4 26B-A4B, Whisper large-v3 turbo, Whisper medium, Whisper small, Z-Image-Turbo, Qwen3-4B-Instruct-2507, FLUX.1 VAE, SD-Turbo) are not part of the package: the user downloads
 them from Hugging Face on request, and the Models screen shows each one's licence and link.
 Qwen3.5 is by the Qwen team and Gemma 4 by Google; the catalog lists both as Apache-2.0.
 

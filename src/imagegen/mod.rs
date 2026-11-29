@@ -322,7 +322,20 @@ pub async fn hardware(s: &AppState) -> (Gate, Option<String>) {
         .map(|d| d.name.clone());
     let ram = crate::engine::devices::ram().map_or(0, |r| r.total_bytes);
     let g = gate(ram, vram, logical_cores(), cfg!(target_arch = "x86_64"));
+    CPU_MODE.store(g.mode == Mode::Cpu, Ordering::SeqCst);
     (g, gpu)
+}
+
+/// The last [`hardware`] answer was CPU mode (for the sync [`tool::ready`]).
+static CPU_MODE: AtomicBool = AtomicBool::new(false);
+
+/// The model for this PC as last seen by [`hardware`] (the GPU model until then).
+pub fn current_model() -> &'static ImageModel {
+    model_for(if CPU_MODE.load(Ordering::SeqCst) {
+        Mode::Cpu
+    } else {
+        Mode::Gpu
+    })
 }
 
 // ---------- devices as sd sees them ----------

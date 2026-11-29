@@ -113,8 +113,7 @@ function downloadModel() {
           if (ev.status === "downloading") {
             bar.style.width = `${(100 * ev.completed / ev.total).toFixed(1)}%`;
             line.lastChild.textContent = `${sizeText(ev.completed)} / ${sizeText(ev.total)}`;
-          } else if (ev.status === "verifying") {
-            bar.style.width = "100%";
+          } else if (ev.status === "verifying") { // after each file (a model may have several)
             line.lastChild.textContent = t("ig_dl_verifying");
           } else if (ev.status === "success") {
             done = true;

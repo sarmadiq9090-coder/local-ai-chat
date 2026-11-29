@@ -34,16 +34,13 @@ pub fn schema() -> Value {
     })
 }
 
-/// The engine and an image model are there: offer the tool (a model that doesn't fit this
-/// PC's mode answers `imagegen_model_missing` when called).
+/// The engine and the image model for this PC are there: offer the tool.
 pub fn ready() -> bool {
     let Some(s) = super::APP.get() else {
         return false;
     };
     super::engine_dir().join(super::CLI_EXE).is_file()
-        && super::MODELS
-            .iter()
-            .any(|m| super::model_files(&s.paths, m).is_some())
+        && super::model_files(&s.paths, super::current_model()).is_some()
 }
 
 /// `defs` (the OpenAI `tools` array) plus this tool when [`ready`].
