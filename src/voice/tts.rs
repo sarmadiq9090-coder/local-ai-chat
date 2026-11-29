@@ -338,10 +338,22 @@ fn synthesize(model: PathBuf, text: String) -> Result<Vec<u8>, TtsError> {
         if i > 0 {
             samples.extend_from_slice(&gap);
         }
-        samples.extend(infer(&mut loaded.session, ids)?);
+        samples.extend_from_slice(trim_silence(&infer(&mut loaded.session, ids)?));
     }
     loaded.last = Instant::now();
     Ok(wav(&samples, RATE))
+}
+
+/// The voice pads each sentence with its own silence (~1 s); keep only a short
+/// edge so sentences join with just `GAP_MS` between them.
+fn trim_silence(s: &[f32]) -> &[f32] {
+    const LEVEL: f32 = 0.01;
+    let pad = (RATE * 40 / 1000) as usize;
+    let Some(first) = s.iter().position(|x| x.abs() > LEVEL) else {
+        return &[];
+    };
+    let last = s.iter().rposition(|x| x.abs() > LEVEL).unwrap_or(first);
+    &s[first.saturating_sub(pad)..(last + 1 + pad).min(s.len())]
 }
 
 /// `text` (Arabic) as a 16 kHz WAV. Loads the voice on the first call.
@@ -372,6 +384,16 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn silence_is_trimmed_to_a_short_edge() {
+        let pad = (RATE * 40 / 1000) as usize;
+        let mut s = vec![0f32; 16000];
+        s.extend([0.5f32; 100]);
+        s.extend(vec![0f32; 16000]);
+        assert_eq!(trim_silence(&s).len(), 100 + 2 * pad);
+        assert!(trim_silence(&[0.0; 50]).is_empty());
+    }
 
     #[test]
     fn text_normalizes() {
