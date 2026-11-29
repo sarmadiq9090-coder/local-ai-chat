@@ -109,6 +109,13 @@ impl Manager {
                 return j.clone();
             }
             jobs.retain(|j| j.id != id);
+            // Files already complete are not part of the job: fetching only a model's vision
+            // file must not show "15.8 GB / 16.9 GB (93%)" from the model next to it.
+            let have = |p: &std::path::Path| std::fs::metadata(p).map_or(0, |m| m.len());
+            let targets: Vec<Target> = targets
+                .into_iter()
+                .filter(|t| have(&t.dest) != t.size)
+                .collect();
             let done = targets
                 .iter()
                 .map(|t| {
@@ -336,6 +343,11 @@ mod tests {
         assert!(flag.load(std::sync::atomic::Ordering::SeqCst));
         assert_eq!(wait(m, "b").await.state, JobState::Done);
         assert_eq!(std::fs::read(dir.join("mmproj-a.gguf")).unwrap(), d);
+        // Only the missing vision file counts when the model is already there.
+        std::fs::remove_file(dir.join("mmproj-a.gguf")).unwrap();
+        let v = m.start(&http, "a", "A", vec![t("a.gguf"), t("mmproj-a.gguf")], None);
+        assert_eq!((v.done, v.total), (0, d.len() as u64));
+        assert_eq!(wait(m, "a").await.state, JobState::Done);
         // A queued job that is canceled never starts.
         std::fs::remove_file(dir.join("b.gguf")).unwrap();
         m.start(&http, "slow", "S", vec![t("c.gguf")], None);
