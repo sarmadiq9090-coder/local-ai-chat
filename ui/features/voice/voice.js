@@ -28,7 +28,7 @@ import { $, el, openModal, toast } from "../../core/dom.js";
 import { getLanguage, registerStrings, t } from "../../core/i18n.js";
 import { send } from "../chat/chat.js";
 import { fmtSize, openModelManager } from "../models/models.js";
-import { offerCatalog } from "../models/downloads.js";
+import { offerCatalog, offerWithEngine } from "../models/downloads.js";
 import { Segmenter, insertAt, isNoise, joinSegments } from "./segments.js";
 import strings from "./strings.js";
 
@@ -110,13 +110,20 @@ function showArabicHint() {
 /** Lemon's own Arabic voice is ready (engine in the build, voice downloaded). */
 const localArabic = () => !!(voiceStatus?.tts?.engine && voiceStatus.tts.model);
 
-/** The local voice would work after a one-time download (the background manager, models/downloads.js). */
-const canDownloadVoice = () => !!(voiceStatus?.tts?.engine && !voiceStatus.tts.model);
+/** The local voice would work after a one-time download (the background manager, models/downloads.js;
+ *  the portable build also fetches the engine, `tts.engine_download`). */
+const canDownloadVoice = () => !!voiceStatus?.tts && !localArabic() && !!(voiceStatus.tts.engine || voiceStatus.tts.engine_download);
 
 /** One click downloads the voice in the background like the other models; «الموديلات» if the catalog can't be read. */
 async function offerVoiceDownload() {
-  const size = fmtSize(voiceStatus.tts.model_size);
-  if (await offerCatalog(voiceStatus.tts.model_id, { title: t("voice_ttsTitle"), text: t("voice_ttsDlText", { size }) })) return;
+  const tts = voiceStatus.tts;
+  const engine = tts.engine ? 0 : tts.engine_download || 0;
+  if (engine) {
+    const size = fmtSize(engine + (tts.model ? 0 : tts.model_size));
+    if (await offerWithEngine(tts.model_id, engine, { title: t("voice_ttsTitle"), text: t("voice_ttsEngineDlText", { size }) })) return;
+  }
+  const size = fmtSize(tts.model_size);
+  if (await offerCatalog(tts.model_id, { title: t("voice_ttsTitle"), text: t("voice_ttsDlText", { size }) })) return;
   notice(t("voice_ttsTitle"), el("p", { dir: "auto" }, t("voice_ttsText", { size })),
     { label: t("voice_openModels"), run: openModelManager });
 }
@@ -425,7 +432,15 @@ const modelName = id => voiceStatus?.models?.find(m => m.id === id)?.name || id;
 async function ready() {
   await refreshStatus();
   if (!voiceStatus) return false;
-  if (!voiceStatus.engine) { toast(t("voice_engineMissing"), "error", 8000); return false; }
+  if (!voiceStatus.engine) {
+    // Portable build: the engine downloads with the speech model, in one background job.
+    const engine = voiceStatus.engine_download;
+    const size = fmtSize((engine || 0) + (voiceStatus.model ? 0 : voiceStatus.model_size));
+    if (!engine || !(await offerWithEngine(voiceStatus.model_id, engine, { title: t("voice_engineDlTitle"), text: t("voice_engineDlText", { size }) }))) {
+      toast(t("voice_engineMissing"), "error", 8000);
+    }
+    return false;
+  }
   if (!voiceStatus.model) {
     // One click: the recommended speech model downloads in the background (models/downloads.js).
     if (await offerCatalog(voiceStatus.model_id, { title: t("voice_modelTitle") })) return false;

@@ -99,10 +99,8 @@ pub fn engine_dir() -> PathBuf {
     {
         return PathBuf::from(dir);
     }
-    std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("engine").join("sd")))
-        .unwrap_or_default()
+    // `<exe dir>\engine\sd`, or where the portable build downloaded it.
+    crate::engine::extras::dir(crate::engine::extras::Extra::Sd)
 }
 
 /// `<models>\images` (image models never sit next to the chat models).
@@ -681,6 +679,8 @@ pub struct Image {
 pub struct Status {
     /// sd-cli is in the build layout.
     pub engine: bool,
+    /// Bytes to download for the engine (portable build, engine missing), else null.
+    pub engine_download: Option<u64>,
     /// Every file of the model for this PC ([`model_for`]) is downloaded.
     pub model: bool,
     /// That model's main entry (name, licence, description).
@@ -711,6 +711,7 @@ pub async fn status(s: &AppState) -> Status {
         .sum();
     Status {
         engine: engine_dir().join(CLI_EXE).is_file(),
+        engine_download: crate::engine::extras::download_size(crate::engine::extras::Extra::Sd),
         model: model_files(&s.paths, m).is_some(),
         entry: m.entry(),
         size: m.size(),

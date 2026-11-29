@@ -86,9 +86,14 @@ function showOff(reason) {
 async function downloadModel() {
   const e = status.entry;
   const total = status.size || e.model.size;
-  offerDownload({ ...e, size: Math.max(0, total - (status.partial || 0)) }, {
+  // Portable build without the engine: the same job fetches it first (engine/SD_PIN.toml).
+  const engine = status.engine ? 0 : status.engine_download || 0;
+  const left = status.model ? 0 : Math.max(0, total - (status.partial || 0));
+  offerDownload({ ...e, size: engine + left }, {
     title: t("ig_dl_title"),
-    text: t("ig_dl_text", { name: e.name, size: sizeText(total) }),
+    text: engine
+      ? t("ig_engine_dl_text", { name: e.name, size: sizeText(engine + (status.model ? 0 : total)) })
+      : t("ig_dl_text", { name: e.name, size: sizeText(total) }),
   });
   return false;
 }
@@ -99,9 +104,9 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 async function ready() {
   await refresh();
   if (!status) { toast(t("ig_err_failed", { error: "status" }), "error"); return false; }
-  if (!status.engine) { toast(t("ig_engine_missing"), "error", 6000); return false; }
+  if (!status.engine && !status.engine_download) { toast(t("ig_engine_missing"), "error", 6000); return false; }
   if (status.gate.mode === "off") { showOff(status.gate.reason); return false; }
-  return status.model || downloadModel();
+  return (status.engine && status.model) || downloadModel();
 }
 
 /** Draw mode on/off: the button looks selected (with ✕) and the message box asks for a picture. */

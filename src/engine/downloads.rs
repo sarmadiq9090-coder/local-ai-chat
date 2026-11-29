@@ -48,6 +48,30 @@ pub struct Target {
     pub url: String,
     pub size: u64,
     pub sha256: &'static str,
+    /// An engine zip ([`super::extras`]): extracted after the download, then removed.
+    pub unpack: Option<Unpack>,
+}
+
+/// What to take out of an engine zip (from its embedded pin).
+#[derive(Clone, Debug)]
+pub struct Unpack {
+    /// The engine folder (`...\engine\whisper`).
+    pub dir: PathBuf,
+    /// Folder of the files inside the zip (`""` or ending in `/`).
+    pub prefix: String,
+    pub ship: Vec<String>,
+    /// Moved in last; its presence means the engine is installed.
+    pub last: String,
+}
+
+impl Target {
+    /// Nothing left to do for this file.
+    fn complete(&self) -> bool {
+        match &self.unpack {
+            Some(u) => u.dir.join(&u.last).is_file(),
+            None => std::fs::metadata(&self.dest).is_ok_and(|m| m.len() == self.size),
+        }
+    }
 }
 
 /// Runs once after a job succeeded (e.g. restart the model with its new vision file).
@@ -111,11 +135,7 @@ impl Manager {
             jobs.retain(|j| j.id != id);
             // Files already complete are not part of the job: fetching only a model's vision
             // file must not show "15.8 GB / 16.9 GB (93%)" from the model next to it.
-            let have = |p: &std::path::Path| std::fs::metadata(p).map_or(0, |m| m.len());
-            let targets: Vec<Target> = targets
-                .into_iter()
-                .filter(|t| have(&t.dest) != t.size)
-                .collect();
+            let targets: Vec<Target> = targets.into_iter().filter(|t| !t.complete()).collect();
             let done = targets
                 .iter()
                 .map(|t| {
@@ -244,10 +264,12 @@ impl Manager {
     ) -> Result<(), DlError> {
         let mut before = 0u64;
         for t in targets {
-            if std::fs::metadata(&t.dest).is_ok_and(|m| m.len() == t.size) {
+            // Two speech models queued together: the second finds the engine installed.
+            if t.complete() {
                 before += t.size;
                 continue;
             }
+            let zip_ready = std::fs::metadata(&t.dest).is_ok_and(|m| m.len() == t.size);
             let mut last = Instant::now() - Duration::from_secs(1);
             let mut window: Option<(Instant, u64)> = None;
             let progress = |d: u64| {
@@ -278,11 +300,38 @@ impl Manager {
                     std::future::pending::<()>().await;
                 }
             };
-            download::fetch(http, &t.url, &t.dest, t.size, t.sha256, progress, stop).await?;
+            if !zip_ready {
+                download::fetch(http, &t.url, &t.dest, t.size, t.sha256, progress, stop).await?;
+            }
+            if let Some(u) = &t.unpack {
+                self.update(id, |j| j.state = JobState::Verifying);
+                let r = unpack(&t.dest, u.clone()).await;
+                // Verified before use; a zip that would not extract is fetched again next time.
+                let _ = std::fs::remove_file(&t.dest);
+                r?;
+            }
             before += t.size;
         }
         Ok(())
     }
+}
+
+/// Extract `u.ship` from the verified engine zip `zip` ([`super::install`]).
+#[cfg(not(feature = "store"))]
+async fn unpack(zip: &std::path::Path, u: Unpack) -> Result<(), DlError> {
+    let zip = zip.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        super::install::extract_listed_from(&zip, &u.prefix, &u.ship, &u.dir, &u.last)
+    })
+    .await
+    .map_err(|e| DlError::Io(std::io::Error::other(e)))?
+    .map(|_| ())
+}
+
+/// The Store package ships its engines; nothing is ever unpacked at run time.
+#[cfg(feature = "store")]
+async fn unpack(_: &std::path::Path, _: Unpack) -> Result<(), DlError> {
+    Err(DlError::Io(std::io::Error::other("engines ship in the package")))
 }
 
 #[cfg(test)]
@@ -321,6 +370,7 @@ mod tests {
             url: url.clone(),
             size: d.len() as u64,
             sha256: sha,
+            unpack: None,
         };
         let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let f2 = flag.clone();
@@ -365,6 +415,49 @@ mod tests {
         m.start(&http, "bad", "Bad", vec![bad], None);
         let j = wait(m, "bad").await;
         assert_eq!((j.state, j.code), (JobState::Failed, Some("checksum")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An engine zip in a job is extracted (only the listed files, from its folder)
+    /// before the job is done, and the zip is removed.
+    #[cfg(not(feature = "store"))]
+    #[tokio::test]
+    async fn an_engine_zip_is_unpacked_inside_the_job() {
+        let zip = crate::engine::install::tests::make_zip(
+            &[
+                ("Release/whisper-server.exe", b"server"),
+                ("Release/whisper.dll", b"dll"),
+                ("Release/whisper-cli.exe", b"not shipped"),
+                ("whisper.dll", b"wrong folder"),
+            ],
+            true,
+        );
+        let sha: String = Sha256::digest(&zip).iter().map(|b| format!("{b:02x}")).collect();
+        let size = zip.len() as u64;
+        let (url, _f) = fixture(zip, 0).await;
+        let dir = std::env::temp_dir().join(format!("lemon-jobs-{}", uuid::Uuid::new_v4()));
+        let engine = dir.join("engine").join("whisper");
+        let t = Target {
+            dest: dir.join("engine-download").join("w.zip"),
+            url,
+            size,
+            sha256: Box::leak(sha.into_boxed_str()),
+            unpack: Some(Unpack {
+                dir: engine.clone(),
+                prefix: "Release/".into(),
+                ship: vec!["whisper-server.exe".into(), "whisper.dll".into()],
+                last: "whisper-server.exe".into(),
+            }),
+        };
+        let m = leak();
+        m.start(&reqwest::Client::new(), "w", "W", vec![t.clone()], None);
+        assert_eq!(wait(m, "w").await.state, JobState::Done);
+        assert_eq!(std::fs::read(engine.join("whisper.dll")).unwrap(), b"dll");
+        assert!(engine.join("whisper-server.exe").is_file());
+        assert!(!engine.join("whisper-cli.exe").exists());
+        assert!(!t.dest.exists(), "zip removed");
+        // Installed: a second job with the same engine has nothing to fetch.
+        assert_eq!(m.start(&reqwest::Client::new(), "w", "W", vec![t], None).total, 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -5,7 +5,8 @@
 //  * when a job finishes: a toast, loadModels(), and "download-done" (the job) for features that wait,
 //  * the small indicator «⬇️ 45%» inside the sidebar's «الموديلات» button (it opens the Models dialog),
 //  * offerDownload(): the one small dialog a feature shows when it needs a model that is missing
-//    (what it is, size, licence, «تنزيل الآن»); offerVisionFile(): the same for a model's vision file.
+//    (what it is, size, licence, «تنزيل الآن»); offerVisionFile(): the same for a model's vision file;
+//    offerWithEngine(): a model plus its feature's missing engine (portable build, one job).
 // Cross-feature deps: models.js (loadModels, pullErrorText, fmtSize), catalog.js (loadCatalog, describe).
 
 import { state, on, emit } from "../../core/state.js";
@@ -139,6 +140,17 @@ export async function offerCatalog(id, opts) {
   if (!e) return false;
   if (e.installed) return false;
   offerDownload({ ...e, size: e.total_size - (e.partial || 0) }, opts);
+  return true;
+}
+
+/** Offer catalog entry `id` plus its feature's missing engine (`engineBytes`, portable build: the
+ *  server puts the engine zip first in the same job). Also when the model itself is installed. */
+export async function offerWithEngine(id, engineBytes, opts) {
+  let e;
+  try { e = (await loadCatalog(true)).entries.find(x => x.id === id); } catch { e = null; }
+  if (!e) return false;
+  const left = e.installed ? 0 : e.total_size - (e.partial || 0);
+  offerDownload({ ...e, size: left + (engineBytes || 0) }, opts);
   return true;
 }
 

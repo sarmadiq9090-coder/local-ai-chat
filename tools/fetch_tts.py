@@ -9,17 +9,17 @@ Same checks as tools/fetch_whisper.py: downloads go to --cache (default:
 %LOCALAPPDATA%/LemonEngineCache, or ~/.cache/lemon-engine), must match the
 pinned size and SHA-256, and only the files in `ship` (inside the archive's
 `dir` folder) are extracted to --out, flat. An archive that fails the check is
-deleted and the script exits non-zero. Standard library only. Lemon itself
-never downloads the engine.
+deleted and the script exits non-zero. Standard library only. The portable
+build fetches the same archive at run time (src/engine/extras.rs).
 """
 
 import argparse
 import hashlib
 import os
 import sys
-import tarfile
 import tomllib
 import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,8 +64,8 @@ def download(url: str, dest: Path) -> None:
     tmp.replace(dest)
 
 
-def extract(t: tarfile.TarFile, prefix: str, ship: list[str], out: Path | None, label: str) -> bool:
-    names = {m.name: m for m in t.getmembers() if m.isfile()}
+def extract(z: zipfile.ZipFile, prefix: str, ship: list[str], out: Path | None, label: str) -> bool:
+    names = {i.filename: i for i in z.infolist() if not i.is_dir()}
     missing = [f for f in ship if prefix + f not in names]
     if missing:
         print(f"FAIL {label}: not in archive: {missing}", file=sys.stderr)
@@ -78,8 +78,8 @@ def extract(t: tarfile.TarFile, prefix: str, ship: list[str], out: Path | None, 
             if "/" in f or "\\" in f or ".." in f:
                 sys.exit(f"bad ship entry: {f}")
             m = names[prefix + f]
-            (out / f).write_bytes(t.extractfile(m).read())
-            total += m.size
+            (out / f).write_bytes(z.read(m))
+            total += m.file_size
         print(f"     extracted {len(ship)} files, {total} B, to {out}")
     return True
 
@@ -113,11 +113,11 @@ def main() -> int:
             ok = False
             continue
         print(f"ok   {arch}: {apath.name} {spec['size']} B sha256 {spec['sha256']}")
-        with tarfile.open(apath, "r:bz2") as t:
+        with zipfile.ZipFile(apath) as z:
             if a.list:
-                for m in t.getmembers():
-                    print(f"     {m.size:>10}  {m.name}")
-            if not extract(t, spec["dir"], spec["ship"], a.out, arch):
+                for m in z.infolist():
+                    print(f"     {m.file_size:>10}  {m.filename}")
+            if not extract(z, spec["dir"], spec["ship"], a.out, arch):
                 ok = False
     return 0 if ok else 1
 

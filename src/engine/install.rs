@@ -35,6 +35,10 @@ pub struct ArchPin {
     pub size: u64,
     pub sha256: String,
     pub ship: Vec<String>,
+    /// Folder of the shipped files inside the zip (`""`: its root; e.g. `Release/`).
+    pub dir: String,
+    /// The shipped file moved in last: its presence means the folder is complete.
+    pub last: String,
 }
 
 impl ArchPin {
@@ -70,14 +74,26 @@ pub fn flat_name(name: &str) -> bool {
 /// `key = 123`, `key = [ "a", "b" ]` (may span lines), `[arch.<name>]`
 /// tables and `#` comments.
 pub fn parse_pin(text: &str) -> anyhow::Result<Pin> {
+    parse_pin_for(text, URL_PREFIX, SERVER_EXE)
+}
+
+/// [`parse_pin`] for any engine pin (also `engine/WHISPER_PIN.toml`, `SD_PIN.toml`,
+/// `TTS_PIN.toml`): every URL must start with `url_prefix` and every arch must ship
+/// `last`. `version` stands in for `build`, a top-level `zip_dir` or a per-arch `dir`
+/// names the zip folder of the shipped files, and `[builds.*]` tables (our own CI
+/// builds) are skipped up to the next `[arch.*]`.
+pub fn parse_pin_for(text: &str, url_prefix: &str, last: &str) -> anyhow::Result<Pin> {
     #[derive(Default)]
     struct Raw {
         url: Option<String>,
         size: Option<u64>,
         sha256: Option<String>,
         ship: Option<Vec<String>>,
+        dir: Option<String>,
     }
     let mut build = None;
+    let mut zip_dir = String::new();
+    let mut skipping = false;
     let mut arches: Vec<(String, Raw)> = Vec::new();
     let mut lines = text.lines().enumerate();
     while let Some((n, raw)) = lines.next() {
@@ -86,8 +102,12 @@ pub fn parse_pin(text: &str) -> anyhow::Result<Pin> {
             continue;
         }
         if let Some(sec) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            let sec = sec.trim();
+            skipping = sec.starts_with("builds.");
+            if skipping {
+                continue;
+            }
             let name = sec
-                .trim()
                 .strip_prefix("arch.")
                 .ok_or_else(|| anyhow::anyhow!("PIN line {}: unknown table [{sec}]", n + 1))?;
             arches.push((name.to_string(), Raw::default()));
@@ -107,9 +127,15 @@ pub fn parse_pin(text: &str) -> anyhow::Result<Pin> {
                 value.push_str(strip_comment(more).trim());
             }
         }
+        if skipping {
+            continue;
+        }
         match (arches.last_mut(), key) {
             (None, "build") => build = Some(parse_str(&value)?),
+            (None, "version") if build.is_none() => build = Some(parse_str(&value)?),
+            (None, "zip_dir") => zip_dir = parse_str(&value)?,
             (None, _) => {}
+            (Some((_, a)), "dir") => a.dir = Some(parse_str(&value)?),
             (Some((_, a)), "url") => a.url = Some(parse_str(&value)?),
             (Some((_, a)), "sha256") => a.sha256 = Some(parse_str(&value)?.to_ascii_lowercase()),
             (Some((_, a)), "size") => a.size = Some(value.parse()?),
@@ -130,9 +156,11 @@ pub fn parse_pin(text: &str) -> anyhow::Result<Pin> {
             ship: r
                 .ship
                 .ok_or_else(|| anyhow::anyhow!("PIN {name}: no ship"))?,
+            dir: r.dir.unwrap_or_else(|| zip_dir.clone()),
+            last: last.to_string(),
         };
         anyhow::ensure!(
-            p.url.starts_with(URL_PREFIX),
+            p.url.starts_with(url_prefix),
             "PIN {name}: unexpected URL {}",
             p.url
         );
@@ -145,8 +173,15 @@ pub fn parse_pin(text: &str) -> anyhow::Result<Pin> {
             anyhow::bail!("PIN {name}: bad ship entry {bad:?}");
         }
         anyhow::ensure!(
-            p.ship.iter().any(|f| f == SERVER_EXE),
-            "PIN {name}: {SERVER_EXE} is not shipped"
+            p.dir.is_empty()
+                || (p.dir.ends_with('/')
+                    && p.dir.split('/').filter(|s| !s.is_empty()).all(flat_name)),
+            "PIN {name}: bad dir {:?}",
+            p.dir
+        );
+        anyhow::ensure!(
+            p.ship.iter().any(|f| f == last),
+            "PIN {name}: {last} is not shipped"
         );
         arch.push((name, p));
     }
@@ -281,8 +316,10 @@ pub async fn install(
         }
     }
     progress(Stage::Extracting);
-    let (zip2, ship, dir) = (zip.clone(), pin.ship.clone(), engine_dir.to_path_buf());
-    tokio::task::spawn_blocking(move || extract_listed(&zip2, &ship, &dir))
+    let (zip2, pin2, dir) = (zip.clone(), pin.clone(), engine_dir.to_path_buf());
+    tokio::task::spawn_blocking(move || {
+        extract_listed_from(&zip2, &pin2.dir, &pin2.ship, &dir, &pin2.last)
+    })
         .await
         .map_err(|e| DlError::Io(std::io::Error::other(e)))??;
     let _ = std::fs::remove_file(&zip);
@@ -403,6 +440,18 @@ fn extract_entry(f: &mut File, e: &Entry, dest: &Path) -> Result<(), DlError> {
 /// `engine_dir`. Entries are matched by their full name, so `sub/x.dll` or
 /// `../x.dll` never match a shipped `x.dll`. Returns the bytes written.
 pub fn extract_listed(zip: &Path, ship: &[String], engine_dir: &Path) -> Result<u64, DlError> {
+    extract_listed_from(zip, "", ship, engine_dir, SERVER_EXE)
+}
+
+/// [`extract_listed`] of the entries `<dir><name>` (`dir` from the pin: `""` or a
+/// folder ending in `/`), written flat; `last` is moved in last.
+pub fn extract_listed_from(
+    zip: &Path,
+    dir: &str,
+    ship: &[String],
+    engine_dir: &Path,
+    last: &str,
+) -> Result<u64, DlError> {
     if let Some(b) = ship.iter().find(|f| !flat_name(f)) {
         return Err(bad(format!("refusing entry {b:?}")));
     }
@@ -410,30 +459,35 @@ pub fn extract_listed(zip: &Path, ship: &[String], engine_dir: &Path) -> Result<
     let entries = central_directory(&mut f)?;
     let mut picked = Vec::with_capacity(ship.len());
     for name in ship {
+        let full = format!("{dir}{name}");
         let e = entries
             .iter()
-            .find(|e| &e.name == name)
-            .ok_or_else(|| bad(format!("{name} is not in the zip")))?;
-        picked.push(e);
+            .find(|e| e.name == full)
+            .ok_or_else(|| bad(format!("{full} is not in the zip")))?;
+        picked.push((name, e));
     }
-    let need: u64 = picked.iter().map(|e| e.size).sum();
+    let need: u64 = picked.iter().map(|(_, e)| e.size).sum();
     let parent = engine_dir
         .parent()
         .ok_or_else(|| DlError::Io(std::io::Error::other("no parent folder")))?;
     std::fs::create_dir_all(parent)?;
     download::check_space(need, download::free_space(parent))?;
 
-    let staging = parent.join("engine.extract");
+    // `engine.extract` for llama's `engine\`, `whisper.extract` for `engine\whisper\`.
+    let leaf = engine_dir
+        .file_name()
+        .map_or_else(|| "engine".into(), |n| n.to_string_lossy().into_owned());
+    let staging = parent.join(format!("{leaf}.extract"));
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging)?;
     let result = (|| {
-        for e in &picked {
-            extract_entry(&mut f, e, &staging.join(&e.name))?;
+        for (name, e) in &picked {
+            extract_entry(&mut f, e, &staging.join(name))?;
         }
         std::fs::create_dir_all(engine_dir)?;
-        // The server exe last: its presence means the folder is complete.
-        let mut order: Vec<&String> = ship.iter().filter(|n| *n != SERVER_EXE).collect();
-        order.push(ship.iter().find(|n| *n == SERVER_EXE).unwrap_or(&ship[0]));
+        // `last` (the server exe) last: its presence means the folder is complete.
+        let mut order: Vec<&String> = ship.iter().filter(|n| *n != last).collect();
+        order.push(ship.iter().find(|n| *n == last).unwrap_or(&ship[0]));
         for name in order {
             std::fs::rename(staging.join(name), engine_dir.join(name))?;
         }
@@ -605,6 +659,8 @@ ship = [
             size: zip.len() as u64,
             sha256: sha(&zip),
             ship: vec!["llama-server.exe".into(), "ggml.dll".into()],
+            dir: String::new(),
+            last: SERVER_EXE.into(),
         };
         (zip, pin)
     }

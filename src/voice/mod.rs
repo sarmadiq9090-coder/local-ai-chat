@@ -100,10 +100,8 @@ pub fn engine_dir() -> PathBuf {
     {
         return PathBuf::from(dir);
     }
-    std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("engine").join("whisper")))
-        .unwrap_or_default()
+    // `<exe dir>\engine\whisper`, or where the portable build downloaded it.
+    crate::engine::extras::dir(crate::engine::extras::Extra::Whisper)
 }
 
 /// Speech tiers in the catalog, best (and slowest on a CPU) first.
@@ -402,6 +400,8 @@ pub struct SpeechModel {
 pub struct Status {
     /// whisper-server is in the build layout.
     pub engine: bool,
+    /// Bytes to download for the engine (portable build, engine missing), else null.
+    pub engine_download: Option<u64>,
     /// A speech model is downloaded (the one in `model_id`).
     pub model: bool,
     /// The model in use, or (none downloaded) the one to download.
@@ -433,6 +433,7 @@ pub async fn status(paths: &Paths, setting: &str, devices: &[Device]) -> Status 
     let e = p.used.as_ref().map_or(p.wanted, |(e, _)| e);
     Status {
         engine: engine_dir().join(SERVER_EXE).is_file(),
+        engine_download: crate::engine::extras::download_size(crate::engine::extras::Extra::Whisper),
         model: p.used.is_some(),
         model_id: e.id,
         model_size: e.model.size,

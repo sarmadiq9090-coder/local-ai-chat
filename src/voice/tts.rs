@@ -82,10 +82,8 @@ pub fn engine_dir() -> PathBuf {
     {
         return PathBuf::from(dir);
     }
-    std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("engine").join("tts")))
-        .unwrap_or_default()
+    // `<exe dir>\engine\tts`, or where the portable build downloaded it.
+    crate::engine::extras::dir(crate::engine::extras::Extra::Tts)
 }
 
 pub fn entry() -> &'static CatalogEntry {
@@ -106,8 +104,10 @@ pub fn model_path(paths: &Paths) -> Option<PathBuf> {
 
 #[derive(Serialize)]
 pub struct Status {
-    /// onnxruntime.dll is in the build layout.
+    /// onnxruntime.dll is in the build layout (or was downloaded).
     pub engine: bool,
+    /// Bytes to download for the engine (portable build, engine missing), else null.
+    pub engine_download: Option<u64>,
     /// The voice is downloaded.
     pub model: bool,
     pub model_id: &'static str,
@@ -120,6 +120,7 @@ pub fn status(paths: &Paths) -> Status {
     let e = entry();
     Status {
         engine: engine_dir().join(ORT_DLL).is_file(),
+        engine_download: crate::engine::extras::download_size(crate::engine::extras::Extra::Tts),
         model: model_path(paths).is_some(),
         model_id: e.id,
         model_size: e.model.size,
