@@ -1,6 +1,6 @@
 [package]
 name = "local-ai-chat"
-version = "3.1.0"
+version = "3.2.0"
 description = "Windows desktop chat client for local AI models (Ollama)"
 edition = "2024"
 license-file = "LICENSE"
