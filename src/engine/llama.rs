@@ -776,17 +776,20 @@ impl LlamaEngine {
             .map(|f| Arc::new(StdMutex::new(f)))
     }
 
-    async fn chat_ctx(&self, requested: Option<u32>) -> u32 {
-        match requested {
+    /// The context for a chat with `model`: the request's, else the setting, never above
+    /// the model's own limit ([`super::catalog::max_ctx`]).
+    async fn chat_ctx(&self, model: &str, requested: Option<u32>) -> u32 {
+        let n = match requested {
             Some(n) => n.clamp(512, 131_072),
             None => self.settings.read().await.num_ctx,
-        }
+        };
+        super::catalog::max_ctx(model).map_or(n, |max| n.min(max))
     }
 
     /// Load `model` as the chat instance ahead of the first message, so the first answer
     /// doesn't wait for the load. A model switch still waits for running streams.
     pub async fn warm(&self, model: &str) -> anyhow::Result<()> {
-        let ctx = self.chat_ctx(None).await;
+        let ctx = self.chat_ctx(model, None).await;
         self.ensure_chat(model, ctx).await.map(|_| ())
     }
 
@@ -975,7 +978,7 @@ impl Engine for LlamaEngine {
     fn ensure_running<'a>(&'a self, model: &'a str) -> BoxFut<'a, ()> {
         Box::pin(async move {
             let _busy = Busy::new(&self.activity);
-            let ctx = self.chat_ctx(None).await;
+            let ctx = self.chat_ctx(model, None).await;
             self.ensure_chat(model, ctx).await.map(|_| ())
         })
     }
@@ -984,7 +987,7 @@ impl Engine for LlamaEngine {
         Box::pin(async move {
             // Taken first so idle unload cannot stop the server under us.
             let busy = Busy::new(&self.activity);
-            let ctx = self.chat_ctx(req.num_ctx).await;
+            let ctx = self.chat_ctx(&req.model, req.num_ctx).await;
             // The lease lives as long as the stream: no switch cuts it.
             let (base, key, lease) = self.ensure_chat(&req.model, ctx).await?;
             let mut body = json!({

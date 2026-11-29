@@ -364,6 +364,7 @@ type Catalog = {
   recommended: { tier: "4" | "8" | "16" | "32"; id: string; ctx: number }; // WP5 tiers (catalog::recommend)
                                // with a discrete card of 7 GiB or more on the "32" tier: Qwen3.6 35B-A3B from
                                // 40 GiB of RAM, else Gemma 4 26B-A4B; otherwise the starter
+                               // (Qwen3.6 always runs at 16k at most: catalog::max_ctx, whatever num_ctx says)
   hardware: { ram_bytes: number | null; vram_mib: number /* largest discrete GPU; 0 = none */; gpu: string | null };
   starter: string | null;      // file name of a model shipped in <exe dir>\models\starter\, if any
 };

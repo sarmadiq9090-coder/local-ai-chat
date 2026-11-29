@@ -691,6 +691,19 @@ pub fn by_file(file: &str) -> Option<&'static CatalogEntry> {
         .find(|e| e.model.file.eq_ignore_ascii_case(file))
 }
 
+/// Models whose context is capped at their catalog `ctx`, whatever the setting.
+/// Qwen3.6 35B-A3B on an RTX 2070 8 GB (2026-11-29, Lemon's flags, `-ngl auto`): a 7.4k-token
+/// prompt runs at 16k, but at 32k (what «تلقائي» picks with 28 GiB+ and a card) the prompt
+/// fails with `ErrorOutOfDeviceMemory` after 2k tokens.
+const CTX_CAPPED: &[&str] = &["qwen3.6-35b-a3b"];
+
+/// The largest context `file` may run with, if it is limited ([`CTX_CAPPED`]).
+pub fn max_ctx(file: &str) -> Option<u32> {
+    by_file(file)
+        .filter(|e| CTX_CAPPED.contains(&e.id))
+        .map(|e| e.ctx)
+}
+
 /// The starter model (picked by WP5; WP9 bundles it).
 pub fn starter() -> Option<&'static CatalogEntry> {
     CATALOG.iter().find(|e| e.starter)
@@ -895,6 +908,9 @@ mod tests {
         assert_eq!(recommend(64 * GIB, 8220).ctx, 16384);
         assert_eq!(recommend(64 * GIB, 24576).id, QWEN36_ID);
         let q = by_id(QWEN36_ID).unwrap();
+        assert_eq!(max_ctx(q.model.file), Some(16384));
+        assert_eq!(max_ctx("gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"), None);
+        assert_eq!(max_ctx("unknown.gguf"), None);
         assert!(q.tools && q.thinking && q.moe && q.mmproj.is_some());
         assert_eq!(q.mmproj_name(), "mmproj-Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf");
         assert_eq!(recommend(16 * GIB, 0).ctx, 8192);
