@@ -1,15 +1,17 @@
 //! Background model downloads (`crate::engine::downloads`): start, list, cancel.
 //! Any catalog id works: chat, embedding and speech models and the read-aloud
 //! voice (`Kind::Tts`, fetched from its repo's `onnx/` folder by `CatalogEntry::url`)
-//! go to the models folder, the image model to `imagegen::models_dir`. See `docs/API.md`.
+//! go to the models folder, the image model to `imagegen::models_dir`
+//! (its main id queues every file of that model, e.g. Z-Image's three). See `docs/API.md`.
 
 use axum::{Json, Router, extract::State, routing::get, routing::post};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::engine::catalog::{self, CATALOG, IMAGE_CATALOG, Kind};
+use crate::engine::catalog::{self, CATALOG, CatalogEntry, IMAGE_CATALOG, Kind};
 use crate::engine::downloads::{After, MANAGER, Target};
 use crate::error::{ApiError, ApiResult};
+use crate::imagegen;
 use crate::server::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -33,11 +35,27 @@ async fn start(State(s): State<AppState>, Json(b): Json<Id>) -> ApiResult<Json<V
         .chain(IMAGE_CATALOG)
         .find(|e| e.id == b.id)
         .ok_or_else(|| ApiError::not_found("not in the catalog"))?;
-    let dir = if e.kind == Kind::Image {
-        crate::imagegen::models_dir(&s.paths)
-    } else {
-        s.paths.models_dir.clone()
-    };
+    if e.kind == Kind::Image {
+        // The image model's main entry brings all its files (Z-Image: model, text encoder,
+        // VAE), one after the other; complete ones are skipped. Each lands flat in
+        // `imagegen::models_dir` (`imagegen::local_path`, also for a repo sub-folder).
+        let files: Vec<&CatalogEntry> = match imagegen::MODELS.iter().find(|m| m.entry().id == e.id) {
+            Some(m) => m.files().map(|(_, f)| f).collect(),
+            None => vec![e],
+        };
+        let targets = files
+            .into_iter()
+            .map(|f| Target {
+                dest: imagegen::local_path(&s.paths, f),
+                url: f.url(f.model.file),
+                size: f.model.size,
+                sha256: f.model.sha256,
+            })
+            .collect();
+        let job = MANAGER.start(s.ollama.http(), e.id, e.name, targets, None);
+        return Ok(Json(json!({ "job": job })));
+    }
+    let dir = s.paths.models_dir.clone();
     let target = |name: String, f: catalog::CatalogFile| Target {
         dest: dir.join(name),
         url: e.url(f.file),

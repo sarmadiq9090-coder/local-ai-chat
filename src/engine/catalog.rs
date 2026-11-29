@@ -455,8 +455,91 @@ pub const CATALOG: &[CatalogEntry] = &[
 ];
 
 /// Image models (`crate::imagegen`), kept out of [`CATALOG`] so the chat model
-/// lists and downloads never show them. Checked against the HF API on 2026-11-28.
+/// lists and downloads never show them. Checked against the HF API on 2026-11-29.
 pub const IMAGE_CATALOG: &[CatalogEntry] = &[
+    // Z-Image-Turbo (Tongyi-MAI, Apache-2.0): the GPU model, three files that sd-cli loads
+    // together (src/imagegen MODELS). Measured 2026-11-29 on an RTX 2070 8 GB: 1024×1024,
+    // 8 steps, about 24 s per image, peak VRAM 6.6 GB (31 s when held to 4 GB).
+    CatalogEntry {
+        id: "z-image-turbo",
+        name: "Z-Image-Turbo",
+        kind: Kind::Image,
+        repo: "leejet/Z-Image-Turbo-GGUF",
+        revision: "c61c0e422dc8b541b7548cf33a4ef8302b0f8085",
+        model: CatalogFile {
+            file: "z_image_turbo-Q4_K.gguf",
+            size: 3_864_250_304,
+            sha256: "14b375ab4f226bc5378f68f37e899ef3c2242b8541e61e2bc1aff40976086fbd",
+        },
+        mmproj: None,
+        params: "6B",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        // Fed the English translation (Arabic descriptions are translated first).
+        arabic: "weak",
+        licence: "Apache-2.0",
+        licence_url: "https://www.apache.org/licenses/LICENSE-2.0",
+        desc: Text {
+            ar: "نموذج رسم عالي الجودة (\u{2066}1024×1024\u{2069}): وجوه وأيدٍ سليمة، صورة في نحو نصف دقيقة مع كرت شاشة. يفهم الوصف بالإنجليزية، ويُترجَم الوصف العربي تلقائيًا.",
+            en: "A high-quality image model (1024×1024): clean faces and hands, an image in about half a minute with a graphics card. It reads English; Arabic descriptions are translated first.",
+        },
+    },
+    CatalogEntry {
+        id: "z-image-text-encoder",
+        name: "Qwen3-4B-Instruct-2507",
+        kind: Kind::Image,
+        repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+        revision: "a06e946bb6b655725eafa393f4a9745d460374c9",
+        model: CatalogFile {
+            file: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            size: 2_497_281_120,
+            sha256: "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+        },
+        mmproj: None,
+        params: "4B",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "weak",
+        licence: "Apache-2.0",
+        licence_url: "https://www.apache.org/licenses/LICENSE-2.0",
+        desc: Text {
+            ar: "قارئ الوصف لنموذج Z-Image-Turbo.",
+            en: "The description reader of Z-Image-Turbo.",
+        },
+    },
+    CatalogEntry {
+        id: "z-image-vae",
+        name: "FLUX.1 VAE",
+        kind: Kind::Image,
+        repo: "Comfy-Org/z_image_turbo",
+        revision: "6fc90a3b1b653e935a0d175e260736de25b84df5",
+        model: CatalogFile {
+            file: "split_files/vae/ae.safetensors",
+            size: 335_304_388,
+            sha256: "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+        },
+        mmproj: None,
+        params: "84M",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "weak",
+        licence: "Apache-2.0",
+        licence_url: "https://www.apache.org/licenses/LICENSE-2.0",
+        desc: Text {
+            ar: "مفكّك الصورة لنموذج Z-Image-Turbo.",
+            en: "The image decoder of Z-Image-Turbo.",
+        },
+    },
+    // SD-Turbo: the small model for drawing on the CPU (no suitable graphics card).
     CatalogEntry {
         id: "sd-turbo",
         name: "SD-Turbo",

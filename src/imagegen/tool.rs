@@ -26,20 +26,21 @@ pub fn schema() -> Value {
             "prompt": { "type": "string", "minLength": 2, "maxLength": 1000,
                         "description": "English description of the picture" },
             "size": { "type": "string", "enum": ["square", "portrait", "landscape"] },
-            "steps": { "type": "integer", "minimum": 1, "maximum": 4,
-                       "description": "1-4; more is slightly better and slower (default 2)" }
+            "steps": { "type": "integer", "minimum": 1, "maximum": 12,
+                       "description": "leave it out: the image model's own default is best" }
         },
         "required": ["prompt"],
         "additionalProperties": false
     })
 }
 
-/// Engine, model and hardware are there: offer the tool.
+/// The engine and the image model for this PC are there: offer the tool.
 pub fn ready() -> bool {
     let Some(s) = super::APP.get() else {
         return false;
     };
-    super::engine_dir().join(super::CLI_EXE).is_file() && super::model_path(&s.paths).is_some()
+    super::engine_dir().join(super::CLI_EXE).is_file()
+        && super::model_files(&s.paths, super::current_model()).is_some()
 }
 
 /// `defs` (the OpenAI `tools` array) plus this tool when [`ready`].

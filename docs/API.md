@@ -325,7 +325,7 @@ downloads: `disk_full`, `checksum`, `network`, `io`, `busy` (409: already downlo
 | GET | `/api/app/engine/catalog` | – | `Catalog` — the pinned models (`src/engine/catalog.rs`) with install state and the pick for this PC |
 | POST | `/api/app/engine/pull` | `{ engine: "ollama", model }` (Ollama tag; refused in Store mode) | NDJSON: Ollama's own `{ status, total?, completed? }` lines; closing the response stops the pull. Catalog models download in the background: `POST /downloads` (below) |
 | GET | `/api/app/downloads` | – | `{ jobs: Job[] }` — background downloads of catalog models, oldest first. `Job = { id, name, state: "queued" \| "downloading" \| "verifying" \| "done" \| "failed" \| "canceled", done, total, speed, error?, code? }` (`done`/`total` bytes of all the entry's files, `speed` bytes/s, `code` a download code). Finished jobs stay listed until the same id starts again |
-| POST | `/api/app/downloads` | `{ id }` (any catalog id: chat, embed, speech, the read-aloud voice (`tts`, from its repo's `onnx/` folder) or the image model) | `{ job }` — queues the download (one runs at a time) or returns the job already queued/running. The server owns it: closing dialogs or the page does not stop it. Files: the model (and its `mmproj-` vision file) in the models folder, the image model in `models\images\`; each resumable, size + SHA-256 checked. After a vision entry finishes, its running model is stopped so the next request starts it with `--mmproj`. Unknown id → 404 |
+| POST | `/api/app/downloads` | `{ id }` (any catalog id: chat, embed, speech, the read-aloud voice (`tts`, from its repo's `onnx/` folder) or the image model) | `{ job }` — queues the download (one runs at a time) or returns the job already queued/running. The server owns it: closing dialogs or the page does not stop it. Files: the model (and its `mmproj-` vision file) in the models folder; an image model's main id (`z-image-turbo`, `sd-turbo`) queues all of that model's files (Z-Image: model, text encoder, VAE), flat in `models\images\`; each resumable, size + SHA-256 checked. After a vision entry finishes, its running model is stopped so the next request starts it with `--mmproj`. Unknown id → 404 |
 | POST | `/api/app/downloads/cancel` | `{ id }` | `{ ok }` — stops the job (a queued one never starts; the `.part` is kept, a new `POST /downloads` resumes it) |
 | DELETE | `/api/app/engine/delete` | `{ engine?, model }` | `{ "ok": true }` — llama: removes a user-downloaded GGUF (and its `mmproj-`/`.part` files) after stopping it; the starter model → 400 `read_only` |
 | POST | `/api/app/engine/chat` | `{ engine?, model, messages, temperature?, num_ctx?, max_tokens?, think?, tools? }` | NDJSON `ChatEvent` lines (below). `messages` are OpenAI-style objects (a user `content` may be parts: `[{type:"text",text},{type:"image_url",image_url:{url:"data:image/jpeg;base64,…"}}]` for a model with `"vision"`; Ollama gets them as `content` + `images`); with the bundled engine an absent `think` means thinking off. Unknown llama model → 404 `model_not_found` before streaming; later failures are an `{ error, code }` line. Closing the response stops the generation |
@@ -642,23 +642,30 @@ The built-in templates are `ui/features/writing/templates.json` (`[{id, title: {
 
 stable-diffusion.cpp's `sd-cli.exe` (pinned in `engine/SD_PIN.toml`, `<exe dir>\engine\sd\`), one run
 per image, on the discrete GPU (`--backend Vulkan<n>`) or, without a suitable card, on the CPU. The model
-is `IMAGE_CATALOG` in `src/engine/catalog.rs` (pinned revision + SHA-256), stored in
-`<models>\images\` so it never shows in the chat model lists. Images are JPEG files in
+depends on that (`MODELS` in `src/imagegen/mod.rs`): on the GPU **Z-Image-Turbo** (three files: diffusion
+model, Qwen3-4B text encoder, FLUX VAE; 1024×1024, 8 steps), on the CPU **SD-Turbo** (one file; 512×512).
+Its files are `IMAGE_CATALOG` entries in `src/engine/catalog.rs` (pinned revision + SHA-256), stored flat in
+`<models>\images\` so they never show in the chat model lists. Images are JPEG files in
 `Documents\Lemon\Images` (`LOCALAI_DATA_DIR` set: `<that>\Lemon\Images`).
 
 While an image is being made the chat model is unloaded (llama-server, and Ollama when it is the
 engine) and `POST /engine/chat`, `POST /tools/chat` answer **409** `imagegen_busy`; `/engine/warmup`
 does nothing. The next chat message loads the model again.
 
-- `GET /imagegen/status` → `{engine, model, entry, partial, gate: {mode, reason}, gpu, busy, build, images_dir}`.
-  `entry` is the catalog entry (name, licence, licence_url, model {file,size,sha256}, desc {ar,en}).
+- `GET /imagegen/status` → `{engine, model, entry, size, partial, gate: {mode, reason}, gpu, busy, build, images_dir}`.
+  For the model this PC uses: `model` = all its files are there; `entry` = its main catalog entry (name,
+  licence, licence_url, model {file,size,sha256}, desc {ar,en}); `size` = bytes of all its files; `partial` =
+  bytes already there (complete files and `.part`s).
   `gate.mode`: `"gpu"` (discrete GPU with ≥ 3.5 GiB), `"cpu"` (≥ 8 logical cores; about 30-90 s per
   image) or `"off"` with `reason` `"arch"` (not x64) | `"ram"` (< 7 GiB) | `"weak"` (neither).
-- The model downloads in the background: `POST /downloads {id: entry.id}`.
-- `DELETE /imagegen/model` → `{ok:true}` (deletes the model and its `.part`; 409 while drawing).
-- `POST /imagegen/generate {prompt, size?, steps?, model?}` → `{file, path, prompt, width, height, mode, seconds}`.
-  `size`: `"square"` (512×512, default) | `"portrait"` (512×768) | `"landscape"` (768×512); `steps` 1-4
-  (default 2). An Arabic `prompt` is translated to English by the chat `model` first (same safety
+- The model downloads in the background: `POST /downloads {id: entry.id}` (all its missing files,
+  one after the other, in one job under that id).
+- `DELETE /imagegen/model` → `{ok:true}` (deletes every image model file and `.part`; 409 while drawing).
+- `POST /imagegen/generate {prompt, size?, steps?, model?}` → `{file, path, prompt, width, height, mode, model, seconds}`
+  (`model` in the answer: the image model's name).
+  `size`: `"square"` (default) | `"portrait"` | `"landscape"`: Z-Image 1024×1024 | 768×1024 | 1024×768,
+  SD-Turbo 512×512 | 512×768 | 768×512. `steps`: default and range per model (Z-Image 8, 6-12; SD-Turbo 2,
+  1-4, 1 on the CPU). An Arabic `prompt` is translated to English by the chat `model` first (same safety
   rule for the model); `prompt` in the answer is the English text used. Closing the request stops it.
   Errors (`{error, code}`): 400 `empty_prompt` | `unsafe_minors` | `unsafe_real_person` | `unsafe_model`;
   409 `imagegen_busy`; 502 `translate_failed` | `imagegen_failed`; 503 `imagegen_engine_missing` |

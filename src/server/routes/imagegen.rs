@@ -50,12 +50,17 @@ async fn remove(State(s): State<AppState>) -> ApiResult<Json<Value>> {
             message: "an image is being made".into(),
         }));
     }
-    let dest = imagegen::models_dir(&s.paths).join(imagegen::entry().model.file);
-    for p in [download::part_path(&dest), dest] {
-        match std::fs::remove_file(&p) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+    // Every image model's files (and `.part`s).
+    for m in imagegen::MODELS {
+        for (_, e) in m.files() {
+            let dest = imagegen::local_path(&s.paths, e);
+            for p in [download::part_path(&dest), dest] {
+                match std::fs::remove_file(&p) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
         }
     }
     Ok(Json(json!({ "ok": true })))
@@ -69,7 +74,7 @@ struct GenBody {
     prompt: String,
     /// "square" | "portrait" | "landscape" (default square).
     size: Option<String>,
-    /// 1-4 (default 2).
+    /// Clamped to the model's range (default: the model's own).
     steps: Option<u32>,
     /// Chat model that translates an Arabic description (the selected chat model).
     model: Option<String>,

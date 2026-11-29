@@ -5,8 +5,9 @@
 //!   BUILD time by `tools/fetch_sd.py`); never downloaded at run time. Debug builds may
 //!   point elsewhere with `LEMON_SD_DIR`, and to another model folder with
 //!   `LEMON_SD_MODEL_DIR`.
-//! - The model is [`IMAGE_CATALOG`]'s entry, downloaded (pinned revision + SHA-256)
-//!   to `<models>\images\`, so the chat model lists never see it.
+//! - The models are [`MODELS`] (files from [`IMAGE_CATALOG`]), downloaded (pinned revision +
+//!   SHA-256) to `<models>\images\`, so the chat model lists never see them. With a graphics
+//!   card: Z-Image-Turbo (clean faces and hands, 1024×1024); on the CPU: SD-Turbo (small, fast).
 //! - Hardware gate ([`gate`]): on only when the PC can handle it, else off with a reason.
 //! - GPU sharing: never two GPU jobs at once. [`generate`] unloads the chat model
 //!   (llama-server and Ollama) first, runs sd-cli (which exits and frees the GPU),
@@ -17,9 +18,12 @@
 //! - Safety: [`screen_prompt`] refuses sexual content involving minors and sexual
 //!   images of real people; the translation step carries the same rule for the model.
 //!
-//! Measured 2026-11-29 (RTX 2070 8 GB, i9-10900, SD-Turbo q8_0, 512×512, 2 steps):
-//! GPU 2.2 s per image (33 s the very first time: Vulkan shader compile, cached after),
-//! peak VRAM about 2.6 GB; CPU only (5 threads, 1 step) 30 s.
+//! Measured 2026-11-29 (RTX 2070 8 GB, i9-10900; whole sd-cli run, warm):
+//! - Z-Image-Turbo Q4_K, 8 steps: 1024×1024 24 s (peak VRAM 6.6 GB; 31 s held to 4 GB with
+//!   `--max-vram 4`), 768×1024 18 s, 768×768 15 s. The very first run adds about 20 s (Vulkan
+//!   shader compile, cached after). SD-Turbo gave distorted faces, hands and limbs; Z-Image didn't.
+//! - SD-Turbo q8_0, 512×512, 2 steps: GPU 2.2 s, peak VRAM about 2.6 GB; CPU only (5 threads,
+//!   1 step) 30 s.
 
 pub mod tool;
 
@@ -111,18 +115,115 @@ pub fn models_dir(paths: &Paths) -> PathBuf {
     paths.models_dir.join("images")
 }
 
-/// The image model Lemon uses (the catalog's first image entry).
-pub fn entry() -> &'static CatalogEntry {
-    &IMAGE_CATALOG[0]
+/// One image model: its files (sd-cli flag + [`IMAGE_CATALOG`] id; the first is the main
+/// model, whose name and licence the UI shows) and how to run it.
+#[derive(Debug)]
+pub struct ImageModel {
+    pub parts: &'static [(&'static str, &'static str)],
+    /// `(name, width, height)`; the first is the default.
+    pub sizes: &'static [(&'static str, u32, u32)],
+    pub steps: u32,
+    pub min_steps: u32,
+    pub max_steps: u32,
+    /// Default steps on the CPU (each one is slow there).
+    pub cpu_steps: u32,
+    pub cfg: &'static str,
 }
 
-/// The downloaded model, if complete (a `.part` doesn't count).
-pub fn model_path(paths: &Paths) -> Option<PathBuf> {
-    let e = entry();
-    let p = models_dir(paths).join(e.model.file);
+/// Z-Image-Turbo with a graphics card, SD-Turbo on the CPU ([`model_for`]).
+pub const MODELS: &[ImageModel] = &[
+    ImageModel {
+        parts: &[
+            ("--diffusion-model", "z-image-turbo"),
+            ("--llm", "z-image-text-encoder"),
+            ("--vae", "z-image-vae"),
+        ],
+        // Trained around one megapixel; smaller sizes lose detail.
+        sizes: &[
+            ("square", 1024, 1024),
+            ("portrait", 768, 1024),
+            ("landscape", 1024, 768),
+        ],
+        // The model card's 8 steps at guidance 1 (distilled); fewer get soft and odd.
+        steps: 8,
+        min_steps: 6,
+        max_steps: 12,
+        cpu_steps: 8,
+        cfg: "1.0",
+    },
+    ImageModel {
+        parts: &[("-m", "sd-turbo")],
+        // SD-Turbo is trained at 512×512.
+        sizes: &[
+            ("square", 512, 512),
+            ("portrait", 512, 768),
+            ("landscape", 768, 512),
+        ],
+        steps: 2,
+        min_steps: 1,
+        max_steps: 4,
+        // Measured 30 s on a 10-core i9; each step adds about 6 s.
+        cpu_steps: 1,
+        // Turbo models are distilled for guidance 1 (no negative prompt).
+        cfg: "1.0",
+    },
+];
+
+/// The model for a gate mode: Z-Image-Turbo on a graphics card (sd-cli fits it into the VRAM
+/// there is and keeps the rest in RAM), SD-Turbo on the CPU.
+pub fn model_for(mode: Mode) -> &'static ImageModel {
+    if mode == Mode::Cpu {
+        &MODELS[1]
+    } else {
+        &MODELS[0]
+    }
+}
+
+/// An [`IMAGE_CATALOG`] entry by id (the ids in [`MODELS`] are tested to exist).
+pub fn image_entry(id: &str) -> &'static CatalogEntry {
+    IMAGE_CATALOG
+        .iter()
+        .find(|e| e.id == id)
+        .unwrap_or(&IMAGE_CATALOG[0])
+}
+
+impl ImageModel {
+    /// The main entry (name, licence, description for the UI).
+    pub fn entry(&self) -> &'static CatalogEntry {
+        image_entry(self.parts[0].1)
+    }
+
+    /// `(flag, entry)` for every file.
+    pub fn files(&self) -> impl Iterator<Item = (&'static str, &'static CatalogEntry)> + '_ {
+        self.parts.iter().map(|&(flag, id)| (flag, image_entry(id)))
+    }
+
+    /// Bytes to download for all its files.
+    pub fn size(&self) -> u64 {
+        self.files().map(|(_, e)| e.model.size).sum()
+    }
+}
+
+/// Where an entry's file goes: `<models>\images\<file name>` (a file from a repo sub-folder
+/// lands there too).
+pub fn local_path(paths: &Paths, e: &CatalogEntry) -> PathBuf {
+    let name = e.model.file.rsplit('/').next().unwrap_or(e.model.file);
+    models_dir(paths).join(name)
+}
+
+/// The file, if complete (a `.part` doesn't count).
+pub fn complete(paths: &Paths, e: &CatalogEntry) -> Option<PathBuf> {
+    let p = local_path(paths, e);
     std::fs::metadata(&p)
         .is_ok_and(|m| m.len() == e.model.size)
         .then_some(p)
+}
+
+/// `(flag, path)` for every file of `m`, if all are downloaded.
+pub fn model_files(paths: &Paths, m: &ImageModel) -> Option<Vec<(&'static str, PathBuf)>> {
+    m.files()
+        .map(|(flag, e)| complete(paths, e).map(|p| (flag, p)))
+        .collect()
 }
 
 /// `Documents\Lemon\Images` (with `LOCALAI_DATA_DIR`: `<that>\Lemon\Images`).
@@ -165,7 +266,8 @@ pub struct Gate {
 }
 
 const GIB: u64 = 1024 * 1024 * 1024;
-/// SD-Turbo at 512×512 peaked at about 2.6 GB of VRAM; keep a margin.
+/// SD-Turbo at 512×512 peaked at about 2.6 GB of VRAM; Z-Image-Turbo (the GPU model) fits
+/// what there is (sd-cli keeps the rest in RAM): 31 s at 1024×1024 held to 4 GB.
 pub const MIN_VRAM_MIB: u64 = 3584;
 /// RAM: the model (2 GB) plus the chat app; Windows reports a little under 8 GB.
 pub const MIN_RAM_BYTES: u64 = 7 * GIB;
@@ -220,7 +322,20 @@ pub async fn hardware(s: &AppState) -> (Gate, Option<String>) {
         .map(|d| d.name.clone());
     let ram = crate::engine::devices::ram().map_or(0, |r| r.total_bytes);
     let g = gate(ram, vram, logical_cores(), cfg!(target_arch = "x86_64"));
+    CPU_MODE.store(g.mode == Mode::Cpu, Ordering::SeqCst);
     (g, gpu)
+}
+
+/// The last [`hardware`] answer was CPU mode (for the sync [`tool::ready`]).
+static CPU_MODE: AtomicBool = AtomicBool::new(false);
+
+/// The model for this PC as last seen by [`hardware`] (the GPU model until then).
+pub fn current_model() -> &'static ImageModel {
+    model_for(if CPU_MODE.load(Ordering::SeqCst) {
+        Mode::Cpu
+    } else {
+        Mode::Gpu
+    })
 }
 
 // ---------- devices as sd sees them ----------
@@ -470,26 +585,19 @@ pub async fn english_prompt(
 
 // ---------- the request ----------
 
-/// Sizes offered (SD-Turbo is trained at 512×512).
-pub const SIZES: &[(&str, u32, u32)] = &[
-    ("square", 512, 512),
-    ("portrait", 512, 768),
-    ("landscape", 768, 512),
-];
-pub const DEFAULT_STEPS: u32 = 2;
-pub const MAX_STEPS: u32 = 4;
-
-/// `(width, height)` for a size name; unknown names get the square.
-pub fn size_of(name: Option<&str>) -> (u32, u32) {
-    SIZES
+/// `(width, height)` for a size name; unknown names get the model's square.
+pub fn size_of(m: &ImageModel, name: Option<&str>) -> (u32, u32) {
+    let (_, w, h) = m
+        .sizes
         .iter()
         .find(|(n, ..)| Some(*n) == name)
-        .map_or((512, 512), |&(_, w, h)| (w, h))
+        .unwrap_or(&m.sizes[0]);
+    (*w, *h)
 }
 
-/// Steps clamped to 1..=[`MAX_STEPS`] (turbo models need 1-4).
-pub fn steps_of(steps: Option<u32>) -> u32 {
-    steps.unwrap_or(DEFAULT_STEPS).clamp(1, MAX_STEPS)
+/// Steps clamped to what the model needs (a distilled model gets worse with too few).
+pub fn steps_of(m: &ImageModel, steps: Option<u32>) -> u32 {
+    steps.unwrap_or(m.steps).clamp(m.min_steps, m.max_steps)
 }
 
 pub struct Params {
@@ -500,9 +608,11 @@ pub struct Params {
     pub seed: u64,
 }
 
-/// sd-cli's arguments for one image. `backend`: a Vulkan device, or `None` for the CPU.
+/// sd-cli's arguments for one image. `files`: [`model_files`]; `backend`: a Vulkan device,
+/// or `None` for the CPU.
 pub fn build_args(
-    model: &Path,
+    files: &[(&str, PathBuf)],
+    cfg: &str,
     job: &Params,
     backend: Option<&str>,
     threads: usize,
@@ -513,13 +623,14 @@ pub fn build_args(
         a.push(k.into());
         a.push(v);
     };
-    push("-m", model.into());
+    for (flag, path) in files {
+        push(flag, path.into());
+    }
     push("-p", job.prompt.clone().into());
     push("-W", job.width.to_string().into());
     push("-H", job.height.to_string().into());
     push("--steps", job.steps.to_string().into());
-    // Turbo models are distilled for guidance 1 (no negative prompt).
-    push("--cfg-scale", "1.0".into());
+    push("--cfg-scale", cfg.into());
     push("-s", job.seed.to_string().into());
     push("-t", threads.to_string().into());
     push("--backend", backend.map_or("cpu".into(), |b| b.to_string()).into());
@@ -561,6 +672,8 @@ pub struct Image {
     pub width: u32,
     pub height: u32,
     pub mode: Mode,
+    /// The model's name.
+    pub model: &'static str,
     pub seconds: f64,
 }
 
@@ -568,9 +681,13 @@ pub struct Image {
 pub struct Status {
     /// sd-cli is in the build layout.
     pub engine: bool,
+    /// Every file of the model for this PC ([`model_for`]) is downloaded.
     pub model: bool,
+    /// That model's main entry (name, licence, description).
     pub entry: &'static CatalogEntry,
-    /// Bytes of a partial download (`.part`).
+    /// Bytes to download for all its files.
+    pub size: u64,
+    /// Bytes already there (complete files and `.part`s).
     pub partial: u64,
     pub gate: Gate,
     pub gpu: Option<String>,
@@ -581,12 +698,23 @@ pub struct Status {
 
 pub async fn status(s: &AppState) -> Status {
     let (gate, gpu) = hardware(s).await;
-    let dest = models_dir(&s.paths).join(entry().model.file);
+    let m = model_for(gate.mode);
+    let partial = m
+        .files()
+        .map(|(_, e)| match complete(&s.paths, e) {
+            Some(_) => e.model.size,
+            None => {
+                let part = crate::engine::download::part_path(&local_path(&s.paths, e));
+                std::fs::metadata(part).map_or(0, |m| m.len())
+            }
+        })
+        .sum();
     Status {
         engine: engine_dir().join(CLI_EXE).is_file(),
-        model: model_path(&s.paths).is_some(),
-        entry: entry(),
-        partial: std::fs::metadata(crate::engine::download::part_path(&dest)).map_or(0, |m| m.len()),
+        model: model_files(&s.paths, m).is_some(),
+        entry: m.entry(),
+        size: m.size(),
+        partial,
         gate,
         gpu,
         busy: busy(),
@@ -624,10 +752,11 @@ pub async fn generate(
             "the image engine is not installed",
         ));
     }
-    let model = model_path(&s.paths).ok_or_else(|| {
+    let (g, gpu) = hardware(s).await;
+    let model = model_for(g.mode);
+    let files = model_files(&s.paths, model).ok_or_else(|| {
         ImageError::new("imagegen_model_missing", "the image model is not downloaded")
     })?;
-    let (g, gpu) = hardware(s).await;
     if g.mode == Mode::Off {
         return Err(ImageError::new(
             "imagegen_unavailable",
@@ -658,13 +787,12 @@ pub async fn generate(
         .map_err(|e| ImageError::new("imagegen_failed", format!("{}: {e}", out_dir.display())))?;
     let file = new_name();
     let out = out_dir.join(&file);
-    let (width, height) = size_of(size);
+    let (width, height) = size_of(model, size);
     let job = Params {
         prompt: prompt.clone(),
         width,
         height,
-        // CPU: 1 step by default (measured 30 s on a 10-core i9; each step adds about 6 s).
-        steps: steps_of(steps.or((mode == Mode::Cpu).then_some(1))),
+        steps: steps_of(model, steps.or((mode == Mode::Cpu).then_some(model.cpu_steps))),
         seed: rand_seed(),
     };
     let log = std::fs::File::create(s.paths.data_dir.join("imagegen.log")).ok();
@@ -674,7 +802,7 @@ pub async fn generate(
             .map_or_else(std::process::Stdio::null, Into::into)
     };
     let mut cmd = tokio::process::Command::new(&exe);
-    cmd.args(build_args(&model, &job, backend.as_deref(), threads(), &out))
+    cmd.args(build_args(&files, model.cfg, &job, backend.as_deref(), threads(), &out))
         .current_dir(&dir)
         .stdin(std::process::Stdio::null())
         .stdout(sink(&log))
@@ -719,6 +847,7 @@ pub async fn generate(
         width,
         height,
         mode,
+        model: model.entry().name,
         seconds: (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
     })
 }
