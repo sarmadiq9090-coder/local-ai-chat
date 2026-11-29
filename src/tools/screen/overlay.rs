@@ -172,7 +172,9 @@ fn create() -> Option<HFONT> {
             Default::default(),
             w!("BUTTON"),
             w!("⏹ إيقاف  (Ctrl+Alt+S)"),
-            WS_CHILD | WS_VISIBLE | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            WS_CHILD
+                | WS_VISIBLE
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
             0,
             0,
             w - 2,
@@ -200,9 +202,19 @@ fn create() -> Option<HFONT> {
             PCWSTR(w!("Segoe UI").as_ptr()),
         );
         if let Some(b) = button {
-            SendMessageW(b, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            SendMessageW(
+                b,
+                WM_SETFONT,
+                Some(WPARAM(font.0 as usize)),
+                Some(LPARAM(1)),
+            );
         }
-        let _ = RegisterHotKey(Some(hwnd), HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, u32::from(b'S'));
+        let _ = RegisterHotKey(
+            Some(hwnd),
+            HOTKEY_ID,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+            u32::from(b'S'),
+        );
         let mut st = state();
         st.hwnd = Some(hwnd.0 as isize);
         if !st.want {

@@ -331,7 +331,9 @@ async fn unpack(zip: &std::path::Path, u: Unpack) -> Result<(), DlError> {
 /// The Store package ships its engines; nothing is ever unpacked at run time.
 #[cfg(feature = "store")]
 async fn unpack(_: &std::path::Path, _: Unpack) -> Result<(), DlError> {
-    Err(DlError::Io(std::io::Error::other("engines ship in the package")))
+    Err(DlError::Io(std::io::Error::other(
+        "engines ship in the package",
+    )))
 }
 
 #[cfg(test)]
@@ -359,7 +361,10 @@ mod tests {
     #[tokio::test]
     async fn jobs_run_in_the_background_one_at_a_time() {
         let d: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
-        let sha: String = Sha256::digest(&d).iter().map(|b| format!("{b:02x}")).collect();
+        let sha: String = Sha256::digest(&d)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let sha: &'static str = Box::leak(sha.into_boxed_str());
         let (url, _f) = fixture(d.clone(), 0).await;
         let dir = std::env::temp_dir().join(format!("lemon-jobs-{}", uuid::Uuid::new_v4()));
@@ -432,7 +437,10 @@ mod tests {
             ],
             true,
         );
-        let sha: String = Sha256::digest(&zip).iter().map(|b| format!("{b:02x}")).collect();
+        let sha: String = Sha256::digest(&zip)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let size = zip.len() as u64;
         let (url, _f) = fixture(zip, 0).await;
         let dir = std::env::temp_dir().join(format!("lemon-jobs-{}", uuid::Uuid::new_v4()));
@@ -457,7 +465,11 @@ mod tests {
         assert!(!engine.join("whisper-cli.exe").exists());
         assert!(!t.dest.exists(), "zip removed");
         // Installed: a second job with the same engine has nothing to fetch.
-        assert_eq!(m.start(&reqwest::Client::new(), "w", "W", vec![t], None).total, 0);
+        assert_eq!(
+            m.start(&reqwest::Client::new(), "w", "W", vec![t], None)
+                .total,
+            0
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

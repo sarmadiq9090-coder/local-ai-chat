@@ -221,8 +221,16 @@ pub fn auto_num_ctx(ram_bytes: u64, gpu_vram_mib: u64, tools: bool) -> u32 {
         r if r < 28 * GIB => 16384,
         _ => 32768,
     };
-    let ctx = if gpu_vram_mib == 0 { by_ram.min(16384) } else { by_ram };
-    if tools && !is_small_pc(ram_bytes) { ctx.max(16384) } else { ctx }
+    let ctx = if gpu_vram_mib == 0 {
+        by_ram.min(16384)
+    } else {
+        by_ram
+    };
+    if tools && !is_small_pc(ram_bytes) {
+        ctx.max(16384)
+    } else {
+        ctx
+    }
 }
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -468,10 +476,10 @@ impl Settings {
         self.kiwi_allowed_folders.retain(|f| {
             !crate::tools::is_remote(f)
                 && crate::tools::pc::safety::key(f).is_some_and(|k| {
-                !crate::tools::pc::safety::is_drive_root(&k)
-                    && !rules.protected(&k)
-                    && seen.insert(k)
-            })
+                    !crate::tools::pc::safety::is_drive_root(&k)
+                        && !rules.protected(&k)
+                        && seen.insert(k)
+                })
         });
         self.kiwi_allowed_folders.truncate(20);
         let mut seen_src = std::collections::HashSet::new();
@@ -832,7 +840,10 @@ mod language_tests {
         let s = Settings::default();
         assert!(s.kiwi_tools);
         assert_eq!(s.clone().with_auto_ctx(16 * GIB, 0).num_ctx, 16384);
-        let off = Settings { kiwi_tools: false, ..s };
+        let off = Settings {
+            kiwi_tools: false,
+            ..s
+        };
         assert_eq!(off.with_auto_ctx(16 * GIB, 0).num_ctx, 16384);
     }
 
@@ -886,7 +897,10 @@ mod language_tests {
         .unwrap();
         let s = load();
         assert!(!s.kiwi_tools && !s.kiwi_pc_tools && !s.memory_enabled);
-        assert_eq!((s.theme, s.system_prompt.as_str()), (Theme::Light, "custom"));
+        assert_eq!(
+            (s.theme, s.system_prompt.as_str()),
+            (Theme::Light, "custom")
+        );
         // A context the user chose stays manual and is never re-picked.
         assert!(!s.num_ctx_auto);
         assert_eq!(s.with_auto_ctx(64 << 30, 8192).num_ctx, 4096);

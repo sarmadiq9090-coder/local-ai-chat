@@ -39,7 +39,9 @@ struct TextBody {
 }
 
 async fn add(State(s): State<AppState>, Json(b): Json<TextBody>) -> ApiResult<Json<memory::Fact>> {
-    Ok(Json(memory::add(&s.paths.data_dir, &b.text, None).map_err(err)?))
+    Ok(Json(
+        memory::add(&s.paths.data_dir, &b.text, None).map_err(err)?,
+    ))
 }
 
 async fn edit(
@@ -47,7 +49,9 @@ async fn edit(
     Path(id): Path<String>,
     Json(b): Json<TextBody>,
 ) -> ApiResult<Json<memory::Fact>> {
-    Ok(Json(memory::edit(&s.paths.data_dir, &id, &b.text).map_err(err)?))
+    Ok(Json(
+        memory::edit(&s.paths.data_dir, &id, &b.text).map_err(err)?,
+    ))
 }
 
 async fn remove(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {

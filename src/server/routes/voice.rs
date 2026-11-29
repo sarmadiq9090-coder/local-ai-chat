@@ -70,7 +70,9 @@ async fn speak(
     Json(b): Json<SpeakBody>,
 ) -> ApiResult<impl IntoResponse> {
     if b.lang.as_deref().is_some_and(|l| l != "ar") {
-        return Err(ApiError::bad_request("the local voice reads Arabic only").with_code("tts_lang"));
+        return Err(
+            ApiError::bad_request("the local voice reads Arabic only").with_code("tts_lang")
+        );
     }
     let wav = tts::speak(&s.paths, &b.text).await.map_err(|e| {
         let status = match e {
@@ -80,7 +82,13 @@ async fn speak(
         };
         ApiError::new(status, e.to_string()).with_code(e.code())
     })?;
-    Ok(([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "no-store")], wav))
+    Ok((
+        [
+            (header::CONTENT_TYPE, "audio/wav"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        wav,
+    ))
 }
 
 #[derive(Deserialize)]

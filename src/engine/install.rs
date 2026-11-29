@@ -320,8 +320,8 @@ pub async fn install(
     tokio::task::spawn_blocking(move || {
         extract_listed_from(&zip2, &pin2.dir, &pin2.ship, &dir, &pin2.last)
     })
-        .await
-        .map_err(|e| DlError::Io(std::io::Error::other(e)))??;
+    .await
+    .map_err(|e| DlError::Io(std::io::Error::other(e)))??;
     let _ = std::fs::remove_file(&zip);
     Ok(())
 }

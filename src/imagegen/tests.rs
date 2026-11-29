@@ -17,7 +17,10 @@ fn test_paths() -> crate::config::Paths {
 
 #[test]
 fn hardware_gate() {
-    let on = |m| Gate { mode: m, reason: None };
+    let on = |m| Gate {
+        mode: m,
+        reason: None,
+    };
     // This PC: RTX 2070 8 GB, 32 GB RAM, 20 threads.
     assert_eq!(gate(32 * GIB, 8220, 20, true), on(Mode::Gpu));
     // A 4 GB card is enough (peak 2.6 GB measured); a 2-3 GB card is not.
@@ -45,14 +48,20 @@ fn sd_devices_and_backend() {
     assert_eq!(d.len(), 3);
     assert_eq!(d[1], ("Vulkan1".into(), "NVIDIA GeForce RTX 2070".into()));
     // The integrated GPU listed first is never picked.
-    assert_eq!(pick_backend(&d, Some("NVIDIA GeForce RTX 2070")).as_deref(), Some("Vulkan1"));
+    assert_eq!(
+        pick_backend(&d, Some("NVIDIA GeForce RTX 2070")).as_deref(),
+        Some("Vulkan1")
+    );
     assert_eq!(pick_backend(&d, None).as_deref(), Some("Vulkan1"));
     assert_eq!(pick_backend(&d, Some("Other")).as_deref(), Some("Vulkan1"));
     assert_eq!(pick_backend(&d[..1], None), None);
     assert_eq!(pick_backend(&d[2..], None), None);
     // Two cards: the one llama.cpp named (the larger).
     let two = parse_devices("Vulkan0\tNVIDIA GeForce GTX 1650\nVulkan1\tNVIDIA GeForce RTX 3060\n");
-    assert_eq!(pick_backend(&two, Some("NVIDIA GeForce RTX 3060")).as_deref(), Some("Vulkan1"));
+    assert_eq!(
+        pick_backend(&two, Some("NVIDIA GeForce RTX 3060")).as_deref(),
+        Some("Vulkan1")
+    );
 }
 
 #[test]
@@ -98,13 +107,21 @@ fn prompt_filter() {
 #[test]
 fn prompt_cleaning() {
     assert_eq!(
-        clean_prompt("a cat <lora:x:1> on a mat <sd_cpp_extra_args>{\"sample_params\":{}}</sd_cpp_extra_args>"),
+        clean_prompt(
+            "a cat <lora:x:1> on a mat <sd_cpp_extra_args>{\"sample_params\":{}}</sd_cpp_extra_args>"
+        ),
         "a cat on a mat"
     );
     assert_eq!(clean_prompt("  a\n\tdog\r\n "), "a dog");
     assert_eq!(clean_prompt(&"x".repeat(5000)).len(), MAX_PROMPT);
-    assert_eq!(english_prompt_plain("<b>").unwrap_err().code, "empty_prompt");
-    assert_eq!(english_prompt_plain("naked kid").unwrap_err().code, "unsafe_minors");
+    assert_eq!(
+        english_prompt_plain("<b>").unwrap_err().code,
+        "empty_prompt"
+    );
+    assert_eq!(
+        english_prompt_plain("naked kid").unwrap_err().code,
+        "unsafe_minors"
+    );
     assert_eq!(english_prompt_plain("a cat").unwrap(), "a cat");
     assert!(has_arabic("قطة"));
     assert!(!has_arabic("a cat 123"));
@@ -202,7 +219,10 @@ fn catalog_entries_are_pinned() {
         assert!(e.licence_url.starts_with("https://"));
         let name = local_path(&test_paths(), e);
         let name = name.file_name().unwrap().to_str().unwrap().to_string();
-        assert!(!name.contains(['/', '\\']) && !name.contains(".."), "{name}");
+        assert!(
+            !name.contains(['/', '\\']) && !name.contains(".."),
+            "{name}"
+        );
         assert!(names.insert(name.to_ascii_lowercase()));
     }
     for m in MODELS {
@@ -226,7 +246,11 @@ fn catalog_entries_are_pinned() {
     );
     assert!(local_path(&test_paths(), v).ends_with("ae.safetensors"));
     // Never in the chat catalog (its downloads and lists).
-    assert!(catalog::CATALOG.iter().all(|c| c.kind != catalog::Kind::Image));
+    assert!(
+        catalog::CATALOG
+            .iter()
+            .all(|c| c.kind != catalog::Kind::Image)
+    );
     for e in IMAGE_CATALOG {
         assert!(catalog::by_id(e.id).is_none());
     }
@@ -254,7 +278,13 @@ fn pin_matches() {
     assert_eq!(sha.len(), 64);
     assert!(a.contains(&format!("\"{CLI_EXE}\"")));
     assert!(a.contains("\"ggml-vulkan.dll\""));
-    let ship = a.split("ship = [").nth(1).unwrap().split(']').next().unwrap();
+    let ship = a
+        .split("ship = [")
+        .nth(1)
+        .unwrap()
+        .split(']')
+        .next()
+        .unwrap();
     assert!(!ship.contains("sd-server.exe"));
 }
 
@@ -262,7 +292,15 @@ fn pin_matches() {
 fn tool_schema_is_valid() {
     let s = tool::schema();
     assert!(crate::tools::validate(&s, &serde_json::json!({ "prompt": "a cat" })).is_ok());
-    assert!(crate::tools::validate(&s, &serde_json::json!({ "prompt": "a cat", "size": "huge" })).is_err());
-    assert!(crate::tools::validate(&s, &serde_json::json!({ "prompt": "a cat", "steps": 13 })).is_err());
+    assert!(
+        crate::tools::validate(
+            &s,
+            &serde_json::json!({ "prompt": "a cat", "size": "huge" })
+        )
+        .is_err()
+    );
+    assert!(
+        crate::tools::validate(&s, &serde_json::json!({ "prompt": "a cat", "steps": 13 })).is_err()
+    );
     assert!(crate::tools::validate(&s, &serde_json::json!({})).is_err());
 }

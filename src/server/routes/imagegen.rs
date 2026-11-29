@@ -89,9 +89,10 @@ async fn generate(State(s): State<AppState>, Json(b): Json<GenBody>) -> ApiResul
     };
     let engine = s.engines.get(kind);
     // Translate (needs the chat model) before generate() unloads it.
-    let prompt = imagegen::english_prompt(engine.as_ref(), b.model.as_deref().unwrap_or(""), &b.prompt)
-        .await
-        .map_err(api_err)?;
+    let prompt =
+        imagegen::english_prompt(engine.as_ref(), b.model.as_deref().unwrap_or(""), &b.prompt)
+            .await
+            .map_err(api_err)?;
     let img = imagegen::generate(&prompt, b.size.as_deref(), b.steps)
         .await
         .map_err(api_err)?;
@@ -110,7 +111,10 @@ async fn image(Path(name): Path<String>) -> ApiResult<Response> {
     Ok((
         [
             (header::CONTENT_TYPE, "image/jpeg"),
-            (header::CACHE_CONTROL, "private, max-age=31536000, immutable"),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable",
+            ),
         ],
         bytes,
     )

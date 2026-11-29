@@ -81,8 +81,13 @@ pub fn check_url(raw: &str) -> Result<Url, ToolError> {
         return Err(bad("only the standard web ports are used"));
     }
     let host = u.host_str().unwrap_or("").to_ascii_lowercase();
-    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local")
-        || host.ends_with(".internal") || host.ends_with(".lan") || host.ends_with(".home.arpa")
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".lan")
+        || host.ends_with(".home.arpa")
     {
         return Err(bad("links to this PC or the local network are not opened"));
     }
@@ -95,7 +100,11 @@ pub fn check_url(raw: &str) -> Result<Url, ToolError> {
 }
 
 async fn resolve_public(u: &Url) -> Result<SocketAddr, ToolError> {
-    let host = u.host_str().unwrap_or("").trim_matches(['[', ']']).to_string();
+    let host = u
+        .host_str()
+        .unwrap_or("")
+        .trim_matches(['[', ']'])
+        .to_string();
     let port = u.port_or_known_default().unwrap_or(443);
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(SocketAddr::new(ip, port));
@@ -109,7 +118,9 @@ async fn resolve_public(u: &Url) -> Result<SocketAddr, ToolError> {
     .map_err(|_| ToolError::new("web_error", "this site's name was not found"))?
     .collect();
     if addrs.is_empty() || !addrs.iter().all(|a| is_public(a.ip())) {
-        return Err(bad("this site points to the local network; it is not opened"));
+        return Err(bad(
+            "this site points to the local network; it is not opened",
+        ));
     }
     Ok(addrs[0])
 }
@@ -130,7 +141,10 @@ async fn pinned_get(u: &Url) -> Result<(u16, Option<String>, String, String), To
         .map_err(net_err)?;
     let resp = client
         .get(u.clone())
-        .header(reqwest::header::ACCEPT, "text/html,text/plain;q=0.9,*/*;q=0.1")
+        .header(
+            reqwest::header::ACCEPT,
+            "text/html,text/plain;q=0.9,*/*;q=0.1",
+        )
         .send()
         .await
         .map_err(net_err)?;
@@ -196,7 +210,13 @@ pub fn robots_rules(txt: &str) -> Vec<(bool, String)> {
             _ => {}
         }
     }
-    let pick = |name: &str| groups.iter().filter(|g| g.0.iter().any(|a| a == name)).flat_map(|g| g.1.clone()).collect::<Vec<_>>();
+    let pick = |name: &str| {
+        groups
+            .iter()
+            .filter(|g| g.0.iter().any(|a| a == name))
+            .flat_map(|g| g.1.clone())
+            .collect::<Vec<_>>()
+    };
     let own = pick("lemon");
     if groups.iter().any(|g| g.0.iter().any(|a| a == "lemon")) {
         own
@@ -252,7 +272,8 @@ async fn robots_ok(u: &Url) -> Result<bool, ToolError> {
     let rules = match cached {
         Some(r) => r,
         None => {
-            let robots = Url::parse(&format!("{origin}/robots.txt")).map_err(|_| bad("bad link"))?;
+            let robots =
+                Url::parse(&format!("{origin}/robots.txt")).map_err(|_| bad("bad link"))?;
             let r = match pinned_get(&robots).await {
                 Ok((s, _, _, body)) if (200..300).contains(&s) => Some(robots_rules(&body)),
                 Ok((s, ..)) if (300..500).contains(&s) => Some(Vec::new()), // none: all allowed
@@ -280,32 +301,63 @@ pub fn api_route(u: &Url) -> Option<(Url, Option<&'static str>, Kind, Source)> {
         .map(|s| percent_decode(s))
         .collect();
     let wiki = |kind: &str, lang: &str| {
-        (segs.len() == 2 && segs[0] == "wiki").then(|| sources::page_url(kind, lang, &segs[1].replace('_', " ")))
+        (segs.len() == 2 && segs[0] == "wiki")
+            .then(|| sources::page_url(kind, lang, &segs[1].replace('_', " ")))
     };
     match host.as_str() {
-        "ar.wikipedia.org" | "ar.m.wikipedia.org" => wiki("wikipedia", "ar").map(|x| (x, None, Kind::MediaWikiPage, Source::Wikipedia)),
-        "en.wikipedia.org" | "en.m.wikipedia.org" => wiki("wikipedia", "en").map(|x| (x, None, Kind::MediaWikiPage, Source::Wikipedia)),
-        "ar.wiktionary.org" => wiki("wiktionary", "ar").map(|x| (x, None, Kind::MediaWikiPage, Source::Wiktionary)),
-        "en.wiktionary.org" => wiki("wiktionary", "en").map(|x| (x, None, Kind::MediaWikiPage, Source::Wiktionary)),
+        "ar.wikipedia.org" | "ar.m.wikipedia.org" => {
+            wiki("wikipedia", "ar").map(|x| (x, None, Kind::MediaWikiPage, Source::Wikipedia))
+        }
+        "en.wikipedia.org" | "en.m.wikipedia.org" => {
+            wiki("wikipedia", "en").map(|x| (x, None, Kind::MediaWikiPage, Source::Wikipedia))
+        }
+        "ar.wiktionary.org" => {
+            wiki("wiktionary", "ar").map(|x| (x, None, Kind::MediaWikiPage, Source::Wiktionary))
+        }
+        "en.wiktionary.org" => {
+            wiki("wiktionary", "en").map(|x| (x, None, Kind::MediaWikiPage, Source::Wiktionary))
+        }
         "github.com" | "www.github.com" => {
-            let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+            let ok = |s: &str| {
+                !s.is_empty()
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+            };
             if segs.len() == 2 && ok(&segs[0]) && ok(&segs[1]) {
-                let api = Url::parse(&format!("https://api.github.com/repos/{}/{}/readme", segs[0], segs[1])).ok()?;
+                let api = Url::parse(&format!(
+                    "https://api.github.com/repos/{}/{}/readme",
+                    segs[0], segs[1]
+                ))
+                .ok()?;
                 Some((api, Some(sources::GH_RAW), Kind::Text, Source::Github))
             } else if segs.len() >= 5 && segs[2] == "blob" && ok(&segs[0]) && ok(&segs[1]) {
                 let rest = u.path().splitn(5, '/').nth(4)?; // ref/path…, still encoded
-                let raw = Url::parse(&format!("https://raw.githubusercontent.com/{}/{}/{}", segs[0], segs[1], rest)).ok()?;
+                let raw = Url::parse(&format!(
+                    "https://raw.githubusercontent.com/{}/{}/{}",
+                    segs[0], segs[1], rest
+                ))
+                .ok()?;
                 Some((raw, None, Kind::Text, Source::Github))
             } else {
                 None
             }
         }
         "raw.githubusercontent.com" => Some((u.clone(), None, Kind::Text, Source::Github)),
-        h if (h == "stackoverflow.com" || h == "superuser.com" || h == "serverfault.com" || h == "askubuntu.com")
-            && segs.len() >= 2 && segs[0] == "questions" && segs[1].chars().all(|c| c.is_ascii_digit()) =>
+        h if (h == "stackoverflow.com"
+            || h == "superuser.com"
+            || h == "serverfault.com"
+            || h == "askubuntu.com")
+            && segs.len() >= 2
+            && segs[0] == "questions"
+            && segs[1].chars().all(|c| c.is_ascii_digit()) =>
         {
             let site = h.trim_end_matches(".com");
-            Some((sources::answers_url(&segs[1], site), None, Kind::StackAnswers, Source::StackOverflow))
+            Some((
+                sources::answers_url(&segs[1], site),
+                None,
+                Kind::StackAnswers,
+                Source::StackOverflow,
+            ))
         }
         _ => None,
     }
@@ -346,24 +398,43 @@ pub async fn read(data_dir: &std::path::Path, raw: &str) -> Result<Page, ToolErr
         if hits.is_empty() {
             return Err(ToolError::new("not_found", "the page has no text"));
         }
-        let title = if kind == Kind::StackAnswers { "Stack Overflow answers (CC BY-SA)".to_string() } else { hits[0].title.clone() };
+        let title = if kind == Kind::StackAnswers {
+            "Stack Overflow answers (CC BY-SA)".to_string()
+        } else {
+            hits[0].title.clone()
+        };
         let text = hits
             .iter()
             .map(|h| format!("{} — {} ({})\n{}", h.title, h.url, h.meta, h.text))
             .collect::<Vec<_>>()
             .join("\n\n");
-        let text = if kind == Kind::StackAnswers { text } else { hits[0].text.clone() };
-        return Ok(Page { url: u.to_string(), title, text });
+        let text = if kind == Kind::StackAnswers {
+            text
+        } else {
+            hits[0].text.clone()
+        };
+        return Ok(Page {
+            url: u.to_string(),
+            title,
+            text,
+        });
     }
     let mut cur = u;
     for _ in 0..=3 {
         let key = super::cache_key(cur.as_str(), Some("page"));
         if let Some(body) = super::cache_get(data_dir, &key) {
             let (title, text) = html_to_text(&body);
-            return Ok(Page { url: cur.to_string(), title, text });
+            return Ok(Page {
+                url: cur.to_string(),
+                title,
+                text,
+            });
         }
         if !robots_ok(&cur).await? {
-            return Err(ToolError::new("robots", "this site asks programs not to read this page (robots.txt)"));
+            return Err(ToolError::new(
+                "robots",
+                "this site asks programs not to read this page (robots.txt)",
+            ));
         }
         let (status, location, ctype, body) = pinned_get(&cur).await?;
         if (300..400).contains(&status) {
@@ -374,7 +445,10 @@ pub async fn read(data_dir: &std::path::Path, raw: &str) -> Result<Page, ToolErr
             continue;
         }
         if !(200..300).contains(&status) {
-            return Err(ToolError::new("web_error", format!("the site answered {status}")));
+            return Err(ToolError::new(
+                "web_error",
+                format!("the site answered {status}"),
+            ));
         }
         let texty = ctype.is_empty()
             || ctype.starts_with("text/")
@@ -390,7 +464,11 @@ pub async fn read(data_dir: &std::path::Path, raw: &str) -> Result<Page, ToolErr
         } else {
             (String::new(), body)
         };
-        return Ok(Page { url: cur.to_string(), title, text });
+        return Ok(Page {
+            url: cur.to_string(),
+            title,
+            text,
+        });
     }
     Err(ToolError::new("web_error", "too many redirects"))
 }

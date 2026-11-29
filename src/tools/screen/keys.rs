@@ -92,7 +92,9 @@ pub fn parse(s: &str) -> Result<Combo, String> {
     let mut key_part: Option<(u16, String)> = None;
     for part in s.split('+').map(str::trim) {
         if part.is_empty() {
-            return Err(format!("`{s}`: empty part (the plus key itself is not supported)"));
+            return Err(format!(
+                "`{s}`: empty part (the plus key itself is not supported)"
+            ));
         }
         if key_part.is_some() {
             return Err(format!("`{s}`: only one key after the modifiers"));
@@ -147,7 +149,9 @@ impl Combo {
 
     /// Never sent: the secure attention sequence (Windows ignores it anyway).
     pub fn forbidden(&self) -> bool {
-        self.has(Mod::Ctrl) && self.has(Mod::Alt) && self.key.as_ref().is_some_and(|(vk, _)| *vk == 0x2E)
+        self.has(Mod::Ctrl)
+            && self.has(Mod::Alt)
+            && self.key.as_ref().is_some_and(|(vk, _)| *vk == 0x2E)
     }
 
     /// Acts on the whole desktop whatever window is in front (the Windows key,

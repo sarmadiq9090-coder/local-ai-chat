@@ -157,7 +157,10 @@ pub fn list(data_dir: &Path) -> Vec<Fact> {
 pub fn add(data_dir: &Path, text: &str, conversation: Option<&str>) -> Result<Fact, ToolError> {
     let text = check_fact(text)?;
     change(data_dir, |facts| {
-        if let Some(f) = facts.iter().find(|f| f.text.to_lowercase() == text.to_lowercase()) {
+        if let Some(f) = facts
+            .iter()
+            .find(|f| f.text.to_lowercase() == text.to_lowercase())
+        {
             return Ok(f.clone()); // already remembered
         }
         if facts.len() >= MAX_FACTS {
@@ -199,7 +202,10 @@ pub fn edit(data_dir: &Path, id: &str, text: &str) -> Result<Fact, ToolError> {
 /// Removes fact `id`; returns it.
 pub fn remove(data_dir: &Path, id: &str) -> Result<Fact, ToolError> {
     change(data_dir, |facts| {
-        let i = facts.iter().position(|f| f.id == id).ok_or_else(not_found)?;
+        let i = facts
+            .iter()
+            .position(|f| f.id == id)
+            .ok_or_else(not_found)?;
         Ok(facts.remove(i))
     })
 }
@@ -286,9 +292,11 @@ pub fn check_fact(text: &str) -> Result<String, ToolError> {
                 let w = w.trim_matches(|c: char| !c.is_alphanumeric());
                 w.contains('.')
                     && !w.contains('@')
-                    && [".com", ".net", ".org", ".io", ".app", ".ai", ".me", ".xyz", ".ru"]
-                        .iter()
-                        .any(|tld| w.ends_with(tld) || w.contains(&format!("{tld}/")))
+                    && [
+                        ".com", ".net", ".org", ".io", ".app", ".ai", ".me", ".xyz", ".ru",
+                    ]
+                    .iter()
+                    .any(|tld| w.ends_with(tld) || w.contains(&format!("{tld}/")))
             });
     if link || INSTRUCTION_LIKE.iter().any(|p| plain.contains(p)) {
         return Err(ToolError::new(
@@ -403,7 +411,12 @@ pub async fn run(t: Tool, ctx: &Ctx, args: &Value) -> Result<Done, ToolError> {
 
 /// [`run`] with explicit settings (tests).
 pub async fn run_with(t: Tool, ctx: &Ctx, ext: &Ext, args: &Value) -> Result<Done, ToolError> {
-    let arg = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let arg = |k: &str| {
+        args.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
     match t {
         Tool::Remember => {
             let fact = check_fact(&arg("fact"))?;

@@ -327,7 +327,8 @@ pub fn sensitive_field(f: &Field) -> bool {
     .any(|w| {
         // "pin"/"otp"/"cvv"/"cvc" only as whole words ("spinner", "shipping" are fine).
         if w.len() <= 4 && w.is_ascii() {
-            n.split(|c: char| !c.is_alphanumeric()).any(|word| word == *w)
+            n.split(|c: char| !c.is_alphanumeric())
+                .any(|word| word == *w)
         } else {
             n.contains(w)
         }
@@ -344,7 +345,14 @@ pub fn has_card_number(text: &str) -> bool {
                 .iter()
                 .rev()
                 .enumerate()
-                .map(|(i, &x)| if i % 2 == 1 { let y = x * 2; if y > 9 { y - 9 } else { y } } else { x })
+                .map(|(i, &x)| {
+                    if i % 2 == 1 {
+                        let y = x * 2;
+                        if y > 9 { y - 9 } else { y }
+                    } else {
+                        x
+                    }
+                })
                 .sum();
             sum % 10 == 0
         }
@@ -579,7 +587,9 @@ pub fn forget_old_images(messages: &mut [Value], keep: usize) {
                 .is_some_and(|t| t.starts_with(SHOT_LABEL))
             && m["content"][1]["type"] == "image_url"
     };
-    let shots: Vec<usize> = (0..messages.len()).filter(|&i| is_shot(&messages[i])).collect();
+    let shots: Vec<usize> = (0..messages.len())
+        .filter(|&i| is_shot(&messages[i]))
+        .collect();
     let old = shots.len().saturating_sub(keep);
     for &i in &shots[..old] {
         messages[i]["content"] = json!(format!("{SHOT_LABEL} (an older screenshot, removed)"));
@@ -619,26 +629,50 @@ fn err(code: &'static str, msg: impl Into<String>) -> ToolError {
 }
 
 fn int(args: &Value, k: &str) -> Option<i64> {
-    args.get(k).and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+    args.get(k)
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
 }
 
 /// One input action, checked and ready.
 enum Action {
-    Click { x: i32, y: i32, button: Button, double: bool },
-    Move { x: i32, y: i32 },
-    Scroll { at: Option<(i32, i32)>, dx: i32, dy: i32 },
-    Type { text: String },
-    Keys { combo: keys::Combo },
+    Click {
+        x: i32,
+        y: i32,
+        button: Button,
+        double: bool,
+    },
+    Move {
+        x: i32,
+        y: i32,
+    },
+    Scroll {
+        at: Option<(i32, i32)>,
+        dx: i32,
+        dy: i32,
+    },
+    Type {
+        text: String,
+    },
+    Keys {
+        combo: keys::Combo,
+    },
 }
 
 impl Action {
     fn journal(&self) -> Value {
         match self {
-            Action::Click { x, y, button, double } => {
+            Action::Click {
+                x,
+                y,
+                button,
+                double,
+            } => {
                 json!({ "op": "click", "x": x, "y": y, "button": format!("{button:?}").to_lowercase(), "double": double })
             }
             Action::Move { x, y } => json!({ "op": "move", "x": x, "y": y }),
-            Action::Scroll { at, dx, dy } => json!({ "op": "scroll", "at": at, "dx": dx, "dy": dy }),
+            Action::Scroll { at, dx, dy } => {
+                json!({ "op": "scroll", "at": at, "dx": dx, "dy": dy })
+            }
             // The text itself is not kept (it may be private).
             Action::Type { text } => json!({ "op": "type", "chars": text.chars().count() }),
             Action::Keys { combo } => json!({ "op": "keys", "keys": combo.text() }),
@@ -649,7 +683,12 @@ impl Action {
 /// Arguments → an [`Action`] (coordinates mapped to the screen).
 fn plan(tool: Tool, args: &Value, scale: Option<Scale>) -> Result<Action, ToolError> {
     let need_scale = || {
-        scale.ok_or_else(|| err("no_screenshot", "take a screenshot first; x, y are in its pixels"))
+        scale.ok_or_else(|| {
+            err(
+                "no_screenshot",
+                "take a screenshot first; x, y are in its pixels",
+            )
+        })
     };
     let point = |s: Scale| match (int(args, "x"), int(args, "y")) {
         (Some(x), Some(y)) => s.to_screen(x, y).map(Some),
@@ -658,7 +697,8 @@ fn plan(tool: Tool, args: &Value, scale: Option<Scale>) -> Result<Action, ToolEr
     };
     Ok(match tool {
         Tool::Click | Tool::MoveMouse => {
-            let (x, y) = point(need_scale()?)?.ok_or_else(|| err("bad_arguments", "x and y are needed"))?;
+            let (x, y) =
+                point(need_scale()?)?.ok_or_else(|| err("bad_arguments", "x and y are needed"))?;
             if tool == Tool::MoveMouse {
                 Action::Move { x, y }
             } else {
@@ -668,7 +708,12 @@ fn plan(tool: Tool, args: &Value, scale: Option<Scale>) -> Result<Action, ToolEr
                     _ => Button::Left,
                 };
                 let double = args.get("double").and_then(Value::as_bool).unwrap_or(false);
-                Action::Click { x, y, button, double }
+                Action::Click {
+                    x,
+                    y,
+                    button,
+                    double,
+                }
             }
         }
         Tool::Scroll => {
@@ -685,9 +730,16 @@ fn plan(tool: Tool, args: &Value, scale: Option<Scale>) -> Result<Action, ToolEr
             Action::Scroll { at, dx, dy }
         }
         Tool::TypeText => {
-            let text = args.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
+            let text = args
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             if text.chars().count() > MAX_TEXT {
-                return Err(err("bad_arguments", format!("at most {MAX_TEXT} characters")));
+                return Err(err(
+                    "bad_arguments",
+                    format!("at most {MAX_TEXT} characters"),
+                ));
             }
             if has_card_number(&text) {
                 return Err(err(
@@ -714,7 +766,12 @@ fn plan(tool: Tool, args: &Value, scale: Option<Scale>) -> Result<Action, ToolEr
 /// `approved`: the user approved this very action on its own card.
 fn perform(task: &Task, action: &Action, approved: bool) -> Result<(), ToolError> {
     let d = &task.desktop;
-    let stopped = || err("stopped", "the user stopped screen control; do not try again in this turn");
+    let stopped = || {
+        err(
+            "stopped",
+            "the user stopped screen control; do not try again in this turn",
+        )
+    };
     if task.is_stopped() {
         return Err(stopped());
     }
@@ -734,7 +791,12 @@ fn perform(task: &Task, action: &Action, approved: bool) -> Result<(), ToolError
     };
     let fail = |e: String| err("input_failed", e);
     match action {
-        Action::Click { x, y, button, double } => {
+        Action::Click {
+            x,
+            y,
+            button,
+            double,
+        } => {
             if d.is_lemon_at(*x, *y) {
                 return Err(lemon());
             }
@@ -811,11 +873,19 @@ fn perform(task: &Task, action: &Action, approved: bool) -> Result<(), ToolError
 }
 
 /// The grant card, or the grant that is still valid. Counts one action when `action`.
-async fn ensure_grant(ctx: &Ctx, task: &Arc<Task>, tool: Tool, action: bool) -> Result<(), ToolError> {
+async fn ensure_grant(
+    ctx: &Ctx,
+    task: &Arc<Task>,
+    tool: Tool,
+    action: bool,
+) -> Result<(), ToolError> {
     {
         let mut st = task.st();
         if st.declined {
-            return Err(err("declined", "the user did not allow screen control in this turn"));
+            return Err(err(
+                "declined",
+                "the user did not allow screen control in this turn",
+            ));
         }
         if let Some(g) = st.grant.as_mut()
             && g.valid_at(Instant::now())
@@ -829,7 +899,10 @@ async fn ensure_grant(ctx: &Ctx, task: &Arc<Task>, tool: Tool, action: bool) -> 
     }
     // One task at a time per desktop (the real one is shared, see `windows_desktop`).
     let same_desktop = |t: &Task| {
-        std::ptr::eq(Arc::as_ptr(&t.desktop) as *const (), Arc::as_ptr(&task.desktop) as *const ())
+        std::ptr::eq(
+            Arc::as_ptr(&t.desktop) as *const (),
+            Arc::as_ptr(&task.desktop) as *const (),
+        )
     };
     let other = tasks().values().any(|t| {
         !Arc::ptr_eq(t, task) && same_desktop(t) && !t.is_stopped() && t.st().grant.is_some()
@@ -875,8 +948,16 @@ fn b64(data: &[u8]) -> String {
             | u32::from(*c.get(2).unwrap_or(&0));
         out.push(T[(n >> 18) as usize & 63] as char);
         out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -891,10 +972,13 @@ async fn blocking<T: Send + 'static>(
 
 /// Runs one screen tool (arguments already validated by the schema).
 pub async fn run(tool: Tool, ctx: &Ctx, args: &Value) -> Result<Done, ToolError> {
-    let task = task(&ctx.conversation_id)
-        .ok_or_else(|| err("unknown_tool", "screen control is off"))?;
+    let task =
+        task(&ctx.conversation_id).ok_or_else(|| err("unknown_tool", "screen control is off"))?;
     if task.is_stopped() {
-        return Err(err("stopped", "the user stopped screen control; do not try again in this turn"));
+        return Err(err(
+            "stopped",
+            "the user stopped screen control; do not try again in this turn",
+        ));
     }
     if tool == Tool::Screenshot {
         if !task.vision {
@@ -912,7 +996,9 @@ pub async fn run(tool: Tool, ctx: &Ctx, args: &Value) -> Result<Done, ToolError>
             if t.is_stopped() {
                 return Err(err("stopped", "the user stopped screen control"));
             }
-            t.desktop.capture(MAX_SIDE).map_err(|e| err("capture_failed", e))
+            t.desktop
+                .capture(MAX_SIDE)
+                .map_err(|e| err("capture_failed", e))
         })
         .await?;
         ctx.tainted.store(true, Ordering::SeqCst);
@@ -923,7 +1009,10 @@ pub async fn run(tool: Tool, ctx: &Ctx, args: &Value) -> Result<Done, ToolError>
             st.scale = Some(s);
             st.image = Some(format!("data:image/jpeg;base64,{}", b64(&shot.jpeg)));
         }
-        journal(&task.journal, json!({ "op": "screenshot", "width": s.shot_w, "height": s.shot_h }));
+        journal(
+            &task.journal,
+            json!({ "op": "screenshot", "width": s.shot_w, "height": s.shot_h }),
+        );
         return Ok(Done {
             content: json!({
                 "ok": true,

@@ -97,7 +97,9 @@ impl Source {
     /// The settings group (UI checkboxes).
     pub fn group(self) -> &'static str {
         match self {
-            Source::Wikipedia | Source::Wiktionary | Source::Wikidata | Source::Books => "knowledge",
+            Source::Wikipedia | Source::Wiktionary | Source::Wikidata | Source::Books => {
+                "knowledge"
+            }
             Source::Github
             | Source::StackOverflow
             | Source::Gitlab
@@ -287,7 +289,11 @@ pub fn requests(s: Source, q: &Query) -> Vec<Req> {
             None,
             Kind::MediaWikiSearch,
         )],
-        Source::Wiktionary => vec![req(page_url("wiktionary", &q.lang, &word_of(text)), None, Kind::MediaWikiPage)],
+        Source::Wiktionary => vec![req(
+            page_url("wiktionary", &q.lang, &word_of(text)),
+            None,
+            Kind::MediaWikiPage,
+        )],
         Source::Wikidata => vec![req(
             url(
                 "https://www.wikidata.org/w/api.php",
@@ -360,10 +366,7 @@ pub fn requests(s: Source, q: &Query) -> Vec<Req> {
                 req(
                     url(
                         "https://export.arxiv.org/api/query",
-                        &[
-                            ("search_query", &words.join(" AND ")),
-                            ("max_results", "3"),
-                        ],
+                        &[("search_query", &words.join(" AND ")), ("max_results", "3")],
                     ),
                     None,
                     Kind::Arxiv,
@@ -373,7 +376,12 @@ pub fn requests(s: Source, q: &Query) -> Vec<Req> {
         Source::Gitlab => vec![req(
             url(
                 "https://gitlab.com/api/v4/projects",
-                &[("search", text), ("per_page", "4"), ("order_by", "star_count"), ("sort", "desc")],
+                &[
+                    ("search", text),
+                    ("per_page", "4"),
+                    ("order_by", "star_count"),
+                    ("sort", "desc"),
+                ],
             ),
             None,
             Kind::GitlabProjects,
@@ -382,7 +390,12 @@ pub fn requests(s: Source, q: &Query) -> Vec<Req> {
             req(
                 url(
                     "https://huggingface.co/api/models",
-                    &[("search", text), ("limit", "4"), ("sort", "downloads"), ("direction", "-1")],
+                    &[
+                        ("search", text),
+                        ("limit", "4"),
+                        ("sort", "downloads"),
+                        ("direction", "-1"),
+                    ],
                 ),
                 None,
                 Kind::HfModels,
@@ -390,7 +403,12 @@ pub fn requests(s: Source, q: &Query) -> Vec<Req> {
             req(
                 url(
                     "https://huggingface.co/api/datasets",
-                    &[("search", text), ("limit", "3"), ("sort", "downloads"), ("direction", "-1")],
+                    &[
+                        ("search", text),
+                        ("limit", "3"),
+                        ("sort", "downloads"),
+                        ("direction", "-1"),
+                    ],
                 ),
                 None,
                 Kind::HfDatasets,
@@ -398,13 +416,20 @@ pub fn requests(s: Source, q: &Query) -> Vec<Req> {
         ],
         Source::Packages => {
             let mut v = vec![req(
-                url("https://registry.npmjs.org/-/v1/search", &[("text", text), ("size", "4")]),
+                url(
+                    "https://registry.npmjs.org/-/v1/search",
+                    &[("text", text), ("size", "4")],
+                ),
                 None,
                 Kind::Npm,
             )];
             if let Some(name) = package_name(text) {
                 let mut u = Url::parse("https://pypi.org/pypi/").expect("fixed");
-                u.path_segments_mut().expect("base").pop_if_empty().push(&name).push("json");
+                u.path_segments_mut()
+                    .expect("base")
+                    .pop_if_empty()
+                    .push(&name)
+                    .push("json");
                 v.push(req(u, None, Kind::Pypi));
             }
             v
@@ -412,7 +437,11 @@ pub fn requests(s: Source, q: &Query) -> Vec<Req> {
         Source::Books => vec![req(
             url(
                 "https://openlibrary.org/search.json",
-                &[("q", text), ("limit", "4"), ("fields", "key,title,author_name,first_publish_year")],
+                &[
+                    ("q", text),
+                    ("limit", "4"),
+                    ("fields", "key,title,author_name,first_publish_year"),
+                ],
             ),
             None,
             Kind::OpenLibrary,
@@ -420,10 +449,19 @@ pub fn requests(s: Source, q: &Query) -> Vec<Req> {
         Source::OpenAccess => {
             let clean: String = text
                 .chars()
-                .map(|c| if "\\/:\"()[]{}^~*?!&|+-".contains(c) { ' ' } else { c })
+                .map(|c| {
+                    if "\\/:\"()[]{}^~*?!&|+-".contains(c) {
+                        ' '
+                    } else {
+                        c
+                    }
+                })
                 .collect();
             let mut u = Url::parse("https://doaj.org/api/search/articles/").expect("fixed");
-            u.path_segments_mut().expect("base").pop_if_empty().push(clean.trim());
+            u.path_segments_mut()
+                .expect("base")
+                .pop_if_empty()
+                .push(clean.trim());
             u.query_pairs_mut().append_pair("pageSize", "3");
             vec![req(u, None, Kind::Doaj)]
         }
@@ -431,11 +469,23 @@ pub fn requests(s: Source, q: &Query) -> Vec<Req> {
             let mut u = Url::parse("https://api.alquran.cloud/v1/").expect("fixed");
             let kind = match verse_ref(text) {
                 Some(r) => {
-                    u.path_segments_mut().expect("base").pop_if_empty().push("ayah").push(&r).push("editions").push("quran-simple,en.sahih");
+                    u.path_segments_mut()
+                        .expect("base")
+                        .pop_if_empty()
+                        .push("ayah")
+                        .push(&r)
+                        .push("editions")
+                        .push("quran-simple,en.sahih");
                     Kind::QuranAyah
                 }
                 None => {
-                    u.path_segments_mut().expect("base").pop_if_empty().push("search").push(&quran_keyword(text)).push("all").push("quran-simple");
+                    u.path_segments_mut()
+                        .expect("base")
+                        .pop_if_empty()
+                        .push("search")
+                        .push(&quran_keyword(text))
+                        .push("all")
+                        .push("quran-simple");
                     Kind::QuranSearch
                 }
             };
@@ -449,7 +499,8 @@ pub fn requests(s: Source, q: &Query) -> Vec<Req> {
                 pairs.push(("symbols", codes[1..].join(",")));
             }
             let mut u = Url::parse("https://api.frankfurter.dev/v1/latest").expect("fixed");
-            u.query_pairs_mut().extend_pairs(pairs.iter().map(|(k, v)| (*k, v.as_str())));
+            u.query_pairs_mut()
+                .extend_pairs(pairs.iter().map(|(k, v)| (*k, v.as_str())));
             vec![req(u, None, Kind::Rates)]
         }
     }
@@ -459,18 +510,31 @@ pub fn requests(s: Source, q: &Query) -> Vec<Req> {
 /// ASCII word that is not a generic one).
 pub fn package_name(text: &str) -> Option<String> {
     const GENERIC: &[&str] = &[
-        "pip", "install", "python", "package", "library", "npm", "pypi", "the", "a", "for", "how", "to",
-        "error", "module", "import",
+        "pip", "install", "python", "package", "library", "npm", "pypi", "the", "a", "for", "how",
+        "to", "error", "module", "import",
     ];
     let words: Vec<String> = text
         .split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric()).to_ascii_lowercase())
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                .to_ascii_lowercase()
+        })
         .collect();
-    let after_install = words.iter().position(|w| w == "install").and_then(|i| words.get(i + 1));
+    let after_install = words
+        .iter()
+        .position(|w| w == "install")
+        .and_then(|i| words.get(i + 1));
     after_install
-        .or_else(|| words.iter().find(|w| !GENERIC.contains(&w.as_str()) && !w.is_empty()))
+        .or_else(|| {
+            words
+                .iter()
+                .find(|w| !GENERIC.contains(&w.as_str()) && !w.is_empty())
+        })
         .filter(|w| {
-            !w.is_empty() && w.len() <= 60 && w.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+            !w.is_empty()
+                && w.len() <= 60
+                && w.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
         })
         .cloned()
 }
@@ -488,8 +552,25 @@ pub fn verse_ref(text: &str) -> Option<String> {
 /// The word(s) to search the Quran for (the question words dropped).
 pub fn quran_keyword(text: &str) -> String {
     const DROP: &[&str] = &[
-        "آية", "اية", "آيات", "ايات", "عن", "في", "القرآن", "القران", "قرآن", "سورة", "ما", "هي", "ابحث",
-        "اذكر", "التي", "فيها", "كلمة", "تذكر", "الكريم",
+        "آية",
+        "اية",
+        "آيات",
+        "ايات",
+        "عن",
+        "في",
+        "القرآن",
+        "القران",
+        "قرآن",
+        "سورة",
+        "ما",
+        "هي",
+        "ابحث",
+        "اذكر",
+        "التي",
+        "فيها",
+        "كلمة",
+        "تذكر",
+        "الكريم",
     ];
     let w: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || "؟?،,.«»\"".contains(c))
@@ -500,32 +581,39 @@ pub fn quran_keyword(text: &str) -> String {
 
 /// ECB currencies Frankfurter knows (IQD, SAR, AED… are not among them).
 const ECB: &[&str] = &[
-    "AUD", "BGN", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS",
-    "INR", "ISK", "JPY", "KRW", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON", "SEK", "SGD", "THB",
-    "TRY", "USD", "ZAR",
+    "AUD", "BGN", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR",
+    "ILS", "INR", "ISK", "JPY", "KRW", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON", "SEK",
+    "SGD", "THB", "TRY", "USD", "ZAR",
 ];
 
 /// Currency codes in the query, in order (Arabic names too).
 pub fn currency_codes(text: &str) -> Vec<&'static str> {
     const NAMES: &[(&str, &str)] = &[
-        ("دولار", "USD"), ("يورو", "EUR"), ("استرليني", "GBP"), ("إسترليني", "GBP"), ("ين", "JPY"),
-        ("ليرة", "TRY"), ("يوان", "CNY"), ("روبية", "INR"), ("فرنك", "CHF"), ("راند", "ZAR"),
+        ("دولار", "USD"),
+        ("يورو", "EUR"),
+        ("استرليني", "GBP"),
+        ("إسترليني", "GBP"),
+        ("ين", "JPY"),
+        ("ليرة", "TRY"),
+        ("يوان", "CNY"),
+        ("روبية", "INR"),
+        ("فرنك", "CHF"),
+        ("راند", "ZAR"),
     ];
     let mut out: Vec<&'static str> = Vec::new();
     for w in text.split(|c: char| !c.is_alphanumeric()) {
         let up = w.to_ascii_uppercase();
-        let code = ECB
-            .iter()
-            .find(|c| **c == up)
-            .copied()
-            .or_else(|| {
-                // «الدولار»، «باليورو»، «والين»…
-                let bare = ["بال", "وال", "لل", "ال", "ب", "و"]
-                    .iter()
-                    .find_map(|p| w.strip_prefix(p).filter(|r| NAMES.iter().any(|(n, _)| n == r)))
-                    .unwrap_or(w);
-                NAMES.iter().find(|(n, _)| *n == bare).map(|(_, c)| *c)
-            });
+        let code = ECB.iter().find(|c| **c == up).copied().or_else(|| {
+            // «الدولار»، «باليورو»، «والين»…
+            let bare = ["بال", "وال", "لل", "ال", "ب", "و"]
+                .iter()
+                .find_map(|p| {
+                    w.strip_prefix(p)
+                        .filter(|r| NAMES.iter().any(|(n, _)| n == r))
+                })
+                .unwrap_or(w);
+            NAMES.iter().find(|(n, _)| *n == bare).map(|(_, c)| *c)
+        });
         if let Some(c) = code
             && !out.contains(&c)
         {
@@ -604,7 +692,12 @@ pub fn parse(kind: Kind, source: Source, body: &str) -> Vec<Hit> {
             source: src,
         })
     };
-    let arr = |v: &Value, k: &str| v.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let arr = |v: &Value, k: &str| {
+        v.get(k)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
     match kind {
         Kind::MediaWikiSearch => {
             let mut pages = arr(&v["query"], "pages");
@@ -612,7 +705,14 @@ pub fn parse(kind: Kind, source: Source, body: &str) -> Vec<Hit> {
             pages
                 .iter()
                 .filter(|p| p.get("missing").is_none())
-                .filter_map(|p| hit(s(p, "title"), https_url(&s(p, "fullurl")), s(p, "extract"), String::new()))
+                .filter_map(|p| {
+                    hit(
+                        s(p, "title"),
+                        https_url(&s(p, "fullurl")),
+                        s(p, "extract"),
+                        String::new(),
+                    )
+                })
                 .collect()
         }
         Kind::MediaWikiPage => arr(&v["query"], "pages")
@@ -644,28 +744,44 @@ pub fn parse(kind: Kind, source: Source, body: &str) -> Vec<Hit> {
         Kind::GithubRepos => arr(&v, "items")
             .iter()
             .filter_map(|r| {
-                let stars = r.get("stargazers_count").and_then(Value::as_u64).unwrap_or(0);
+                let stars = r
+                    .get("stargazers_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
                 let lang = s(r, "language");
                 let meta = if lang.is_empty() {
                     format!("★{stars}")
                 } else {
                     format!("★{stars} · {lang}")
                 };
-                hit(s(r, "full_name"), gh_url(&s(r, "html_url")), s(r, "description"), meta)
+                hit(
+                    s(r, "full_name"),
+                    gh_url(&s(r, "html_url")),
+                    s(r, "description"),
+                    meta,
+                )
             })
             .collect(),
         Kind::GithubIssues => arr(&v, "items")
             .iter()
             .filter_map(|i| {
                 let state = s(i, "state");
-                hit(s(i, "title"), gh_url(&s(i, "html_url")), s(i, "body"), state)
+                hit(
+                    s(i, "title"),
+                    gh_url(&s(i, "html_url")),
+                    s(i, "body"),
+                    state,
+                )
             })
             .collect(),
         Kind::StackSearch => arr(&v, "items")
             .iter()
             .filter_map(|q| {
                 let score = q.get("score").and_then(Value::as_i64).unwrap_or(0);
-                let answered = q.get("is_answered").and_then(Value::as_bool).unwrap_or(false);
+                let answered = q
+                    .get("is_answered")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let tags: Vec<&str> = q
                     .get("tags")
                     .and_then(Value::as_array)
@@ -688,7 +804,10 @@ pub fn parse(kind: Kind, source: Source, body: &str) -> Vec<Hit> {
             .iter()
             .filter_map(|a| {
                 let score = a.get("score").and_then(Value::as_i64).unwrap_or(0);
-                let accepted = a.get("is_accepted").and_then(Value::as_bool).unwrap_or(false);
+                let accepted = a
+                    .get("is_accepted")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let author = s(&a["owner"], "display_name");
                 let id = a.get("answer_id").and_then(Value::as_u64)?;
                 let qid = a.get("question_id").and_then(Value::as_u64)?;
@@ -712,9 +831,19 @@ pub fn parse(kind: Kind, source: Source, body: &str) -> Vec<Hit> {
         Kind::Crossref => arr(&v["message"], "items")
             .iter()
             .filter_map(|w| {
-                let first = |k: &str| w.get(k).and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_str).unwrap_or("").to_string();
+                let first = |k: &str| {
+                    w.get(k)
+                        .and_then(Value::as_array)
+                        .and_then(|a| a.first())
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string()
+                };
                 let year = w["issued"]["date-parts"][0][0].as_i64().unwrap_or(0);
-                let cited = w.get("is-referenced-by-count").and_then(Value::as_i64).unwrap_or(0);
+                let cited = w
+                    .get("is-referenced-by-count")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
                 let doi = s(w, "DOI");
                 hit(
                     first("title"),
@@ -753,15 +882,30 @@ pub fn parse(kind: Kind, source: Source, body: &str) -> Vec<Hit> {
                 let license = m
                     .get("tags")
                     .and_then(Value::as_array)
-                    .and_then(|t| t.iter().filter_map(Value::as_str).find_map(|x| x.strip_prefix("license:")))
+                    .and_then(|t| {
+                        t.iter()
+                            .filter_map(Value::as_str)
+                            .find_map(|x| x.strip_prefix("license:"))
+                    })
                     .unwrap_or("see card")
                     .to_string();
                 let (path, text) = if kind == Kind::HfModels {
                     (id.clone(), s(m, "pipeline_tag"))
                 } else {
-                    (format!("datasets/{id}"), s(m, "description").split_whitespace().collect::<Vec<_>>().join(" "))
+                    (
+                        format!("datasets/{id}"),
+                        s(m, "description")
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    )
                 };
-                hit(id, Some(format!("https://huggingface.co/{path}")), text, format!("{downloads} downloads · licence {license}"))
+                hit(
+                    id,
+                    Some(format!("https://huggingface.co/{path}")),
+                    text,
+                    format!("{downloads} downloads · licence {license}"),
+                )
             })
             .collect(),
         Kind::Npm => arr(&v, "objects")
@@ -793,11 +937,20 @@ pub fn parse(kind: Kind, source: Source, body: &str) -> Vec<Hit> {
             .iter()
             .filter_map(|d| {
                 let key = s(d, "key");
-                let authors: Vec<&str> = d.get("author_name").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).take(3).collect()).unwrap_or_default();
-                let year = d.get("first_publish_year").and_then(Value::as_i64).map(|y| y.to_string()).unwrap_or_default();
+                let authors: Vec<&str> = d
+                    .get("author_name")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).take(3).collect())
+                    .unwrap_or_default();
+                let year = d
+                    .get("first_publish_year")
+                    .and_then(Value::as_i64)
+                    .map(|y| y.to_string())
+                    .unwrap_or_default();
                 hit(
                     s(d, "title"),
-                    key.starts_with("/works/").then(|| format!("https://openlibrary.org{key}")),
+                    key.starts_with("/works/")
+                        .then(|| format!("https://openlibrary.org{key}")),
                     authors.join(", "),
                     format!("{year} · Open Library"),
                 )
@@ -819,14 +972,30 @@ pub fn parse(kind: Kind, source: Source, body: &str) -> Vec<Hit> {
                     .and_then(|l| l.iter().find(|x| s(x, "type").eq_ignore_ascii_case("doi")))
                     .map(|x| s(x, "id"))
                     .unwrap_or_default();
-                let url = if doi.is_empty() { https_url(&link) } else { Some(format!("https://doi.org/{doi}")) };
-                hit(s(b, "title"), url, s(&b["journal"], "title"), format!("{} · DOAJ (open access)", s(b, "year")))
+                let url = if doi.is_empty() {
+                    https_url(&link)
+                } else {
+                    Some(format!("https://doi.org/{doi}"))
+                };
+                hit(
+                    s(b, "title"),
+                    url,
+                    s(&b["journal"], "title"),
+                    format!("{} · DOAJ (open access)", s(b, "year")),
+                )
             })
             .collect(),
         Kind::QuranSearch | Kind::QuranAyah => {
-            let list = if kind == Kind::QuranSearch { arr(&v["data"], "matches") } else { v["data"].as_array().cloned().unwrap_or_default() };
+            let list = if kind == Kind::QuranSearch {
+                arr(&v["data"], "matches")
+            } else {
+                v["data"].as_array().cloned().unwrap_or_default()
+            };
             let mut out: Vec<Hit> = Vec::new();
-            for a in list.iter().take(if kind == Kind::QuranSearch { 6 } else { 4 }) {
+            for a in list
+                .iter()
+                .take(if kind == Kind::QuranSearch { 6 } else { 4 })
+            {
                 let surah = a["surah"]["number"].as_u64().unwrap_or(0);
                 let ayah = a.get("numberInSurah").and_then(Value::as_u64).unwrap_or(0);
                 let url = format!("https://quran.com/{surah}/{ayah}");
@@ -852,9 +1021,16 @@ pub fn parse(kind: Kind, source: Source, body: &str) -> Vec<Hit> {
             let rates = v.get("rates").and_then(Value::as_object);
             match (base.is_empty(), rates) {
                 (false, Some(r)) => vec![Hit {
-                    title: format!("{} {base}", v.get("amount").and_then(Value::as_f64).unwrap_or(1.0)),
+                    title: format!(
+                        "{} {base}",
+                        v.get("amount").and_then(Value::as_f64).unwrap_or(1.0)
+                    ),
                     url: "https://frankfurter.dev/".into(),
-                    text: r.iter().map(|(k, x)| format!("{k} {x}")).collect::<Vec<_>>().join(", "),
+                    text: r
+                        .iter()
+                        .map(|(k, x)| format!("{k} {x}"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
                     meta: format!("ECB reference rates · {}", s(&v, "date")),
                     source: src,
                 }],
@@ -903,8 +1079,14 @@ fn parse_arxiv(xml: &str, src: &'static str) -> Vec<Hit> {
             if !url.starts_with("https://arxiv.org/abs/") {
                 return None;
             }
-            let title: String = tag(e, "title").split_whitespace().collect::<Vec<_>>().join(" ");
-            let summary: String = tag(e, "summary").split_whitespace().collect::<Vec<_>>().join(" ");
+            let title: String = tag(e, "title")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let summary: String = tag(e, "summary")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
             let year: String = tag(e, "published").chars().take(4).collect();
             Some(Hit {
                 title: cap_chars(&title, 200).0,
@@ -921,18 +1103,68 @@ fn parse_arxiv(xml: &str, src: &'static str) -> Vec<Hit> {
 
 /// Words that mark a kind of question (lowercase, Arabic without diacritics).
 const CODE_WORDS: &[&str] = &[
-    "error", "exception", "traceback", "stack trace", "compile", "undefined", "null pointer",
-    "segfault", "npm", "pip", "cargo", "python", "javascript", "typescript", "rust", "java",
-    "c++", "c#", "golang", "sql", "regex", "api", "library", "github", "git", "docker",
-    "function", "bug", "خطأ برمجي", "برمجة", "كود", "مكتبة", "دالة",
+    "error",
+    "exception",
+    "traceback",
+    "stack trace",
+    "compile",
+    "undefined",
+    "null pointer",
+    "segfault",
+    "npm",
+    "pip",
+    "cargo",
+    "python",
+    "javascript",
+    "typescript",
+    "rust",
+    "java",
+    "c++",
+    "c#",
+    "golang",
+    "sql",
+    "regex",
+    "api",
+    "library",
+    "github",
+    "git",
+    "docker",
+    "function",
+    "bug",
+    "خطأ برمجي",
+    "برمجة",
+    "كود",
+    "مكتبة",
+    "دالة",
 ];
 const WORD_WORDS: &[&str] = &[
-    "meaning of", "define", "definition", "synonym", "etymology", "معنى", "مرادف", "جمع كلمة",
-    "مفرد", "اشتقاق", "ما معنى",
+    "meaning of",
+    "define",
+    "definition",
+    "synonym",
+    "etymology",
+    "معنى",
+    "مرادف",
+    "جمع كلمة",
+    "مفرد",
+    "اشتقاق",
+    "ما معنى",
 ];
 const SCIENCE_WORDS: &[&str] = &[
-    "paper", "study", "studies", "research", "journal", "doi", "arxiv", "peer-reviewed",
-    "دراسة", "ورقة علمية", "بحث علمي", "أبحاث", "ابحاث", "مجلة علمية",
+    "paper",
+    "study",
+    "studies",
+    "research",
+    "journal",
+    "doi",
+    "arxiv",
+    "peer-reviewed",
+    "دراسة",
+    "ورقة علمية",
+    "بحث علمي",
+    "أبحاث",
+    "ابحاث",
+    "مجلة علمية",
 ];
 
 /// `q` lowercased with every character that is not a letter, digit, `+` or `#`
@@ -941,7 +1173,13 @@ fn words_of(q: &str) -> String {
     let w: String = q
         .to_lowercase()
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '+' || c == '#' { c } else { ' ' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '+' || c == '#' {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect();
     format!(" {} ", w.split_whitespace().collect::<Vec<_>>().join(" "))
 }
@@ -951,14 +1189,36 @@ fn has_any(q: &str, words: &[&str]) -> bool {
 }
 
 const QURAN_WORDS: &[&str] = &[
-    "آية", "اية", "آيات", "ايات", "سورة", "القرآن", "القران", "قرآن", "quran", "surah", "ayah",
+    "آية",
+    "اية",
+    "آيات",
+    "ايات",
+    "سورة",
+    "القرآن",
+    "القران",
+    "قرآن",
+    "quran",
+    "surah",
+    "ayah",
 ];
 const CURRENCY_WORDS: &[&str] = &[
-    "exchange rate", "currency", "سعر صرف", "سعر الصرف", "صرف", "عملة", "العملات",
+    "exchange rate",
+    "currency",
+    "سعر صرف",
+    "سعر الصرف",
+    "صرف",
+    "عملة",
+    "العملات",
 ];
 const PACKAGE_WORDS: &[&str] = &["package", "npm", "pypi", "pip install", "حزمة"];
 const MODEL_WORDS: &[&str] = &[
-    "huggingface", "hugging face", "dataset", "datasets", "gguf", "checkpoint", "موديل",
+    "huggingface",
+    "hugging face",
+    "dataset",
+    "datasets",
+    "gguf",
+    "checkpoint",
+    "موديل",
     "بيانات تدريب",
 ];
 const BOOK_WORDS: &[&str] = &["book", "books", "novel", "author", "كتاب", "رواية", "مؤلف"];
@@ -1004,10 +1264,20 @@ pub fn lang_of(text: &str) -> &'static str {
 
 /// The word to look up for a Wiktionary query («ما معنى كلمة X» → X).
 pub fn word_of(query: &str) -> String {
-    let mut q = query.trim().trim_end_matches(['?', '؟', '.', '!']).to_string();
+    let mut q = query
+        .trim()
+        .trim_end_matches(['?', '؟', '.', '!'])
+        .to_string();
     for p in [
-        "ما معنى كلمة", "ما معنى", "معنى كلمة", "معنى", "meaning of the word", "meaning of",
-        "define", "definition of", "what does",
+        "ما معنى كلمة",
+        "ما معنى",
+        "معنى كلمة",
+        "معنى",
+        "meaning of the word",
+        "meaning of",
+        "define",
+        "definition of",
+        "what does",
     ] {
         let lower = q.to_lowercase();
         if let Some(i) = lower.find(p) {
@@ -1015,6 +1285,10 @@ pub fn word_of(query: &str) -> String {
             break;
         }
     }
-    let q = q.trim().trim_end_matches(" mean").trim().trim_matches(['«', '»', '"', '\'']);
+    let q = q
+        .trim()
+        .trim_end_matches(" mean")
+        .trim()
+        .trim_matches(['«', '»', '"', '\'']);
     q.split_whitespace().take(3).collect::<Vec<_>>().join(" ")
 }

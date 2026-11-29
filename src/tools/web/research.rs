@@ -91,7 +91,8 @@ pub fn new_turn(conversation: &str) {
     RAN.lock().unwrap().remove(conversation);
 }
 
-static STATES: LazyLock<Mutex<HashMap<String, State>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static STATES: LazyLock<Mutex<HashMap<String, State>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 const MAX_STATES: usize = 50;
 
 /// The user's button: allow one more round of research `id` (all sources, or
@@ -101,14 +102,15 @@ pub fn approve(id: &str, retry: Option<&str>) -> Result<Option<u64>, ToolError> 
     let st = all
         .get_mut(id)
         .ok_or_else(|| ToolError::new("not_found", "this research is no longer open"))?;
-    match retry.map(|r| Source::by_name(r).ok_or_else(|| ToolError::new("bad_source", "unknown source"))) {
+    match retry
+        .map(|r| Source::by_name(r).ok_or_else(|| ToolError::new("bad_source", "unknown source")))
+    {
         Some(src) => {
             let src = src?;
-            let c = st
-                .cooled
-                .iter()
-                .find(|c| c.source == src)
-                .ok_or_else(|| ToolError::new("not_found", "nothing is waiting for this source"))?;
+            let c =
+                st.cooled.iter().find(|c| c.source == src).ok_or_else(|| {
+                    ToolError::new("not_found", "nothing is waiting for this source")
+                })?;
             let until = c.until;
             st.approved = Some(Approval::Retry(src));
             Ok(Some(until))
@@ -172,11 +174,20 @@ pub fn rank(passages: &[Passage], query: &Query, n: usize) -> Vec<(usize, Vec<St
         return Vec::new();
     }
     let index = bm25::Bm25::new(passages.iter().map(|p| p.text.as_str()));
-    let q = format!("{} {}", query.text, query.text_en.clone().unwrap_or_default());
+    let q = format!(
+        "{} {}",
+        query.text,
+        query.text_en.clone().unwrap_or_default()
+    );
     let scores = index.score(&bm25::query_terms(&q)).bm25;
     let mut order: Vec<usize> = (0..passages.len()).filter(|&i| scores[i] > 0.0).collect();
     order.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]));
-    let host = |u: &str| reqwest::Url::parse(u).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    let host = |u: &str| {
+        reqwest::Url::parse(u)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .unwrap_or_default()
+    };
     let kw: Vec<HashSet<String>> = passages.iter().map(|p| keywords(&p.text)).collect();
     let mut out = Vec::new();
     let mut seen_urls = HashSet::new();
@@ -185,7 +196,12 @@ pub fn rank(passages: &[Passage], query: &Query, n: usize) -> Vec<(usize, Vec<St
             break;
         }
         // At most two passages per page, so one page does not fill the pack.
-        if seen_urls.iter().filter(|u: &&String| **u == passages[i].url).count() >= 2 {
+        if seen_urls
+            .iter()
+            .filter(|u: &&String| **u == passages[i].url)
+            .count()
+            >= 2
+        {
             continue;
         }
         let mut agree: Vec<String> = Vec::new();
@@ -194,7 +210,9 @@ pub fn rank(passages: &[Passage], query: &Query, n: usize) -> Vec<(usize, Vec<St
                 continue;
             }
             let shared = kw[i].intersection(&kw[j]).count() as f32;
-            if shared / (kw[i].len().min(kw[j].len().max(1)) as f32) >= 0.35 && !agree.contains(&p.url) {
+            if shared / (kw[i].len().min(kw[j].len().max(1)) as f32) >= 0.35
+                && !agree.contains(&p.url)
+            {
                 agree.push(p.url.clone());
             }
         }
@@ -205,7 +223,12 @@ pub fn rank(passages: &[Passage], query: &Query, n: usize) -> Vec<(usize, Vec<St
     out
 }
 
-pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Result<Done, ToolError> {
+pub async fn run(
+    ctx: &Ctx,
+    c: &WebCfg,
+    args: &Value,
+    card_needed: bool,
+) -> Result<Done, ToolError> {
     {
         let mut ran = RAN.lock().unwrap();
         if ran.len() > 500 {
@@ -219,7 +242,13 @@ pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Resu
         }
     }
     let id_arg = args.get("research_id").and_then(Value::as_str);
-    let resumed = if id_arg.is_some() || STATES.lock().unwrap().values().any(|s| s.conversation == ctx.conversation_id && s.approved.is_some()) {
+    let resumed = if id_arg.is_some()
+        || STATES
+            .lock()
+            .unwrap()
+            .values()
+            .any(|s| s.conversation == ctx.conversation_id && s.approved.is_some())
+    {
         Some(take_approved(&ctx.conversation_id, id_arg)?)
     } else {
         None
@@ -232,8 +261,16 @@ pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Resu
             let routed = sources::route(&query.text);
             let mut unused: Vec<Source> = routed.iter().copied().filter(on).collect();
             // Later rounds widen to the general sources (not Quran, rates or packages).
-            unused.extend(RESEARCH_MORE.into_iter().filter(|s| on(s) && !routed.contains(s)));
-            let depth = args.get("depth").and_then(Value::as_u64).unwrap_or(1).clamp(1, 3) as usize;
+            unused.extend(
+                RESEARCH_MORE
+                    .into_iter()
+                    .filter(|s| on(s) && !routed.contains(s)),
+            );
+            let depth = args
+                .get("depth")
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+                .clamp(1, 3) as usize;
             (
                 State {
                     id: uuid::Uuid::new_v4().simple().to_string()[..10].to_string(),
@@ -280,9 +317,19 @@ pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Resu
             }
         }
         Approval::Continue => {
-            let n = if st.round == 1 { 2 } else { 1 + st.depth.min(2) };
+            let n = if st.round == 1 {
+                2
+            } else {
+                1 + st.depth.min(2)
+            };
             let cooled: HashSet<Source> = st.cooled.iter().map(|c| c.source).collect();
-            let next: Vec<Source> = st.unused.iter().copied().filter(|s| !cooled.contains(s)).take(n).collect();
+            let next: Vec<Source> = st
+                .unused
+                .iter()
+                .copied()
+                .filter(|s| !cooled.contains(s))
+                .take(n)
+                .collect();
             st.unused.retain(|s| !next.contains(s));
             let text = st.query.text.clone();
             todo.extend(next.into_iter().map(|s| (s, text.clone())));
@@ -307,7 +354,9 @@ pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Resu
             }
         }
         if limited {
-            let until = super::cooling_until(host_of(src)).await.unwrap_or(unix_now() + 60);
+            let until = super::cooling_until(host_of(src))
+                .await
+                .unwrap_or(unix_now() + 60);
             match st.cooled.iter_mut().find(|c| c.source == src) {
                 Some(c) => {
                     c.until = until;
@@ -315,16 +364,30 @@ pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Resu
                         c.pending.push(q.clone());
                     }
                 }
-                None => st.cooled.push(Cooled { source: src, until, pending: vec![q.clone()] }),
+                None => st.cooled.push(Cooled {
+                    source: src,
+                    until,
+                    pending: vec![q.clone()],
+                }),
             }
         } else {
             st.queries_done.push((src, q));
         }
     }
-    let known: HashSet<String> = st.unread.iter().map(|h| h.url.clone()).chain(st.read.iter().cloned()).collect();
+    let known: HashSet<String> = st
+        .unread
+        .iter()
+        .map(|h| h.url.clone())
+        .chain(st.read.iter().cloned())
+        .collect();
     for h in new_hits {
         if !known.contains(&h.url) && !st.unread.iter().any(|u| u.url == h.url) {
-            st.passages.push(Passage { url: h.url.clone(), title: h.title.clone(), source: h.source, text: format!("{} — {}", h.title, h.text) });
+            st.passages.push(Passage {
+                url: h.url.clone(),
+                title: h.title.clone(),
+                source: h.source,
+                text: format!("{} — {}", h.title, h.text),
+            });
             st.unread.push(h);
         }
     }
@@ -333,8 +396,20 @@ pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Resu
     // 2. Read the best unread results.
     let reads = [3, 5, 8][st.depth - 1];
     let picked: Vec<Hit> = {
-        let tmp: Vec<Passage> = st.unread.iter().map(|h| Passage { url: h.url.clone(), title: h.title.clone(), source: h.source, text: format!("{} {}", h.title, h.text) }).collect();
-        let mut order: Vec<usize> = rank(&tmp, &st.query, reads).into_iter().map(|(i, _)| i).collect();
+        let tmp: Vec<Passage> = st
+            .unread
+            .iter()
+            .map(|h| Passage {
+                url: h.url.clone(),
+                title: h.title.clone(),
+                source: h.source,
+                text: format!("{} {}", h.title, h.text),
+            })
+            .collect();
+        let mut order: Vec<usize> = rank(&tmp, &st.query, reads)
+            .into_iter()
+            .map(|(i, _)| i)
+            .collect();
         for i in 0..st.unread.len() {
             if order.len() >= reads {
                 break;
@@ -352,13 +427,19 @@ pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Resu
         }
         requests += 1;
         st.unread.retain(|u| u.url != h.url);
-        st.read.insert(link_key(&h.url).unwrap_or_else(|| h.url.clone()));
+        st.read
+            .insert(link_key(&h.url).unwrap_or_else(|| h.url.clone()));
         match fetch::read(&c.ext.data_dir, &h.url).await {
             Ok(page) => {
                 read_now.push(h.url.clone());
                 let (text, _) = cap_chars(&page.text, 20_000);
                 for p in split(&text) {
-                    st.passages.push(Passage { url: h.url.clone(), title: h.title.clone(), source: h.source, text: p });
+                    st.passages.push(Passage {
+                        url: h.url.clone(),
+                        title: h.title.clone(),
+                        source: h.source,
+                        text: p,
+                    });
                 }
             }
             Err(e) => notes.push(format!("{}: {}", h.url, e.message)),
@@ -382,11 +463,22 @@ pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Resu
             } else {
                 format!("agrees: {}", agree.join(", "))
             };
-            format!("[{}] {} — {} ({}; {agree})\n{}", n + 1, p.title, p.url, p.source, cap_chars(&p.text, PASSAGE_CHARS).0)
+            format!(
+                "[{}] {} — {} ({}; {agree})\n{}",
+                n + 1,
+                p.title,
+                p.url,
+                p.source,
+                cap_chars(&p.text, PASSAGE_CHARS).0
+            )
         })
         .collect::<Vec<_>>()
         .join("\n\n");
-    let cooled_ui: Vec<Value> = st.cooled.iter().map(|c| json!({ "source": c.source.name(), "until": c.until, "pending": c.pending.len() })).collect();
+    let cooled_ui: Vec<Value> = st
+        .cooled
+        .iter()
+        .map(|c| json!({ "source": c.source.name(), "until": c.until, "pending": c.pending.len() }))
+        .collect();
     let can_continue = !st.unread.is_empty() || !st.unused.is_empty();
     let sources_read: Vec<&str> = {
         let mut v: Vec<&str> = st.queries_done.iter().map(|(s, _)| s.name()).collect();
@@ -398,7 +490,11 @@ pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Resu
     } else {
         format!(
             " Cooling down (rate limit): {}.",
-            st.cooled.iter().map(|c| c.source.name()).collect::<Vec<_>>().join(", ")
+            st.cooled
+                .iter()
+                .map(|c| c.source.name())
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     };
     let content = format!(
@@ -408,7 +504,15 @@ pub async fn run(ctx: &Ctx, c: &WebCfg, args: &Value, card_needed: bool) -> Resu
         st.round,
         requests,
         read_now.len(),
-        wrap_data("أدلة من الإنترنت", "web evidence", if pack.is_empty() { "No evidence found." } else { &pack })
+        wrap_data(
+            "أدلة من الإنترنت",
+            "web evidence",
+            if pack.is_empty() {
+                "No evidence found."
+            } else {
+                &pack
+            }
+        )
     );
     let ui = json!({
         "research_id": st.id,

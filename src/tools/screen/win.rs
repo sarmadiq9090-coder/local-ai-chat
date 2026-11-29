@@ -25,8 +25,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-    SetThreadDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
@@ -253,7 +252,12 @@ fn encode(bgra: &[u8], s: Scale) -> windows::core::Result<Vec<u8>> {
             bgra,
         )?;
         let scaler = f.CreateBitmapScaler()?;
-        scaler.Initialize(&bitmap, s.shot_w, s.shot_h, WICBitmapInterpolationModeHighQualityCubic)?;
+        scaler.Initialize(
+            &bitmap,
+            s.shot_w,
+            s.shot_h,
+            WICBitmapInterpolationModeHighQualityCubic,
+        )?;
         let conv = f.CreateFormatConverter()?;
         conv.Initialize(
             &scaler,
@@ -301,7 +305,10 @@ fn focused() -> Option<Field> {
             .and_then(|e| {
                 let pw = e.CurrentIsPassword()?.as_bool();
                 let name = e.CurrentName().map(|b| b.to_string()).unwrap_or_default();
-                Ok(Field { is_password: pw, name })
+                Ok(Field {
+                    is_password: pw,
+                    name,
+                })
             })
     };
     if let Ok(f) = uia {
@@ -403,20 +410,35 @@ impl Desktop for Win {
 
     fn combo(&self, c: &keys::Combo) -> Result<(), String> {
         // Downs, then ups in reverse order, in one SendInput: nothing stays held.
-        let mut v: Vec<INPUT> = c.mods.iter().map(|m| key(m.vk(), 0, vk_flags(m.vk()))).collect();
+        let mut v: Vec<INPUT> = c
+            .mods
+            .iter()
+            .map(|m| key(m.vk(), 0, vk_flags(m.vk())))
+            .collect();
         if let Some((vk, _)) = &c.key {
             v.push(key(*vk, 0, vk_flags(*vk)));
             v.push(key(*vk, 0, vk_flags(*vk) | KEYEVENTF_KEYUP));
         }
-        v.extend(c.mods.iter().rev().map(|m| key(m.vk(), 0, vk_flags(m.vk()) | KEYEVENTF_KEYUP)));
+        v.extend(
+            c.mods
+                .iter()
+                .rev()
+                .map(|m| key(m.vk(), 0, vk_flags(m.vk()) | KEYEVENTF_KEYUP)),
+        );
         send(&v)
     }
 
     fn type_char(&self, ch: char) -> Result<(), String> {
         let v: Vec<INPUT> = match ch {
             '\r' => return Ok(()),
-            '\n' => vec![key(0x0D, 0, KEYBD_EVENT_FLAGS(0)), key(0x0D, 0, KEYEVENTF_KEYUP)],
-            '\t' => vec![key(0x09, 0, KEYBD_EVENT_FLAGS(0)), key(0x09, 0, KEYEVENTF_KEYUP)],
+            '\n' => vec![
+                key(0x0D, 0, KEYBD_EVENT_FLAGS(0)),
+                key(0x0D, 0, KEYEVENTF_KEYUP),
+            ],
+            '\t' => vec![
+                key(0x09, 0, KEYBD_EVENT_FLAGS(0)),
+                key(0x09, 0, KEYEVENTF_KEYUP),
+            ],
             c => {
                 let mut buf = [0u16; 2];
                 c.encode_utf16(&mut buf)

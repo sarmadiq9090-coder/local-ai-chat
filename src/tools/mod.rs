@@ -766,7 +766,11 @@ pub async fn run_turn(
     let mut trace: Vec<Value> = Vec::new();
     let mut last_done: Option<ChatEvent> = None;
     let on_screen = screen::active(&ctx.conversation_id);
-    let max_rounds = if on_screen { screen::MAX_ROUNDS } else { MAX_ROUNDS };
+    let max_rounds = if on_screen {
+        screen::MAX_ROUNDS
+    } else {
+        MAX_ROUNDS
+    };
     let ext = memory::current().await;
     web::note_turn(&ctx.conversation_id, &req.messages);
     // Saved chats may hold a cut tool call from an older version (see below).

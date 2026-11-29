@@ -145,10 +145,25 @@ async fn recall(State(s): State<AppState>, Json(req): Json<RecallReq>) -> ApiRes
             .iter()
             .zip(vecs)
             .enumerate()
-            .map(|(i, (t, v))| IndexedChunk { doc_id: String::new(), i, kind: None, text: t.clone(), vec: v })
+            .map(|(i, (t, v))| IndexedChunk {
+                doc_id: String::new(),
+                i,
+                kind: None,
+                text: t.clone(),
+                vec: v,
+            })
             .collect();
-        let cands = hybrid(&chunks, &bm25, &|_| true, std::slice::from_ref(&qvec), std::slice::from_ref(&query));
-        select(cands, req.k.clamp(1, 8), MIN_SCORE).into_iter().map(|(i, _)| i).collect()
+        let cands = hybrid(
+            &chunks,
+            &bm25,
+            &|_| true,
+            std::slice::from_ref(&qvec),
+            std::slice::from_ref(&query),
+        );
+        select(cands, req.k.clamp(1, 8), MIN_SCORE)
+            .into_iter()
+            .map(|(i, _)| i)
+            .collect()
     } else {
         // Without vectors, a passage must hold most of the question's (idf-weighted) words.
         let lex = bm25.score(&crate::assistants::bm25::query_terms(&query));
@@ -157,10 +172,16 @@ async fn recall(State(s): State<AppState>, Json(req): Json<RecallReq>) -> ApiRes
             .iter()
             .copied()
             .enumerate()
-            .filter(|&(i, s)| s > 0.0 && lex.coverage.get(i).copied().unwrap_or(0.0) >= BM25_MIN_COVERAGE)
+            .filter(|&(i, s)| {
+                s > 0.0 && lex.coverage.get(i).copied().unwrap_or(0.0) >= BM25_MIN_COVERAGE
+            })
             .collect();
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-        ranked.into_iter().take(req.k.clamp(1, 8)).map(|x| x.0).collect()
+        ranked
+            .into_iter()
+            .take(req.k.clamp(1, 8))
+            .map(|x| x.0)
+            .collect()
     };
     let excerpts: Vec<Value> = top
         .into_iter()

@@ -111,8 +111,16 @@ fn zip_entry(zip: &[u8], wanted: &str) -> Result<Vec<u8>, String> {
         if i + 46 > zip.len() || u32_at(zip, i) != 0x0201_4b50 {
             return Err(bad());
         }
-        let (method, comp, local) = (u16_at(zip, i + 10), u32_at(zip, i + 20), u32_at(zip, i + 42));
-        let (n, e, c) = (u16_at(zip, i + 28), u16_at(zip, i + 30), u16_at(zip, i + 32));
+        let (method, comp, local) = (
+            u16_at(zip, i + 10),
+            u32_at(zip, i + 20),
+            u32_at(zip, i + 42),
+        );
+        let (n, e, c) = (
+            u16_at(zip, i + 28),
+            u16_at(zip, i + 30),
+            u16_at(zip, i + 32),
+        );
         let name = zip.get(i + 46..i + 46 + n).ok_or_else(bad)?;
         if name == wanted.as_bytes() {
             if local + 30 > zip.len() || u32_at(zip, local) != 0x0403_4b50 {

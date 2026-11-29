@@ -58,7 +58,15 @@ fn key_combos_parse() {
     assert_eq!(keys::parse("F24").unwrap().key.unwrap().0, 0x87);
     assert_eq!(keys::parse("win").unwrap().key, None);
     assert_eq!(keys::parse("alt+tab").unwrap().text(), "alt+tab");
-    for bad in ["", "ctrl+", "ctrl+ctrl+s", "a+b", "f25", "hyper+x", "ctrl++"] {
+    for bad in [
+        "",
+        "ctrl+",
+        "ctrl+ctrl+s",
+        "a+b",
+        "f25",
+        "hyper+x",
+        "ctrl++",
+    ] {
         assert!(keys::parse(bad).is_err(), "{bad}");
     }
     let risky = |s: &str| keys::parse(s).unwrap().risky();
@@ -89,7 +97,12 @@ fn grant_expires_by_count_and_time() {
 
 #[test]
 fn sensitive_fields_and_card_numbers() {
-    let f = |pw: bool, name: &str| sensitive_field(&Field { is_password: pw, name: name.into() });
+    let f = |pw: bool, name: &str| {
+        sensitive_field(&Field {
+            is_password: pw,
+            name: name.into(),
+        })
+    };
     assert!(f(true, ""));
     assert!(f(false, "Password"));
     assert!(f(false, "Enter PIN"));
@@ -132,7 +145,12 @@ fn old_screenshots_are_dropped() {
         m["n"] = json!(n);
         m
     };
-    let mut msgs = vec![json!({"role": "user", "content": "hi"}), shot(1), shot(2), shot(3)];
+    let mut msgs = vec![
+        json!({"role": "user", "content": "hi"}),
+        shot(1),
+        shot(2),
+        shot(3),
+    ];
     forget_old_images(&mut msgs, 1);
     assert!(msgs[1]["content"].is_string());
     assert!(msgs[2]["content"].is_string());
@@ -207,7 +225,10 @@ impl Desktop for Fake {
         Ok(())
     }
     fn click(&self, b: Button, double: bool) -> Result<(), String> {
-        self.log.lock().unwrap().push(format!("click {b:?} {double}"));
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("click {b:?} {double}"));
         Ok(())
     }
     fn wheel(&self, dx: i32, dy: i32) -> Result<(), String> {
@@ -221,7 +242,10 @@ impl Desktop for Fake {
     fn type_char(&self, c: char) -> Result<(), String> {
         self.log.lock().unwrap().push(format!("char {c}"));
         if c == '\t' && self.tab_to_password.load(Ordering::SeqCst) {
-            *self.field.lock().unwrap() = Some(Field { is_password: true, name: String::new() });
+            *self.field.lock().unwrap() = Some(Field {
+                is_password: true,
+                name: String::new(),
+            });
         }
         Ok(())
     }
@@ -254,7 +278,12 @@ impl Confirm for Cards {
             f.lemon_front.store(true, Ordering::SeqCst);
         }
         self.seen.lock().unwrap().push(card);
-        let a = self.answers.lock().unwrap().pop_front().unwrap_or(self.default);
+        let a = self
+            .answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(self.default);
         Box::pin(async move { Ok(a) })
     }
 }
@@ -300,16 +329,25 @@ async fn one_grant_card_then_actions_run_and_are_journaled() {
     let dir = temp_dir();
     let _g = begin(&c.conversation_id, true, fake.clone(), &dir);
     // No screenshot yet: no coordinates.
-    let e = call(&c, Tool::Click, json!({"x": 10, "y": 10})).await.err().unwrap();
+    let e = call(&c, Tool::Click, json!({"x": 10, "y": 10}))
+        .await
+        .err()
+        .unwrap();
     assert_eq!(e.code, "no_screenshot");
     let shot = call(&c, Tool::Screenshot, json!({})).await.unwrap();
     let v: Value = serde_json::from_str(&shot.content).unwrap();
     assert_eq!(v["image"]["width"], 1568);
     assert_eq!(v["screen"]["width"], 3840);
     assert!(c.tainted.load(Ordering::SeqCst));
-    call(&c, Tool::Click, json!({"x": 100, "y": 200, "double": true})).await.unwrap();
-    call(&c, Tool::TypeText, json!({"text": "hi\n"})).await.unwrap();
-    call(&c, Tool::PressKeys, json!({"keys": "ctrl+s"})).await.unwrap();
+    call(&c, Tool::Click, json!({"x": 100, "y": 200, "double": true}))
+        .await
+        .unwrap();
+    call(&c, Tool::TypeText, json!({"text": "hi\n"}))
+        .await
+        .unwrap();
+    call(&c, Tool::PressKeys, json!({"keys": "ctrl+s"}))
+        .await
+        .unwrap();
     call(&c, Tool::Scroll, json!({"dy": 3})).await.unwrap();
     // One card for the whole task.
     let seen = cards.seen.lock().unwrap().clone();
@@ -348,7 +386,10 @@ async fn refuses_lemon_window_passwords_and_cards() {
     // (also the user "moved" the mouse there, so reset Lemon's last position first)
     let task = task(&c.conversation_id).unwrap();
     task.st().last_cursor = Some((1500, 500));
-    let e = call(&c, Tool::Scroll, json!({"dy": 1})).await.err().unwrap();
+    let e = call(&c, Tool::Scroll, json!({"dy": 1}))
+        .await
+        .err()
+        .unwrap();
     assert_eq!(e.code, "lemon_window");
     // Keys and typing while Lemon is in front (its cards could be answered).
     fake.lemon_front.store(true, Ordering::SeqCst);
@@ -356,28 +397,68 @@ async fn refuses_lemon_window_passwords_and_cards() {
         (Tool::TypeText, json!({"text": "x"})),
         (Tool::PressKeys, json!({"keys": "enter"})),
     ] {
-        assert_eq!(call(&c, tool, args).await.err().unwrap().code, "lemon_window");
+        assert_eq!(
+            call(&c, tool, args).await.err().unwrap().code,
+            "lemon_window"
+        );
     }
     fake.lemon_front.store(false, Ordering::SeqCst);
     // Password field.
-    *fake.field.lock().unwrap() = Some(Field { is_password: true, name: String::new() });
-    let e = call(&c, Tool::TypeText, json!({"text": "secret"})).await.err().unwrap();
+    *fake.field.lock().unwrap() = Some(Field {
+        is_password: true,
+        name: String::new(),
+    });
+    let e = call(&c, Tool::TypeText, json!({"text": "secret"}))
+        .await
+        .err()
+        .unwrap();
     assert_eq!(e.code, "sensitive");
-    *fake.field.lock().unwrap() = Some(Field { is_password: false, name: "Verification code".into() });
-    assert_eq!(call(&c, Tool::TypeText, json!({"text": "123456"})).await.err().unwrap().code, "sensitive");
+    *fake.field.lock().unwrap() = Some(Field {
+        is_password: false,
+        name: "Verification code".into(),
+    });
+    assert_eq!(
+        call(&c, Tool::TypeText, json!({"text": "123456"}))
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "sensitive"
+    );
     // Tab moves the focus into a password box: typing stops right there.
     *fake.field.lock().unwrap() = None;
     fake.tab_to_password.store(true, Ordering::SeqCst);
-    let e = call(&c, Tool::TypeText, json!({"text": "user\tsecret"})).await.err().unwrap();
+    let e = call(&c, Tool::TypeText, json!({"text": "user\tsecret"}))
+        .await
+        .err()
+        .unwrap();
     assert_eq!(e.code, "sensitive");
-    let typed: String = fake.log().iter().filter_map(|l| l.strip_prefix("char ")).collect();
+    let typed: String = fake
+        .log()
+        .iter()
+        .filter_map(|l| l.strip_prefix("char "))
+        .collect();
     assert_eq!(typed, "user\t");
     fake.log.lock().unwrap().clear();
     *fake.field.lock().unwrap() = None;
-    let e = call(&c, Tool::TypeText, json!({"text": "4111 1111 1111 1111"})).await.err().unwrap();
+    let e = call(&c, Tool::TypeText, json!({"text": "4111 1111 1111 1111"}))
+        .await
+        .err()
+        .unwrap();
     assert_eq!(e.code, "sensitive");
-    assert_eq!(call(&c, Tool::PressKeys, json!({"keys": "ctrl+alt+delete"})).await.err().unwrap().code, "forbidden_keys");
-    assert!(fake.log().iter().all(|l| !l.starts_with("click") && !l.starts_with("char") && !l.starts_with("keys")));
+    assert_eq!(
+        call(&c, Tool::PressKeys, json!({"keys": "ctrl+alt+delete"}))
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "forbidden_keys"
+    );
+    assert!(
+        fake.log()
+            .iter()
+            .all(|l| !l.starts_with("click") && !l.starts_with("char") && !l.starts_with("keys"))
+    );
 }
 
 #[tokio::test]
@@ -388,19 +469,35 @@ async fn risky_keys_get_their_own_card() {
     *cards.user.lock().unwrap() = Some(fake.clone());
     let c = ctx(cards.clone());
     let _g = begin(&c.conversation_id, true, fake.clone(), &temp_dir());
-    let e = call(&c, Tool::PressKeys, json!({"keys": "win+r"})).await.err().unwrap();
+    let e = call(&c, Tool::PressKeys, json!({"keys": "win+r"}))
+        .await
+        .err()
+        .unwrap();
     assert_eq!(e.code, "declined");
     // Approved: sent although the user's answer moved the mouse and Lemon is in front.
-    call(&c, Tool::PressKeys, json!({"keys": "win+r"})).await.unwrap();
+    call(&c, Tool::PressKeys, json!({"keys": "win+r"}))
+        .await
+        .unwrap();
     let seen = cards.seen.lock().unwrap().clone();
     assert_eq!(seen.iter().filter(|c| c["name"] == "press_keys").count(), 2);
-    assert_eq!(seen.iter().filter(|c| c["name"] == "screen_control").count(), 1);
+    assert_eq!(
+        seen.iter()
+            .filter(|c| c["name"] == "screen_control")
+            .count(),
+        1
+    );
     assert_eq!(fake.log(), ["keys win+r"]);
     // alt+f4 with Lemon in front would close Lemon: refused even after its card.
-    let e = call(&c, Tool::PressKeys, json!({"keys": "alt+f4"})).await.err().unwrap();
+    let e = call(&c, Tool::PressKeys, json!({"keys": "alt+f4"}))
+        .await
+        .err()
+        .unwrap();
     assert_eq!(e.code, "lemon_window");
     // Ordinary keys stay refused while Lemon is in front.
-    let e = call(&c, Tool::PressKeys, json!({"keys": "enter"})).await.err().unwrap();
+    let e = call(&c, Tool::PressKeys, json!({"keys": "enter"}))
+        .await
+        .err()
+        .unwrap();
     assert_eq!(e.code, "lemon_window");
     assert_eq!(fake.log(), ["keys win+r"]);
 }
@@ -411,8 +508,22 @@ async fn declined_grant_stops_the_turn_and_grant_runs_out() {
     let cards = cards(false);
     let c = ctx(cards.clone());
     let _g = begin(&c.conversation_id, true, fake.clone(), &temp_dir());
-    assert_eq!(call(&c, Tool::Screenshot, json!({})).await.err().unwrap().code, "declined");
-    assert_eq!(call(&c, Tool::Screenshot, json!({})).await.err().unwrap().code, "declined");
+    assert_eq!(
+        call(&c, Tool::Screenshot, json!({}))
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "declined"
+    );
+    assert_eq!(
+        call(&c, Tool::Screenshot, json!({}))
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "declined"
+    );
     assert_eq!(cards.seen.lock().unwrap().len(), 1, "asked once");
 
     // A grant used up asks again.
@@ -420,11 +531,19 @@ async fn declined_grant_stops_the_turn_and_grant_runs_out() {
     let c = ctx(cards.clone());
     let _g = begin(&c.conversation_id, true, fake.clone(), &temp_dir());
     for _ in 0..MAX_ACTIONS {
-        call(&c, Tool::PressKeys, json!({"keys": "a"})).await.unwrap();
+        call(&c, Tool::PressKeys, json!({"keys": "a"}))
+            .await
+            .unwrap();
     }
     assert_eq!(cards.seen.lock().unwrap().len(), 1);
-    call(&c, Tool::PressKeys, json!({"keys": "a"})).await.unwrap();
-    assert_eq!(cards.seen.lock().unwrap().len(), 2, "a new card after {MAX_ACTIONS} actions");
+    call(&c, Tool::PressKeys, json!({"keys": "a"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        cards.seen.lock().unwrap().len(),
+        2,
+        "a new card after {MAX_ACTIONS} actions"
+    );
 }
 
 #[tokio::test]
@@ -432,28 +551,67 @@ async fn needs_vision_takeover_and_stop() {
     let fake = Fake::new();
     let c = ctx(cards(true));
     let g = begin(&c.conversation_id, false, fake.clone(), &temp_dir());
-    assert_eq!(call(&c, Tool::Screenshot, json!({})).await.err().unwrap().code, "needs_vision");
+    assert_eq!(
+        call(&c, Tool::Screenshot, json!({}))
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "needs_vision"
+    );
     drop(g);
     assert!(!active(&c.conversation_id));
-    assert_eq!(call(&c, Tool::Screenshot, json!({})).await.err().unwrap().code, "unknown_tool");
+    assert_eq!(
+        call(&c, Tool::Screenshot, json!({}))
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "unknown_tool"
+    );
 
     // The user moves the mouse: stop.
     let c = ctx(cards(true));
     let _g = begin(&c.conversation_id, true, fake.clone(), &temp_dir());
-    call(&c, Tool::PressKeys, json!({"keys": "a"})).await.unwrap();
+    call(&c, Tool::PressKeys, json!({"keys": "a"}))
+        .await
+        .unwrap();
     *fake.cursor.lock().unwrap() = (300, 300);
-    assert_eq!(call(&c, Tool::PressKeys, json!({"keys": "a"})).await.err().unwrap().code, "user_takeover");
+    assert_eq!(
+        call(&c, Tool::PressKeys, json!({"keys": "a"}))
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "user_takeover"
+    );
     assert!(stopped(&c.conversation_id));
-    assert_eq!(call(&c, Tool::PressKeys, json!({"keys": "a"})).await.err().unwrap().code, "stopped");
+    assert_eq!(
+        call(&c, Tool::PressKeys, json!({"keys": "a"}))
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "stopped"
+    );
 
     // The stop button.
     let c = ctx(cards(true));
     let _g = begin(&c.conversation_id, true, fake.clone(), &temp_dir());
     *fake.cursor.lock().unwrap() = (0, 0);
-    call(&c, Tool::PressKeys, json!({"keys": "a"})).await.unwrap();
+    call(&c, Tool::PressKeys, json!({"keys": "a"}))
+        .await
+        .unwrap();
     // (stop_all would also stop the other tests' tasks running in parallel)
     task(&c.conversation_id).unwrap().stop();
-    assert_eq!(call(&c, Tool::TypeText, json!({"text": "x"})).await.err().unwrap().code, "stopped");
+    assert_eq!(
+        call(&c, Tool::TypeText, json!({"text": "x"}))
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "stopped"
+    );
     assert_eq!(fake.overlay.lock().unwrap().last(), Some(&false));
 }
 
@@ -477,7 +635,12 @@ impl Engine for Script {
     fn chat_stream(&self, req: ChatRequest) -> BoxFut<'_, ChatStream> {
         self.seen.lock().unwrap().push(req);
         let evs = self.rounds.lock().unwrap().pop_front().unwrap_or_else(|| {
-            vec![ChatEvent::Content { text: "done".into() }, done()]
+            vec![
+                ChatEvent::Content {
+                    text: "done".into(),
+                },
+                done(),
+            ]
         });
         Box::pin(async move { Ok(stream::iter(evs.into_iter().map(Ok)).boxed()) })
     }
@@ -493,7 +656,11 @@ impl Engine for Script {
 }
 
 fn done() -> ChatEvent {
-    ChatEvent::Done { finish_reason: None, usage: None, timings: None }
+    ChatEvent::Done {
+        finish_reason: None,
+        usage: None,
+        timings: None,
+    }
 }
 
 fn tool_call(id: &str, name: &str, args: &str) -> Vec<ChatEvent> {
@@ -534,8 +701,15 @@ async fn screenshot_goes_to_the_model_as_a_user_image_message() {
     let seen = engine.seen.lock().unwrap();
     assert_eq!(seen.len(), 3);
     // The screen tools are offered.
-    let names: Vec<String> = seen[0].tools.as_ref().unwrap().as_array().unwrap().iter()
-        .map(|d| d["function"]["name"].as_str().unwrap().to_string()).collect();
+    let names: Vec<String> = seen[0]
+        .tools
+        .as_ref()
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["function"]["name"].as_str().unwrap().to_string())
+        .collect();
     assert!(names.iter().any(|n| n == "screenshot") && names.iter().any(|n| n == "press_keys"));
     // Round 2: assistant, tool, then the image as a user message.
     let m = &seen[1].messages;
@@ -543,12 +717,25 @@ async fn screenshot_goes_to_the_model_as_a_user_image_message() {
     assert_eq!(m[n - 2]["role"], "tool");
     assert_eq!(m[n - 1]["role"], "user");
     assert_eq!(m[n - 1]["content"][1]["type"], "image_url");
-    assert!(m[n - 1]["content"][1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
+    assert!(
+        m[n - 1]["content"][1]["image_url"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/jpeg;base64,")
+    );
     // The user's request is repeated (it survives when old turns are dropped to fit).
-    assert!(m[n - 1]["content"][0]["text"].as_str().unwrap().contains("«open notepad»"));
+    assert!(
+        m[n - 1]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("«open notepad»")
+    );
     // Round 3: only the newest screenshot keeps its image.
     let m = &seen[2].messages;
-    let images = m.iter().filter(|x| x["content"][1]["type"] == "image_url").count();
+    let images = m
+        .iter()
+        .filter(|x| x["content"][1]["type"] == "image_url")
+        .count();
     assert_eq!(images, 1);
     assert_eq!(m.last().unwrap()["content"][1]["type"], "image_url");
     // The saved trace holds no image.
@@ -559,11 +746,19 @@ async fn screenshot_goes_to_the_model_as_a_user_image_message() {
 async fn screen_tools_are_unknown_without_the_switch() {
     let c = ctx(cards(true));
     let engine = Arc::new(Script {
-        rounds: Mutex::new(VecDeque::from([tool_call("a", "click", r#"{"x":1,"y":1}"#)])),
+        rounds: Mutex::new(VecDeque::from([tool_call(
+            "a",
+            "click",
+            r#"{"x":1,"y":1}"#,
+        )])),
         seen: Mutex::new(Vec::new()),
     });
     let (tx, mut rx) = mpsc::channel(256);
-    let req = ChatRequest { model: "m".into(), messages: vec![json!({"role":"user","content":"x"})], ..Default::default() };
+    let req = ChatRequest {
+        model: "m".into(),
+        messages: vec![json!({"role":"user","content":"x"})],
+        ..Default::default()
+    };
     run_turn(engine.clone(), req, &c, &tx).await.unwrap();
     drop(tx);
     let mut codes = Vec::new();
@@ -573,7 +768,11 @@ async fn screen_tools_are_unknown_without_the_switch() {
         }
     }
     assert_eq!(codes, [json!("unknown_tool")]);
-    let names = engine.seen.lock().unwrap()[0].tools.as_ref().unwrap().to_string();
+    let names = engine.seen.lock().unwrap()[0]
+        .tools
+        .as_ref()
+        .unwrap()
+        .to_string();
     assert!(!names.contains("screenshot"));
 }
 
@@ -586,7 +785,14 @@ async fn screen_tools_are_unknown_without_the_switch() {
 fn real_screenshot_to_temp_file() {
     let shot = super::win::Win.capture(MAX_SIDE).expect("capture");
     let s = shot.scale;
-    println!("screen {}x{} → shot {}x{}, {} bytes", s.screen_w, s.screen_h, s.shot_w, s.shot_h, shot.jpeg.len());
+    println!(
+        "screen {}x{} → shot {}x{}, {} bytes",
+        s.screen_w,
+        s.screen_h,
+        s.shot_w,
+        s.shot_h,
+        shot.jpeg.len()
+    );
     assert!(s.shot_w.max(s.shot_h) <= MAX_SIDE);
     assert_eq!(&shot.jpeg[..2], &[0xFF, 0xD8], "JPEG start");
     assert_eq!(&shot.jpeg[shot.jpeg.len() - 2..], &[0xFF, 0xD9], "JPEG end");

@@ -271,9 +271,9 @@ pub fn decode_entities(s: &str) -> String {
                 "hellip" => Some('…'),
                 "mdash" => Some('—'),
                 "ndash" => Some('–'),
-                n if n.starts_with("#x") || n.starts_with("#X") => {
-                    u32::from_str_radix(&n[2..], 16).ok().and_then(char::from_u32)
-                }
+                n if n.starts_with("#x") || n.starts_with("#X") => u32::from_str_radix(&n[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32),
                 n if n.starts_with('#') => n[1..].parse().ok().and_then(char::from_u32),
                 _ => None,
             };
@@ -302,8 +302,29 @@ pub fn html_to_text(html: &str) -> (String, String) {
         "iframe", "select", "button",
     ];
     const BLOCK: &[&str] = &[
-        "p", "div", "br", "li", "ul", "ol", "tr", "table", "section", "article", "h1", "h2",
-        "h3", "h4", "h5", "h6", "pre", "blockquote", "header", "main", "dd", "dt", "hr",
+        "p",
+        "div",
+        "br",
+        "li",
+        "ul",
+        "ol",
+        "tr",
+        "table",
+        "section",
+        "article",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "pre",
+        "blockquote",
+        "header",
+        "main",
+        "dd",
+        "dt",
+        "hr",
     ];
     let lower = html.to_ascii_lowercase();
     let title = lower
@@ -453,9 +474,11 @@ pub(crate) fn unix_now() -> u64 {
 
 /// A cached body younger than 24 h.
 pub fn cache_get(data_dir: &Path, key: &str) -> Option<String> {
-    let v: Value = serde_json::from_slice(&std::fs::read(cache_dir(data_dir).join(key)).ok()?).ok()?;
+    let v: Value =
+        serde_json::from_slice(&std::fs::read(cache_dir(data_dir).join(key)).ok()?).ok()?;
     let t = v.get("t")?.as_u64()?;
-    (unix_now().saturating_sub(t) < CACHE_TTL_SECS).then(|| v.get("body")?.as_str().map(String::from))?
+    (unix_now().saturating_sub(t) < CACHE_TTL_SECS)
+        .then(|| v.get("body")?.as_str().map(String::from))?
 }
 
 /// Stores `body`; drops expired files and keeps at most [`CACHE_MAX_FILES`].
@@ -466,7 +489,9 @@ pub fn cache_put(data_dir: &Path, key: &str, body: &str) {
     }
     let _ = crate::config::write_atomic(
         &dir.join(key),
-        json!({ "t": unix_now(), "body": body }).to_string().as_bytes(),
+        json!({ "t": unix_now(), "body": body })
+            .to_string()
+            .as_bytes(),
     );
     let Ok(rd) = std::fs::read_dir(&dir) else {
         return;
@@ -526,10 +551,17 @@ pub fn net_err(e: reqwest::Error) -> ToolError {
 }
 
 /// GET from an allowlisted API host ([`sources::API_HOSTS`]), cached 24 h.
-pub async fn api_get(data_dir: &Path, url: &Url, accept: Option<&str>) -> Result<String, ToolError> {
+pub async fn api_get(
+    data_dir: &Path,
+    url: &Url,
+    accept: Option<&str>,
+) -> Result<String, ToolError> {
     let host = url.host_str().unwrap_or("");
     if url.scheme() != "https" || !sources::API_HOSTS.contains(&host) {
-        return Err(ToolError::new("not_allowed", format!("{host} is not a search source")));
+        return Err(ToolError::new(
+            "not_allowed",
+            format!("{host} is not a search source"),
+        ));
     }
     let key = cache_key(url.as_str(), accept);
     if let Some(body) = cache_get(data_dir, &key) {
@@ -550,7 +582,11 @@ pub async fn api_get(data_dir: &Path, url: &Url, accept: Option<&str>) -> Result
     let status = resp.status();
     if status.as_u16() == 429 || status.as_u16() == 403 {
         let h = resp.headers();
-        let num = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+        let num = |k: &str| {
+            h.get(k)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+        };
         let secs = num("retry-after")
             .or_else(|| num("x-ratelimit-reset").map(|t| t.saturating_sub(unix_now())))
             .unwrap_or(60);
@@ -567,7 +603,10 @@ pub async fn api_get(data_dir: &Path, url: &Url, accept: Option<&str>) -> Result
         return Err(ToolError::new("not_found", "the source has no such page"));
     }
     if !status.is_success() {
-        return Err(ToolError::new("web_error", format!("{host} answered {status}")));
+        return Err(ToolError::new(
+            "web_error",
+            format!("{host} answered {status}"),
+        ));
     }
     let body = read_body(resp).await?;
     cache_put(data_dir, &key, &body);
@@ -621,8 +660,19 @@ fn hits_text(hits: &[Hit]) -> String {
     hits.iter()
         .enumerate()
         .map(|(i, h)| {
-            let meta = if h.meta.is_empty() { String::new() } else { format!(" ({})", h.meta) };
-            format!("{}. [{}] {}{meta}\n{}\n{}", i + 1, h.source, h.title, h.url, h.text)
+            let meta = if h.meta.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", h.meta)
+            };
+            format!(
+                "{}. [{}] {}{meta}\n{}\n{}",
+                i + 1,
+                h.source,
+                h.title,
+                h.url,
+                h.text
+            )
         })
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -637,7 +687,12 @@ fn hits_ui(hits: &[Hit]) -> Value {
 }
 
 pub fn query_of(args: &Value, key: &str, key_en: &str) -> Query {
-    let text = args.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let text = args
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let lang = args
         .get("lang")
         .and_then(Value::as_str)
@@ -685,9 +740,15 @@ pub async fn run_with(t: Tool, ctx: &Ctx, c: &WebCfg, args: &Value) -> Result<Do
             let source = args.get("source").and_then(Value::as_str).unwrap_or("auto");
             let picked = pick_sources(source, &q.text, &c.sources_off);
             if picked.is_empty() {
-                return Err(ToolError::new("source_off", "the user switched this source off"));
+                return Err(ToolError::new(
+                    "source_off",
+                    "the user switched this source off",
+                ));
             }
-            let reqs: Vec<Req> = picked.iter().flat_map(|s| sources::requests(*s, &q)).collect();
+            let reqs: Vec<Req> = picked
+                .iter()
+                .flat_map(|s| sources::requests(*s, &q))
+                .collect();
             if card_needed {
                 let card = outbound_card(t, &q.text, q.text_en.as_deref(), &picked, &reqs);
                 ask_user(ctx, card, "the user did not allow sending this search").await?;
@@ -699,7 +760,11 @@ pub async fn run_with(t: Tool, ctx: &Ctx, c: &WebCfg, args: &Value) -> Result<Do
             }
             allow_links(&ctx.conversation_id, hits.iter().map(|h| h.url.as_str()));
             mark_tainted(ctx);
-            let body = if hits.is_empty() { "No results.".to_string() } else { hits_text(&hits) };
+            let body = if hits.is_empty() {
+                "No results.".to_string()
+            } else {
+                hits_text(&hits)
+            };
             Ok(Done {
                 content: format!(
                     "Cite the URL of each result you use.\n{}",
@@ -713,7 +778,12 @@ pub async fn run_with(t: Tool, ctx: &Ctx, c: &WebCfg, args: &Value) -> Result<Do
             })
         }
         Tool::FetchUrl => {
-            let raw = args.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let raw = args
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
             if !link_allowed(&ctx.conversation_id, &raw) {
                 return Err(ToolError::new(
                     "not_allowed",
@@ -746,7 +816,13 @@ pub async fn run_with(t: Tool, ctx: &Ctx, c: &WebCfg, args: &Value) -> Result<Do
 }
 
 /// The card of an outbound search: the exact texts and every host.
-pub fn outbound_card(t: Tool, query: &str, query_en: Option<&str>, picked: &[Source], reqs: &[Req]) -> Value {
+pub fn outbound_card(
+    t: Tool,
+    query: &str,
+    query_en: Option<&str>,
+    picked: &[Source],
+    reqs: &[Req],
+) -> Value {
     let mut hosts: Vec<&str> = reqs.iter().filter_map(|r| r.url.host_str()).collect();
     hosts.dedup();
     json!({
@@ -757,7 +833,6 @@ pub fn outbound_card(t: Tool, query: &str, query_en: Option<&str>, picked: &[Sou
         "hosts": hosts,
     })
 }
-
 
 #[cfg(test)]
 mod tests;

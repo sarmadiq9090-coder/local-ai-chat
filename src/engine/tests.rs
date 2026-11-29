@@ -309,7 +309,11 @@ fn tool_template_errors_are_recognised() {
     }
     let args = "500: Failed to parse tool call arguments as JSON";
     assert!(is_tool_args_error(args) && !is_tool_template_error(args));
-    for e in ["context size exceeded", "400 Bad Request: something else", "template not found"] {
+    for e in [
+        "context size exceeded",
+        "400 Bad Request: something else",
+        "template not found",
+    ] {
         assert!(!is_tool_template_error(e), "{e}");
     }
 }

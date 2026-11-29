@@ -133,11 +133,45 @@ pub fn status(paths: &Paths) -> Status {
 /// The model's letters and their ids (`vocab.json` of facebook/mms-tts-ara). Id 0
 /// (alef) is also the blank put between letters.
 const VOCAB: &[(char, i64)] = &[
-    (' ', 25), ('_', 37), ('ء', 26), ('آ', 27), ('أ', 20), ('ؤ', 35), ('إ', 4), ('ئ', 38),
-    ('ا', 0), ('ب', 28), ('ة', 7), ('ت', 12), ('ث', 19), ('ج', 13), ('ح', 23), ('خ', 11),
-    ('د', 16), ('ذ', 6), ('ر', 9), ('ز', 34), ('س', 8), ('ش', 32), ('ص', 18), ('ض', 22),
-    ('ط', 10), ('ظ', 14), ('ع', 3), ('غ', 5), ('ف', 36), ('ق', 33), ('ك', 2), ('ل', 31),
-    ('م', 30), ('ن', 1), ('ه', 24), ('و', 29), ('ى', 21), ('ي', 15), ('–', 17),
+    (' ', 25),
+    ('_', 37),
+    ('ء', 26),
+    ('آ', 27),
+    ('أ', 20),
+    ('ؤ', 35),
+    ('إ', 4),
+    ('ئ', 38),
+    ('ا', 0),
+    ('ب', 28),
+    ('ة', 7),
+    ('ت', 12),
+    ('ث', 19),
+    ('ج', 13),
+    ('ح', 23),
+    ('خ', 11),
+    ('د', 16),
+    ('ذ', 6),
+    ('ر', 9),
+    ('ز', 34),
+    ('س', 8),
+    ('ش', 32),
+    ('ص', 18),
+    ('ض', 22),
+    ('ط', 10),
+    ('ظ', 14),
+    ('ع', 3),
+    ('غ', 5),
+    ('ف', 36),
+    ('ق', 33),
+    ('ك', 2),
+    ('ل', 31),
+    ('م', 30),
+    ('ن', 1),
+    ('ه', 24),
+    ('و', 29),
+    ('ى', 21),
+    ('ي', 15),
+    ('–', 17),
 ];
 
 fn letter_id(c: char) -> Option<i64> {
@@ -167,8 +201,13 @@ pub fn normalize(text: &str) -> String {
                 num.push(char::from_digit(d, 10).unwrap_or('0'));
                 chars.next();
             }
-            let words = tafqit::tafqit(&num, "none", &tafqit::Opts::default())
-                .unwrap_or_else(|_| num.chars().filter_map(|d| digit_word(d)).collect::<Vec<_>>().join(" "));
+            let words =
+                tafqit::tafqit(&num, "none", &tafqit::Opts::default()).unwrap_or_else(|_| {
+                    num.chars()
+                        .filter_map(|d| digit_word(d))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                });
             out.push(' ');
             out.push_str(&words);
             out.push(' ');
@@ -185,13 +224,28 @@ pub fn normalize(text: &str) -> String {
         if matches!(c, '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}') {
             continue;
         }
-        out.push(if letter_id(c).is_some() && c != '_' && c != '–' { c } else { ' ' });
+        out.push(if letter_id(c).is_some() && c != '_' && c != '–' {
+            c
+        } else {
+            ' '
+        });
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn digit_word(d: char) -> Option<&'static str> {
-    const W: [&str; 10] = ["صفر", "واحد", "اثنان", "ثلاثة", "أربعة", "خمسة", "ستة", "سبعة", "ثمانية", "تسعة"];
+    const W: [&str; 10] = [
+        "صفر",
+        "واحد",
+        "اثنان",
+        "ثلاثة",
+        "أربعة",
+        "خمسة",
+        "ستة",
+        "سبعة",
+        "ثمانية",
+        "تسعة",
+    ];
     d.to_digit(10).map(|i| W[i as usize])
 }
 
@@ -222,7 +276,10 @@ pub fn pieces(text: &str) -> Vec<String> {
     };
     for c in text.chars() {
         cur.push(c);
-        if matches!(c, '.' | '!' | '?' | '؟' | '،' | '؛' | ':' | '\n' | ',' | ';') {
+        if matches!(
+            c,
+            '.' | '!' | '?' | '؟' | '،' | '؛' | ':' | '\n' | ',' | ';'
+        ) {
             flush(&mut cur, &mut out);
         } else if cur.chars().count() >= PIECE_CHARS && c.is_whitespace() {
             flush(&mut cur, &mut out);
@@ -401,7 +458,13 @@ mod tests {
         assert_eq!(normalize("مرحبًا، كيف حالك؟"), "مرحبا كيف حالك");
         assert_eq!(normalize("**Python** و`code`"), "و");
         assert_eq!(normalize("لديك 3 خيارات"), "لديك ثلاثة خيارات");
-        assert_eq!(normalize("عام ٢٠٢٦"), format!("عام {}", normalize(&tafqit::tafqit("2026", "none", &tafqit::Opts::default()).unwrap())));
+        assert_eq!(
+            normalize("عام ٢٠٢٦"),
+            format!(
+                "عام {}",
+                normalize(&tafqit::tafqit("2026", "none", &tafqit::Opts::default()).unwrap())
+            )
+        );
         assert_eq!(normalize("کتاب ی"), "كتاب ي");
         assert_eq!(normalize("hello"), "");
     }
@@ -420,7 +483,11 @@ mod tests {
     fn text_splits() {
         assert_eq!(pieces("أهلا. كيف حالك؟ بخير"), ["أهلا.", "كيف حالك؟", "بخير"]);
         let long = "كلمة ".repeat(200);
-        assert!(pieces(&long).iter().all(|p| p.chars().count() <= PIECE_CHARS + 5));
+        assert!(
+            pieces(&long)
+                .iter()
+                .all(|p| p.chars().count() <= PIECE_CHARS + 5)
+        );
         assert!(pieces("  ").is_empty());
     }
 
@@ -428,7 +495,12 @@ mod tests {
     fn wav_header() {
         let w = wav(&[0.0, 1.0, -1.0], RATE);
         assert_eq!(w.len(), 44 + 6);
-        assert_eq!(super::super::check_wav(&wav(&vec![0.0; 16_000], RATE)).unwrap().seconds_x10, 10);
+        assert_eq!(
+            super::super::check_wav(&wav(&vec![0.0; 16_000], RATE))
+                .unwrap()
+                .seconds_x10,
+            10
+        );
     }
 
     /// `engine/TTS_PIN.toml` names this ONNX Runtime and ships only the DLL.
@@ -441,7 +513,10 @@ mod tests {
         for a in arches {
             let url = a.lines().find_map(|l| l.strip_prefix("url = \"")).unwrap();
             assert!(url.starts_with("https://github.com/k2-fsa/sherpa-onnx/releases/download/"));
-            let sha = a.lines().find_map(|l| l.strip_prefix("sha256 = \"")).unwrap();
+            let sha = a
+                .lines()
+                .find_map(|l| l.strip_prefix("sha256 = \""))
+                .unwrap();
             assert_eq!(sha.trim_end_matches('"').len(), 64);
             assert!(a.contains(&format!("ship = [\"{ORT_DLL}\"]")));
         }

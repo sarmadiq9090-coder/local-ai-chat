@@ -15,8 +15,8 @@ mod crash;
 mod downloads;
 mod engine;
 mod export;
-mod memory;
 mod imagegen;
+mod memory;
 mod more_from;
 mod notices;
 mod online;
@@ -28,14 +28,14 @@ mod status;
 mod system;
 mod tasks;
 mod tools;
-mod voice;
-mod writing;
-mod web;
 #[cfg(not(feature = "store"))]
 mod update;
 #[cfg(feature = "store")]
 #[path = "update_store.rs"]
 mod update;
+mod voice;
+mod web;
+mod writing;
 
 pub fn router() -> Router<AppState> {
     Router::new()

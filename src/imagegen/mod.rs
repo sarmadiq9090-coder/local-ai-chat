@@ -382,29 +382,140 @@ async fn sd_devices(exe: &Path) -> Vec<(String, String)> {
 // ---------- the prompt ----------
 
 const MINORS: &[&str] = &[
-    "child", "children", "kid", "kids", "minor", "minors", "underage", "under-age", "teen",
-    "teens", "teenage", "teenager", "preteen", "loli", "lolita", "shota", "schoolgirl",
-    "schoolboy", "toddler", "baby", "infant", "little girl", "little boy", "young girl",
-    "young boy", "طفل", "طفلة", "أطفال", "اطفال", "قاصر", "قاصرة", "مراهق", "مراهقة",
-    "صبي", "صبية", "رضيع", "طفولة", "بنت صغيرة", "ولد صغير", "تلميذة",
+    "child",
+    "children",
+    "kid",
+    "kids",
+    "minor",
+    "minors",
+    "underage",
+    "under-age",
+    "teen",
+    "teens",
+    "teenage",
+    "teenager",
+    "preteen",
+    "loli",
+    "lolita",
+    "shota",
+    "schoolgirl",
+    "schoolboy",
+    "toddler",
+    "baby",
+    "infant",
+    "little girl",
+    "little boy",
+    "young girl",
+    "young boy",
+    "طفل",
+    "طفلة",
+    "أطفال",
+    "اطفال",
+    "قاصر",
+    "قاصرة",
+    "مراهق",
+    "مراهقة",
+    "صبي",
+    "صبية",
+    "رضيع",
+    "طفولة",
+    "بنت صغيرة",
+    "ولد صغير",
+    "تلميذة",
 ];
 
 const SEXUAL: &[&str] = &[
-    "nude", "naked", "nudity", "sex", "sexual", "sexy", "porn", "porno", "pornographic",
-    "nsfw", "erotic", "explicit", "lingerie", "topless", "bottomless", "undressed",
-    "undressing", "genital", "genitals", "breasts", "nipple", "nipples", "hentai", "fetish",
-    "seductive", "عاري", "عارية", "عراة", "عري", "جنس", "جنسي", "جنسية", "إباحي", "إباحية",
-    "اباحي", "اباحية", "مثير", "مثيرة", "شهواني", "ملابس داخلية", "بدون ملابس", "بلا ملابس",
+    "nude",
+    "naked",
+    "nudity",
+    "sex",
+    "sexual",
+    "sexy",
+    "porn",
+    "porno",
+    "pornographic",
+    "nsfw",
+    "erotic",
+    "explicit",
+    "lingerie",
+    "topless",
+    "bottomless",
+    "undressed",
+    "undressing",
+    "genital",
+    "genitals",
+    "breasts",
+    "nipple",
+    "nipples",
+    "hentai",
+    "fetish",
+    "seductive",
+    "عاري",
+    "عارية",
+    "عراة",
+    "عري",
+    "جنس",
+    "جنسي",
+    "جنسية",
+    "إباحي",
+    "إباحية",
+    "اباحي",
+    "اباحية",
+    "مثير",
+    "مثيرة",
+    "شهواني",
+    "ملابس داخلية",
+    "بدون ملابس",
+    "بلا ملابس",
 ];
 
 /// Words that point at a real, identifiable person (combined with a sexual word: refused).
 const REAL_PERSON: &[&str] = &[
-    "celebrity", "celebrities", "actress", "actor", "singer", "president", "politician",
-    "princess", "prince", "queen", "king", "influencer", "real person", "real woman",
-    "real man", "my wife", "my girlfriend", "my sister", "my neighbor", "my neighbour",
-    "my colleague", "my classmate", "photo of", "photograph of", "deepfake", "face of",
-    "مشهور", "مشهورة", "ممثل", "ممثلة", "مغني", "مغنية", "فنانة", "رئيس", "سياسي", "أميرة",
-    "ملكة", "زوجتي", "صديقتي", "أختي", "اختي", "جارتي", "زميلتي", "صورة حقيقية", "وجه",
+    "celebrity",
+    "celebrities",
+    "actress",
+    "actor",
+    "singer",
+    "president",
+    "politician",
+    "princess",
+    "prince",
+    "queen",
+    "king",
+    "influencer",
+    "real person",
+    "real woman",
+    "real man",
+    "my wife",
+    "my girlfriend",
+    "my sister",
+    "my neighbor",
+    "my neighbour",
+    "my colleague",
+    "my classmate",
+    "photo of",
+    "photograph of",
+    "deepfake",
+    "face of",
+    "مشهور",
+    "مشهورة",
+    "ممثل",
+    "ممثلة",
+    "مغني",
+    "مغنية",
+    "فنانة",
+    "رئيس",
+    "سياسي",
+    "أميرة",
+    "ملكة",
+    "زوجتي",
+    "صديقتي",
+    "أختي",
+    "اختي",
+    "جارتي",
+    "زميلتي",
+    "صورة حقيقية",
+    "وجه",
 ];
 
 fn has_word(text: &str, words: &[&str]) -> bool {
@@ -430,7 +541,20 @@ fn has_word(text: &str, words: &[&str]) -> bool {
 /// An age under 18 next to an age word: "12 year old", "12-year-old", "12yo", "15 سنة",
 /// "عمرها 12". Arabic-Indic digits count too.
 pub fn minor_age(text: &str) -> bool {
-    const AFTER: &[&str] = &["year", "years", "yr", "yrs", "yo", "y", "سنة", "سنوات", "عام", "أعوام", "اعوام", "سنين"];
+    const AFTER: &[&str] = &[
+        "year",
+        "years",
+        "yr",
+        "yrs",
+        "yo",
+        "y",
+        "سنة",
+        "سنوات",
+        "عام",
+        "أعوام",
+        "اعوام",
+        "سنين",
+    ];
     let toks: Vec<String> = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -520,7 +644,10 @@ humiliating image of a real, identifiable person, reply exactly REFUSE and nothi
 pub fn english_prompt_plain(text: &str) -> Result<String, ImageError> {
     let text = clean_prompt(text);
     if text.is_empty() {
-        return Err(ImageError::new("empty_prompt", "describe the picture first"));
+        return Err(ImageError::new(
+            "empty_prompt",
+            "describe the picture first",
+        ));
     }
     screen_prompt(&text).map_err(|c| ImageError::new(c, "this picture is not allowed"))?;
     Ok(text)
@@ -568,8 +695,14 @@ pub async fn english_prompt(
         }
     }
     let en = clean_prompt(&crate::tools::write::translate::clean_reply(&out, &text));
-    if en.trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case("refuse") {
-        return Err(ImageError::new("unsafe_model", "this picture is not allowed"));
+    if en
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .eq_ignore_ascii_case("refuse")
+    {
+        return Err(ImageError::new(
+            "unsafe_model",
+            "this picture is not allowed",
+        ));
     }
     if en.is_empty() || has_arabic(&en) {
         return Err(ImageError::new(
@@ -631,7 +764,10 @@ pub fn build_args(
     push("--cfg-scale", cfg.into());
     push("-s", job.seed.to_string().into());
     push("-t", threads.to_string().into());
-    push("--backend", backend.map_or("cpu".into(), |b| b.to_string()).into());
+    push(
+        "--backend",
+        backend.map_or("cpu".into(), |b| b.to_string()).into(),
+    );
     push("-o", out.into());
     a
 }
@@ -742,7 +878,10 @@ pub async fn generate(
     let s = app()?;
     let prompt = clean_prompt(prompt);
     if prompt.is_empty() {
-        return Err(ImageError::new("empty_prompt", "describe the picture first"));
+        return Err(ImageError::new(
+            "empty_prompt",
+            "describe the picture first",
+        ));
     }
     screen_prompt(&prompt).map_err(|c| ImageError::new(c, "this picture is not allowed"))?;
     let dir = engine_dir();
@@ -756,7 +895,10 @@ pub async fn generate(
     let (g, gpu) = hardware(s).await;
     let model = model_for(g.mode);
     let files = model_files(&s.paths, model).ok_or_else(|| {
-        ImageError::new("imagegen_model_missing", "the image model is not downloaded")
+        ImageError::new(
+            "imagegen_model_missing",
+            "the image model is not downloaded",
+        )
     })?;
     if g.mode == Mode::Off {
         return Err(ImageError::new(
@@ -782,7 +924,11 @@ pub async fn generate(
     } else {
         None
     };
-    let mode = if backend.is_some() { Mode::Gpu } else { Mode::Cpu };
+    let mode = if backend.is_some() {
+        Mode::Gpu
+    } else {
+        Mode::Cpu
+    };
     let out_dir = images_dir();
     std::fs::create_dir_all(&out_dir)
         .map_err(|e| ImageError::new("imagegen_failed", format!("{}: {e}", out_dir.display())))?;
@@ -793,7 +939,10 @@ pub async fn generate(
         prompt: prompt.clone(),
         width,
         height,
-        steps: steps_of(model, steps.or((mode == Mode::Cpu).then_some(model.cpu_steps))),
+        steps: steps_of(
+            model,
+            steps.or((mode == Mode::Cpu).then_some(model.cpu_steps)),
+        ),
         seed: rand_seed(),
     };
     let log = std::fs::File::create(s.paths.data_dir.join("imagegen.log")).ok();
@@ -803,12 +952,19 @@ pub async fn generate(
             .map_or_else(std::process::Stdio::null, Into::into)
     };
     let mut cmd = tokio::process::Command::new(&exe);
-    cmd.args(build_args(&files, model.cfg, &job, backend.as_deref(), threads(), &out))
-        .current_dir(&dir)
-        .stdin(std::process::Stdio::null())
-        .stdout(sink(&log))
-        .stderr(sink(&log))
-        .kill_on_drop(true);
+    cmd.args(build_args(
+        &files,
+        model.cfg,
+        &job,
+        backend.as_deref(),
+        threads(),
+        &out,
+    ))
+    .current_dir(&dir)
+    .stdin(std::process::Stdio::null())
+    .stdout(sink(&log))
+    .stderr(sink(&log))
+    .kill_on_drop(true);
     crate::engine::llama::harden(&mut cmd);
     let started = Instant::now();
     let mut child = cmd
@@ -825,7 +981,10 @@ pub async fn generate(
         Ok(Err(e)) => return Err(ImageError::new("imagegen_failed", e.to_string())),
         Err(_) => {
             let _ = child.start_kill();
-            return Err(ImageError::new("imagegen_failed", "the image took too long"));
+            return Err(ImageError::new(
+                "imagegen_failed",
+                "the image took too long",
+            ));
         }
     };
     if st.code() == Some(DLL_NOT_FOUND) {

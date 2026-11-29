@@ -163,7 +163,9 @@ pub fn choose(
     let used = if installed.contains(&wanted) {
         Some(wanted)
     } else {
-        speech_entries().map(|e| e.id).find(|id| installed.contains(id))
+        speech_entries()
+            .map(|e| e.id)
+            .find(|id| installed.contains(id))
     };
     (wanted, used)
 }
@@ -171,7 +173,9 @@ pub fn choose(
 /// A discrete card worth the turbo tier (by total memory; pure).
 pub fn gpu_capable(devices: &[Device]) -> bool {
     devices.iter().any(|d| {
-        d.id.starts_with("Vulkan") && !catalog::is_integrated(&d.name) && d.total_mib >= GPU_TIER_MIB
+        d.id.starts_with("Vulkan")
+            && !catalog::is_integrated(&d.name)
+            && d.total_mib >= GPU_TIER_MIB
     })
 }
 
@@ -188,7 +192,12 @@ pub fn pick_gpu(devices: &[Device], need: u64) -> Option<u32> {
     devices
         .iter()
         .filter(|d| !catalog::is_integrated(&d.name) && d.free_mib >= need)
-        .filter_map(|d| Some((d.id.strip_prefix("Vulkan")?.parse::<u32>().ok()?, d.free_mib)))
+        .filter_map(|d| {
+            Some((
+                d.id.strip_prefix("Vulkan")?.parse::<u32>().ok()?,
+                d.free_mib,
+            ))
+        })
         .max_by_key(|&(_, free)| free)
         .map(|(i, _)| i)
 }
@@ -222,7 +231,8 @@ fn count_cores() -> Option<usize> {
     let ok = unsafe {
         GetLogicalProcessorInformationEx(
             RelationProcessorCore,
-            buf.as_mut_ptr().cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(),
+            buf.as_mut_ptr()
+                .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(),
             &mut len,
         )
     };
@@ -433,7 +443,9 @@ pub async fn status(paths: &Paths, setting: &str, devices: &[Device]) -> Status 
     let e = p.used.as_ref().map_or(p.wanted, |(e, _)| e);
     Status {
         engine: engine_dir().join(SERVER_EXE).is_file(),
-        engine_download: crate::engine::extras::download_size(crate::engine::extras::Extra::Whisper),
+        engine_download: crate::engine::extras::download_size(
+            crate::engine::extras::Extra::Whisper,
+        ),
         model: p.used.is_some(),
         model_id: e.id,
         model_size: e.model.size,
@@ -720,7 +732,10 @@ fn clip_prompt(p: &str) -> String {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let n = one.chars().count();
-    let tail: String = one.chars().skip(n.saturating_sub(MAX_PROMPT_CHARS)).collect();
+    let tail: String = one
+        .chars()
+        .skip(n.saturating_sub(MAX_PROMPT_CHARS))
+        .collect();
     tail.trim().to_string()
 }
 
@@ -754,7 +769,9 @@ pub async fn transcribe(
     let (entry, model) = plan.used.ok_or(VoiceError::ModelMissing)?;
     let mut guard = SERVER.lock().await;
     // Gone, or the setting picked another model: start again.
-    if guard.as_mut().is_some_and(|s| !s.alive() || s.model != model)
+    if guard
+        .as_mut()
+        .is_some_and(|s| !s.alive() || s.model != model)
         && let Some(mut old) = guard.take()
     {
         let _ = old.child.start_kill();
@@ -885,7 +902,9 @@ mod tests {
         let (pin, ours) = pin.split_once("[builds.").unwrap();
         // Our Vulkan build ships the server and the GPU backend.
         assert!(ours.starts_with("vulkan-x64]"));
-        assert!(ours.contains(&format!("\"{SERVER_EXE}\"")) && ours.contains("\"ggml-vulkan.dll\""));
+        assert!(
+            ours.contains(&format!("\"{SERVER_EXE}\"")) && ours.contains("\"ggml-vulkan.dll\"")
+        );
         let arches: Vec<&str> = pin.split("[arch.").skip(1).collect();
         assert_eq!(arches.len(), 2);
         for a in arches {
@@ -933,9 +952,15 @@ mod tests {
     #[test]
     fn model_choice() {
         // auto, the tier is downloaded
-        assert_eq!(choose("auto", MEDIUM, &[MEDIUM, TURBO]), (MEDIUM, Some(MEDIUM)));
+        assert_eq!(
+            choose("auto", MEDIUM, &[MEDIUM, TURBO]),
+            (MEDIUM, Some(MEDIUM))
+        );
         // auto, only others are downloaded: the best of those
-        assert_eq!(choose("auto", SMALL, &[MEDIUM, TURBO]), (SMALL, Some(TURBO)));
+        assert_eq!(
+            choose("auto", SMALL, &[MEDIUM, TURBO]),
+            (SMALL, Some(TURBO))
+        );
         assert_eq!(choose("auto", TURBO, &[SMALL]), (TURBO, Some(SMALL)));
         // the user's choice wins over the tier
         assert_eq!(choose(SMALL, TURBO, &[SMALL, TURBO]), (SMALL, Some(SMALL)));
@@ -952,11 +977,20 @@ mod tests {
         let turbo = speech_by_id(TURBO).unwrap();
         assert_eq!(need_mib(turbo), 548 + 1024);
         // The discrete card, by its Vulkan index (not the iGPU at 0).
-        assert_eq!(pick_gpu(&[igpu.clone(), rtx.clone()], need_mib(turbo)), Some(1));
+        assert_eq!(
+            pick_gpu(&[igpu.clone(), rtx.clone()], need_mib(turbo)),
+            Some(1)
+        );
         // A chat model fills the card: CPU.
         let full = dev("Vulkan1", "NVIDIA GeForce RTX 2070", 8220, 900);
-        assert_eq!(pick_gpu(&[igpu.clone(), full.clone()], need_mib(turbo)), None);
-        assert_eq!(pick_gpu(&[full], need_mib(speech_by_id(SMALL).unwrap())), None);
+        assert_eq!(
+            pick_gpu(&[igpu.clone(), full.clone()], need_mib(turbo)),
+            None
+        );
+        assert_eq!(
+            pick_gpu(&[full], need_mib(speech_by_id(SMALL).unwrap())),
+            None
+        );
         // The card with the most free memory.
         let amd = dev("Vulkan2", "AMD Radeon RX 7600", 8176, 7900);
         assert_eq!(pick_gpu(&[rtx.clone(), amd], 1500), Some(2));
@@ -964,7 +998,12 @@ mod tests {
         assert!(!gpu_capable(std::slice::from_ref(&igpu)));
         assert_eq!(pick_gpu(&[igpu], 100), None);
         assert!(gpu_capable(&[rtx]));
-        assert!(!gpu_capable(&[dev("Vulkan0", "NVIDIA GeForce GT 710", 1024, 1000)]));
+        assert!(!gpu_capable(&[dev(
+            "Vulkan0",
+            "NVIDIA GeForce GT 710",
+            1024,
+            1000
+        )]));
         assert!(!gpu_capable(&[]));
     }
 
@@ -977,9 +1016,15 @@ mod tests {
             "A trip. Keep it brief. Also a list. Keep it brief.",
             "only back-to-back repeats"
         );
-        assert_eq!(collapse_repeats("مرحبا. مرحبا. كيف حالك؟"), "مرحبا. كيف حالك؟");
+        assert_eq!(
+            collapse_repeats("مرحبا. مرحبا. كيف حالك؟"),
+            "مرحبا. كيف حالك؟"
+        );
         assert_eq!(collapse_repeats("no stop here"), "no stop here");
-        assert_eq!(collapse_repeats("Pi is 3.14. Pi is 3.14. ok"), "Pi is 3.14. ok");
+        assert_eq!(
+            collapse_repeats("Pi is 3.14. Pi is 3.14. ok"),
+            "Pi is 3.14. ok"
+        );
         assert_eq!(collapse_repeats("v1.2 and v1.2"), "v1.2 and v1.2");
         assert_eq!(collapse_repeats(""), "");
     }
@@ -993,7 +1038,11 @@ mod tests {
         let long = "ب".repeat(1000);
         assert_eq!(clip_prompt(&long).chars().count(), MAX_PROMPT_CHARS);
         let b = multipart("B", &[("prompt", "ok")], b"");
-        assert!(String::from_utf8(b).unwrap().contains("name=\"prompt\"\r\n\r\nok\r\n"));
+        assert!(
+            String::from_utf8(b)
+                .unwrap()
+                .contains("name=\"prompt\"\r\n\r\nok\r\n")
+        );
     }
 
     #[test]

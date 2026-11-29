@@ -674,7 +674,9 @@ impl LlamaEngine {
             cpu_only,
             load_all: role == Role::Chat
                 && should_load_all(
-                    std::fs::metadata(model).map(|m| m.len()).unwrap_or(u64::MAX / 2),
+                    std::fs::metadata(model)
+                        .map(|m| m.len())
+                        .unwrap_or(u64::MAX / 2),
                     crate::system::total_ram_gb(),
                 ),
         });
@@ -829,7 +831,9 @@ fn overflow_tokens(err: &str) -> Option<(usize, usize)> {
     if !err.contains("exceeds the available context size") {
         return None;
     }
-    let mut nums = err.split(|c: char| !c.is_ascii_digit()).filter_map(|s| s.parse().ok());
+    let mut nums = err
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|s| s.parse().ok());
     // Skip the HTTP status code if it is in the text.
     let mut first: usize = nums.next()?;
     if first == 400 {
@@ -1117,18 +1121,37 @@ mod unit {
         assert!(!should_load_all(17 * gib, 24.0));
         assert!(!should_load_all(2 * gib, 0.0)); // RAM unknown
         let mut a = server_args(&ArgSpec {
-            model: Path::new("m.gguf"), port: 1, api_key: "k", ctx: 8192, flash_attn: true,
-            role: Role::Chat, n_cpu_moe: None, mmproj: None, cpu_only: false, load_all: true,
+            model: Path::new("m.gguf"),
+            port: 1,
+            api_key: "k",
+            ctx: 8192,
+            flash_attn: true,
+            role: Role::Chat,
+            n_cpu_moe: None,
+            mmproj: None,
+            cpu_only: false,
+            load_all: true,
         });
-        let s: Vec<String> = a.drain(..).map(|o| o.to_string_lossy().into_owned()).collect();
-        assert!(s.windows(2).any(|w| w == ["-ub", "2048"]) && s.windows(2).any(|w| w == ["--load-mode", "none"]));
+        let s: Vec<String> = a
+            .drain(..)
+            .map(|o| o.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            s.windows(2).any(|w| w == ["-ub", "2048"])
+                && s.windows(2).any(|w| w == ["--load-mode", "none"])
+        );
     }
 
     #[test]
     fn overflow_error_is_parsed() {
         let e = "400 Bad Request: request (8208 tokens) exceeds the available context size (8192 tokens), try increasing it";
         assert_eq!(overflow_tokens(e), Some((8208, 8192)));
-        assert_eq!(overflow_tokens("request (9000 tokens) exceeds the available context size (4096 tokens)"), Some((9000, 4096)));
+        assert_eq!(
+            overflow_tokens(
+                "request (9000 tokens) exceeds the available context size (4096 tokens)"
+            ),
+            Some((9000, 4096))
+        );
         assert_eq!(overflow_tokens("400 Bad Request: something else"), None);
     }
 
@@ -1138,9 +1161,12 @@ mod unit {
         let long = "x".repeat(1000);
         let msgs = vec![
             m("system", "sys"),
-            m("user", &long), m("assistant", &long),
-            m("user", &long), json!({ "role": "assistant", "content": null, "tool_calls": [] }),
-            m("tool", &long), m("assistant", &long),
+            m("user", &long),
+            m("assistant", &long),
+            m("user", &long),
+            json!({ "role": "assistant", "content": null, "tool_calls": [] }),
+            m("tool", &long),
+            m("assistant", &long),
             m("user", "last question"),
         ];
         let out = trim_history(&msgs, 8208, 8192).unwrap();
@@ -1363,8 +1389,14 @@ mod unit {
         assert_eq!(
             caps,
             [
-                ("a.gguf", vec!["completion".into(), "tools".into(), "vision".into()]),
-                ("b.gguf", vec!["completion".to_string(), "tools".to_string()]),
+                (
+                    "a.gguf",
+                    vec!["completion".into(), "tools".into(), "vision".into()]
+                ),
+                (
+                    "b.gguf",
+                    vec!["completion".to_string(), "tools".to_string()]
+                ),
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

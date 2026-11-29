@@ -151,7 +151,10 @@ mod runtime {
                 let pin = install::parse_pin_for(pin_text(e), url_prefix(e), e.marker())
                     .inspect_err(|err| eprintln!("engine pin {}: {err:#}", e.sub()))
                     .ok()?;
-                pin.arch.into_iter().find(|(n, _)| n == arch()).map(|(_, p)| p)
+                pin.arch
+                    .into_iter()
+                    .find(|(n, _)| n == arch())
+                    .map(|(_, p)| p)
             })
             .collect()
     });
@@ -199,8 +202,12 @@ mod tests {
 
     #[test]
     fn the_three_pins_parse() {
-        let w = parse_pin_for(WHISPER_PIN, url_prefix(Extra::Whisper), Extra::Whisper.marker())
-            .unwrap();
+        let w = parse_pin_for(
+            WHISPER_PIN,
+            url_prefix(Extra::Whisper),
+            Extra::Whisper.marker(),
+        )
+        .unwrap();
         assert_eq!(w.build, crate::voice::PINNED_BUILD);
         // Our own CI build ([builds.vulkan-x64], size 0) is skipped, not merged into arm64.
         let names: Vec<&str> = w.arch.iter().map(|(n, _)| n.as_str()).collect();
@@ -213,15 +220,24 @@ mod tests {
         let s = parse_pin_for(SD_PIN, url_prefix(Extra::Sd), Extra::Sd.marker()).unwrap();
         assert_eq!(s.build, crate::imagegen::PINNED_BUILD);
         assert_eq!(s.arch.len(), 1, "x64 only");
-        assert_eq!((s.arch[0].1.size, s.arch[0].1.dir.as_str()), (30_234_176, ""));
+        assert_eq!(
+            (s.arch[0].1.size, s.arch[0].1.dir.as_str()),
+            (30_234_176, "")
+        );
         assert!(!s.arch[0].1.ship.iter().any(|f| f == "sd-server.exe"));
 
         let t = parse_pin_for(TTS_PIN, url_prefix(Extra::Tts), Extra::Tts.marker()).unwrap();
         assert_eq!(t.build, "2.0.3");
-        assert!(TTS_PIN.contains(&format!("onnxruntime = \"{}\"", crate::voice::tts::PINNED_ORT)));
+        assert!(TTS_PIN.contains(&format!(
+            "onnxruntime = \"{}\"",
+            crate::voice::tts::PINNED_ORT
+        )));
         let x = &t.arch[0].1;
         assert_eq!(x.zip_name(), "sherpa-onnx-native-lib-win-x64-2.0.3.jar");
-        assert_eq!((x.size, x.dir.as_str()), (8_427_962, "sherpa-onnx/native/win-x64/"));
+        assert_eq!(
+            (x.size, x.dir.as_str()),
+            (8_427_962, "sherpa-onnx/native/win-x64/")
+        );
         assert_eq!(x.ship, ["onnxruntime.dll"]);
         assert_eq!(t.arch[1].1.dir, "sherpa-onnx/native/win-arm64/");
 
@@ -235,7 +251,9 @@ mod tests {
     #[test]
     fn a_pin_with_another_projects_url_or_a_bad_dir_is_refused() {
         // The whisper pin under the sd prefix, a TTS dir with `..`, a missing marker.
-        assert!(parse_pin_for(WHISPER_PIN, url_prefix(Extra::Sd), Extra::Whisper.marker()).is_err());
+        assert!(
+            parse_pin_for(WHISPER_PIN, url_prefix(Extra::Sd), Extra::Whisper.marker()).is_err()
+        );
         let bad = TTS_PIN.replace("sherpa-onnx/native/win-x64/", "../win-x64/");
         assert!(parse_pin_for(&bad, url_prefix(Extra::Tts), Extra::Tts.marker()).is_err());
         let bad = TTS_PIN.replace("sherpa-onnx/native/win-x64/", "sherpa-onnx/native/win-x64");

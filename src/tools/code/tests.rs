@@ -257,8 +257,17 @@ fn refusals() {
         lemon: lemon_markers(&[PathBuf::from(r"E:\lemon-sandbox")]),
         ..Default::default()
     };
-    assert!(refuse(r"(Get-ChildItem 'E:\lemon-sandbox-test\files').Count", &sandbox).is_none());
-    for c in [r"Get-ChildItem 'E:\lemon-sandbox'", r"Get-Content E:\lemon-sandbox\settings.json"] {
+    assert!(
+        refuse(
+            r"(Get-ChildItem 'E:\lemon-sandbox-test\files').Count",
+            &sandbox
+        )
+        .is_none()
+    );
+    for c in [
+        r"Get-ChildItem 'E:\lemon-sandbox'",
+        r"Get-Content E:\lemon-sandbox\settings.json",
+    ] {
         assert_eq!(refuse(c, &sandbox).unwrap().code, "lemon_itself", "{c}");
     }
     assert_eq!(
