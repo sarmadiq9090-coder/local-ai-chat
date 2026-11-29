@@ -1,4 +1,5 @@
-//! Voice chat, speech-to-text half: whisper.cpp's `whisper-server` as a sidecar.
+//! Voice chat, speech-to-text half: Qwen3-ASR in a second, CPU-only `llama-server`
+//! (preferred when installed), else whisper.cpp's `whisper-server`, as a sidecar.
 //! (Read-aloud: the local Arabic voice in [`tts`], else the UI's Web Speech
 //! `speechSynthesis` with Windows voices.)
 //!
@@ -21,13 +22,20 @@
 //!   (or restarted when the model changes). whisper-server has no API key option.
 //! - Streaming: the UI cuts the utterance at short pauses and sends each piece as
 //!   it is spoken, with the text so far as `prompt` and the first piece's language.
+//! - Qwen3-ASR ([`Kind::Asr`], `qwen3-asr-1.7b`, its `mmproj` = the audio encoder) runs in
+//!   the chat engine's `llama-server.exe` as its own process (own port and API key, the
+//!   same [`IDLE`] stop), never on a GPU (`--device none --no-mmproj-offload`): it sits
+//!   beside the chat model without a swap and never takes the chat instance or its leases.
+//!   The WAV goes as an `input_audio` part to `/v1/chat/completions`; the
+//!   `language X<asr_text>` prefix is stripped. "auto" uses it wherever it is installed;
+//!   if it can't start, an installed whisper model is used instead.
 //! - Language: auto-detect. With a hint (the UI language), a result in any
 //!   language other than Arabic or English is decoded again in the hint language
 //!   (short Arabic phrases are sometimes detected as Persian or Urdu).
 
 pub mod tts;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Once};
 use std::time::{Duration, Instant};
 
@@ -104,18 +112,21 @@ pub fn engine_dir() -> PathBuf {
     crate::engine::extras::dir(crate::engine::extras::Extra::Whisper)
 }
 
-/// Speech tiers in the catalog, best (and slowest on a CPU) first.
+/// Speech tiers in the catalog, best first: Qwen3-ASR (llama-server), then whisper's
+/// (slowest on a CPU first).
+pub const QWEN_ASR: &str = "qwen3-asr-1.7b";
 pub const TURBO: &str = "whisper-large-v3-turbo";
-pub const MEDIUM: &str = "whisper-medium";
 pub const SMALL: &str = "whisper-small";
-/// Physical cores from which a CPU gets the medium model instead of small.
+/// Physical cores from which a CPU gets Qwen3-ASR instead of a whisper model.
 const STRONG_CPU_CORES: usize = 8;
 /// Smallest discrete card (total MiB) that gets the turbo tier.
 const GPU_TIER_MIB: u64 = 2048;
 
-/// The catalog's speech-to-text models, best first.
+/// The catalog's speech-to-text models (whisper's and Qwen3-ASR), best first.
 pub fn speech_entries() -> impl Iterator<Item = &'static CatalogEntry> {
-    CATALOG.iter().filter(|e| e.kind == Kind::Speech)
+    CATALOG
+        .iter()
+        .filter(|e| matches!(e.kind, Kind::Speech | Kind::Asr))
 }
 
 fn speech_by_id(id: &str) -> Option<&'static CatalogEntry> {
@@ -127,39 +138,48 @@ pub fn is_model_setting(v: &str) -> bool {
     v == "auto" || speech_by_id(v).is_some()
 }
 
-/// `e` downloaded and complete (a `.part` doesn't count).
+/// `e` downloaded and complete (a `.part` doesn't count), with its projector if it has one.
 pub fn entry_path(paths: &Paths, e: &CatalogEntry) -> Option<PathBuf> {
     let p = paths.models_dir.join(e.model.file);
-    std::fs::metadata(&p)
-        .is_ok_and(|m| m.len() == e.model.size)
-        .then_some(p)
+    let full = |p: &Path, size| std::fs::metadata(p).is_ok_and(|m| m.len() == size);
+    let mmproj = e
+        .mmproj
+        .is_none_or(|m| full(&paths.models_dir.join(e.mmproj_name()), m.size));
+    (full(&p, e.model.size) && mmproj).then_some(p)
 }
 
-/// The model for this hardware (pure): a usable GPU -> turbo (best Arabic);
-/// a CPU with [`STRONG_CPU_CORES`] physical cores or more -> medium; else small.
+/// The model for this hardware (pure): a CPU with [`STRONG_CPU_CORES`] physical cores or
+/// more -> Qwen3-ASR (best Arabic, CPU only, so it never competes with the chat model for
+/// the GPU); else a usable GPU -> turbo; else small. "auto" also uses Qwen3-ASR wherever it
+/// is installed ([`choose`]).
 ///
-/// Measured on an i9-10900 (10 cores, 8 threads, static CPU build, warm), English
-/// SAPI speech: 4.1 s -> turbo 7.3 s, medium 3.9 s, small 0.9 s; 14.6 s -> turbo
-/// 16 s, medium 7.8 s, small 1.9 s. Turbo is slower than real time on that CPU,
-/// so streaming cannot hide it (about 10 s left after the user stops); medium keeps up.
+/// Measured on an i9-10900 (10 cores): Qwen3-ASR on the CPU 1.9 s per Arabic clip, 33 % WER
+/// vs 49-56 % for whisper (2026-11-29 comparison). whisper, 8 threads, static CPU build, warm,
+/// English SAPI speech: 4.1 s -> turbo 7.3 s, medium 3.9 s, small 0.9 s; 14.6 s -> turbo
+/// 16 s, medium 7.8 s, small 1.9 s. Turbo is slower than real time on that CPU, so
+/// streaming cannot hide it (about 10 s left after the user stops).
 pub fn auto_tier(gpu: bool, physical_cores: usize) -> &'static str {
-    if gpu {
+    if physical_cores >= STRONG_CPU_CORES {
+        QWEN_ASR
+    } else if gpu {
         TURBO
-    } else if physical_cores >= STRONG_CPU_CORES {
-        MEDIUM
     } else {
         SMALL
     }
 }
 
-/// (wanted, used) model ids (pure): the setting, or `auto` when it is "auto" or
-/// unknown; used = wanted when downloaded, else the best downloaded one.
+/// (wanted, used) model ids (pure): the setting, or (when it is "auto" or unknown) Qwen3-ASR
+/// if it is installed, else `auto`; used = wanted when downloaded, else the best downloaded one.
 pub fn choose(
     setting: &str,
     auto: &'static str,
     installed: &[&'static str],
 ) -> (&'static str, Option<&'static str>) {
-    let wanted = speech_by_id(setting).map_or(auto, |e| e.id);
+    let wanted = match speech_by_id(setting) {
+        Some(e) => e.id,
+        None if installed.contains(&QWEN_ASR) => QWEN_ASR,
+        None => auto,
+    };
     let used = if installed.contains(&wanted) {
         Some(wanted)
     } else {
@@ -271,11 +291,12 @@ pub struct Plan {
 }
 
 /// `devices`: llama.cpp's list (only the total memory matters here; may be cached).
-pub fn plan(paths: &Paths, setting: &str, devices: &[Device]) -> Plan {
+/// `asr_engine`: llama-server is there (Qwen3-ASR counts as installed only then).
+pub fn plan(paths: &Paths, setting: &str, devices: &[Device], asr_engine: bool) -> Plan {
     let gpu = has_vulkan() && gpu_capable(devices);
     let recommended = auto_tier(gpu, physical_cores());
     let installed: Vec<&'static str> = speech_entries()
-        .filter(|e| entry_path(paths, e).is_some())
+        .filter(|e| (asr_engine || e.kind != Kind::Asr) && entry_path(paths, e).is_some())
         .map(|e| e.id)
         .collect();
     let (wanted, used) = choose(setting, recommended, &installed);
@@ -379,6 +400,8 @@ struct Server {
     model: PathBuf,
     /// `-dev` index when on the GPU.
     gpu: Option<u32>,
+    /// Qwen3-ASR in llama-server: its API key (whisper-server has none).
+    asr_key: Option<String>,
 }
 
 impl Server {
@@ -408,7 +431,8 @@ pub struct SpeechModel {
 
 #[derive(Serialize)]
 pub struct Status {
-    /// whisper-server is in the build layout.
+    /// The engine of the model in use (or to download) is there: whisper-server, or
+    /// llama-server for Qwen3-ASR.
     pub engine: bool,
     /// Bytes to download for the engine (portable build, engine missing), else null.
     pub engine_download: Option<u64>,
@@ -431,8 +455,8 @@ pub struct Status {
     pub build: &'static str,
 }
 
-pub async fn status(paths: &Paths, setting: &str, devices: &[Device]) -> Status {
-    let p = plan(paths, setting, devices);
+pub async fn status(paths: &Paths, setting: &str, devices: &[Device], llama_exe: &Path) -> Status {
+    let p = plan(paths, setting, devices, llama_exe.is_file());
     let (running, on_gpu) = {
         let mut g = SERVER.lock().await;
         match g.as_mut() {
@@ -441,11 +465,19 @@ pub async fn status(paths: &Paths, setting: &str, devices: &[Device]) -> Status 
         }
     };
     let e = p.used.as_ref().map_or(p.wanted, |(e, _)| e);
+    // Qwen3-ASR runs on the chat engine (llama-server), whisper's models on whisper-server.
+    let asr = e.kind == Kind::Asr;
     Status {
-        engine: engine_dir().join(SERVER_EXE).is_file(),
-        engine_download: crate::engine::extras::download_size(
-            crate::engine::extras::Extra::Whisper,
-        ),
+        engine: if asr {
+            llama_exe.is_file()
+        } else {
+            engine_dir().join(SERVER_EXE).is_file()
+        },
+        engine_download: if asr {
+            None
+        } else {
+            crate::engine::extras::download_size(crate::engine::extras::Extra::Whisper)
+        },
         model: p.used.is_some(),
         model_id: e.id,
         model_size: e.model.size,
@@ -479,41 +511,31 @@ fn threads() -> usize {
     std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 8))
 }
 
-async fn start(
-    paths: &Paths,
-    http: &reqwest::Client,
-    model: PathBuf,
-    gpu: Option<u32>,
-) -> Result<Server, VoiceError> {
-    let dir = engine_dir();
-    let exe = dir.join(SERVER_EXE);
-    if !exe.is_file() {
-        return Err(VoiceError::EngineMissing);
-    }
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .and_then(|l| l.local_addr())
-        .map_err(|e| VoiceError::Failed(e.to_string()))?
-        .port();
+/// `voice.log` as a child's stdout and stderr (null when it can't be written).
+fn log_stdio(paths: &Paths) -> (std::process::Stdio, std::process::Stdio) {
     let log = std::fs::File::create(paths.data_dir.join("voice.log")).ok();
     let out = |f: &Option<std::fs::File>| {
         f.as_ref()
             .and_then(|f| f.try_clone().ok())
             .map_or_else(std::process::Stdio::null, Into::into)
     };
-    let mut cmd = Command::new(&exe);
-    cmd.arg("-m")
-        .arg(&model)
-        .args(["--host", "127.0.0.1", "--port", &port.to_string()])
-        .args(["-t", &threads().to_string(), "-l", "auto", "-sns"]);
-    match gpu {
-        Some(dev) => cmd.args(["-dev", &dev.to_string()]),
-        None => cmd.arg("-ng"),
-    };
-    cmd.current_dir(&dir)
-        .stdin(std::process::Stdio::null())
-        .stdout(out(&log))
-        .stderr(out(&log))
-        .kill_on_drop(true);
+    (out(&log), out(&log))
+}
+
+fn free_port() -> Result<u16, VoiceError> {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .map_err(|e| VoiceError::Failed(e.to_string()))
+}
+
+/// Spawn `cmd` in the voice Job Object and wait until `/health` answers 200.
+async fn spawn_ready(
+    http: &reqwest::Client,
+    mut cmd: Command,
+    exe: &Path,
+    port: u16,
+) -> Result<Child, VoiceError> {
     crate::engine::llama::harden(&mut cmd);
     let mut child = cmd
         .spawn()
@@ -564,12 +586,184 @@ async fn start(
             }
         });
     });
+    Ok(child)
+}
+
+async fn start(
+    paths: &Paths,
+    http: &reqwest::Client,
+    model: PathBuf,
+    gpu: Option<u32>,
+) -> Result<Server, VoiceError> {
+    let dir = engine_dir();
+    let exe = dir.join(SERVER_EXE);
+    if !exe.is_file() {
+        return Err(VoiceError::EngineMissing);
+    }
+    let port = free_port()?;
+    let (out, err) = log_stdio(paths);
+    let mut cmd = Command::new(&exe);
+    cmd.arg("-m")
+        .arg(&model)
+        .args(["--host", "127.0.0.1", "--port", &port.to_string()])
+        .args(["-t", &threads().to_string(), "-l", "auto", "-sns"]);
+    match gpu {
+        Some(dev) => cmd.args(["-dev", &dev.to_string()]),
+        None => cmd.arg("-ng"),
+    };
+    cmd.current_dir(&dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .kill_on_drop(true);
+    let child = spawn_ready(http, cmd, &exe, port).await?;
     Ok(Server {
         child,
         port,
         last: Instant::now(),
         model,
         gpu,
+        asr_key: None,
+    })
+}
+
+/// Context of the Qwen3-ASR server: 2 minutes of audio is about 1,600 tokens, plus the text.
+const ASR_CTX: &str = "4096";
+
+/// The `llama-server` command line for Qwen3-ASR (pure): loopback, keyed, one slot,
+/// nothing on a GPU (`--device none --no-mmproj-offload`, so it runs beside a chat model
+/// that fills the card) and no prompt cache in RAM.
+fn asr_args(model: &Path, mmproj: &Path, port: u16, key: &str) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> = vec!["-m".into(), model.into(), "--mmproj".into()];
+    a.push(mmproj.into());
+    let port = port.to_string();
+    for s in [
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &port,
+        "--api-key",
+        key,
+        "--no-webui",
+        "--device",
+        "none",
+        "--no-mmproj-offload",
+        "-ngl",
+        "0",
+        "-c",
+        ASR_CTX,
+        "--parallel",
+        "1",
+        "--cache-ram",
+        "0",
+    ] {
+        a.push(s.into());
+    }
+    a
+}
+
+/// Qwen3-ASR in a second `llama-server` (the chat engine's exe, but its own process, port
+/// and key; the chat instance and its leases are not touched).
+async fn start_asr(
+    paths: &Paths,
+    http: &reqwest::Client,
+    exe: &Path,
+    model: PathBuf,
+) -> Result<Server, VoiceError> {
+    if !exe.is_file() {
+        return Err(VoiceError::EngineMissing);
+    }
+    let name = model.file_name().unwrap_or_default().to_string_lossy();
+    let mmproj = model.with_file_name(catalog::mmproj_name(&name));
+    if !mmproj.is_file() {
+        return Err(VoiceError::ModelMissing);
+    }
+    let port = free_port()?;
+    let key = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let (out, err) = log_stdio(paths);
+    let mut cmd = Command::new(exe);
+    cmd.args(asr_args(&model, &mmproj, port, &key))
+        .current_dir(exe.parent().unwrap_or(Path::new(".")))
+        .stdin(std::process::Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .kill_on_drop(true);
+    let child = spawn_ready(http, cmd, exe, port).await?;
+    Ok(Server {
+        child,
+        port,
+        last: Instant::now(),
+        model,
+        gpu: None,
+        asr_key: Some(key),
+    })
+}
+
+/// Qwen3-ASR's reply -> (whisper's lowercase language name, transcript) (pure). The model
+/// writes `language Arabic<asr_text>...`; with the pinned llama.cpp the template moves the
+/// language part into `reasoning_content`, so both shapes are read.
+fn parse_asr(content: &str, reasoning: &str) -> (String, String) {
+    let (head, text) = content
+        .split_once("<asr_text>")
+        .unwrap_or((reasoning, content));
+    let language = head
+        .trim()
+        .strip_prefix("language")
+        .map(|l| l.trim().to_ascii_lowercase())
+        .filter(|l| l != "none")
+        .unwrap_or_default();
+    let text = text.replace("</asr_text>", "");
+    (
+        language,
+        text.split_whitespace().collect::<Vec<_>>().join(" "),
+    )
+}
+
+async fn infer_asr(
+    http: &reqwest::Client,
+    port: u16,
+    key: &str,
+    wav: &[u8],
+) -> Result<Transcript, VoiceError> {
+    let audio = crate::tools::code::proc::base64(wav);
+    let body = serde_json::json!({
+        "messages": [{ "role": "user", "content": [
+            { "type": "input_audio", "input_audio": { "data": audio, "format": "wav" } }
+        ] }],
+        "temperature": 0,
+        "max_tokens": 1024,
+        "stream": false,
+        "cache_prompt": false,
+    });
+    let resp = http
+        .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
+        .bearer_auth(key)
+        .json(&body)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|e| VoiceError::Failed(e.to_string()))?;
+    let status = resp.status();
+    let v: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| VoiceError::Failed(format!("HTTP {status}: {e}")))?;
+    if !status.is_success() {
+        let msg = v["error"]["message"].as_str().unwrap_or("");
+        return Err(VoiceError::Failed(format!("HTTP {status}: {msg}")));
+    }
+    let msg = &v["choices"][0]["message"];
+    let (language, text) = parse_asr(
+        msg["content"].as_str().unwrap_or(""),
+        msg["reasoning_content"].as_str().unwrap_or(""),
+    );
+    Ok(Transcript {
+        text: collapse_repeats(&text),
+        language,
     })
 }
 
@@ -756,6 +950,34 @@ pub struct Hardware {
     pub llama_exe: PathBuf,
 }
 
+/// Start whisper-server for `entry` (on the GPU when the plan allows it and the card has
+/// the memory free right now, else the CPU; a failed GPU start is retried on the CPU).
+async fn start_whisper(
+    paths: &Paths,
+    http: &reqwest::Client,
+    hw: &Hardware,
+    gpu_ok: bool,
+    entry: &CatalogEntry,
+    model: PathBuf,
+) -> Result<Server, VoiceError> {
+    // Free VRAM now (a loaded chat model counts): read fresh, never cached.
+    let gpu = if gpu_ok {
+        let fresh = devices::list_devices(&hw.llama_exe)
+            .await
+            .unwrap_or_default();
+        pick_gpu(&fresh, need_mib(entry))
+    } else {
+        None
+    };
+    match start(paths, http, model.clone(), gpu).await {
+        Err(e) if gpu.is_some() && matches!(e, VoiceError::Failed(_)) => {
+            eprintln!("voice: GPU start failed ({e}); using the CPU");
+            start(paths, http, model, None).await
+        }
+        r => r,
+    }
+}
+
 pub async fn transcribe(
     paths: &Paths,
     http: &reqwest::Client,
@@ -765,7 +987,7 @@ pub async fn transcribe(
 ) -> Result<Transcript, VoiceError> {
     let info = check_wav(wav).map_err(VoiceError::BadAudio)?;
     let ac = audio_ctx(info.seconds_x10);
-    let plan = plan(paths, &hw.setting, &hw.devices);
+    let plan = plan(paths, &hw.setting, &hw.devices, hw.llama_exe.is_file());
     let (entry, model) = plan.used.ok_or(VoiceError::ModelMissing)?;
     let mut guard = SERVER.lock().await;
     // Gone, or the setting picked another model: start again.
@@ -778,37 +1000,40 @@ pub async fn transcribe(
         let _ = tokio::time::timeout(Duration::from_secs(5), old.child.wait()).await;
     }
     if guard.is_none() {
-        // Free VRAM now (a loaded chat model counts): read fresh, never cached.
-        let gpu = if plan.gpu {
-            let fresh = devices::list_devices(&hw.llama_exe)
-                .await
-                .unwrap_or_default();
-            pick_gpu(&fresh, need_mib(entry))
-        } else {
-            None
-        };
-        let s = match start(paths, http, model.clone(), gpu).await {
-            Err(e) if gpu.is_some() && matches!(e, VoiceError::Failed(_)) => {
-                eprintln!("voice: GPU start failed ({e}); using the CPU");
-                start(paths, http, model, None).await?
+        let s = if entry.kind == Kind::Asr {
+            match start_asr(paths, http, &hw.llama_exe, model).await {
+                Ok(s) => s,
+                // whisper as the fallback, when one of its models is installed.
+                Err(e) => match self::plan(paths, &hw.setting, &hw.devices, false).used {
+                    Some((w, path)) => {
+                        eprintln!("voice: Qwen3-ASR did not start ({e}); using {}", w.id);
+                        start_whisper(paths, http, hw, plan.gpu, w, path).await?
+                    }
+                    None => return Err(e),
+                },
             }
-            r => r?,
+        } else {
+            start_whisper(paths, http, hw, plan.gpu, entry, model).await?
         };
         *guard = Some(s);
     }
     let server = guard.as_mut().expect("started above");
     let port = server.port;
-    let prompt = clip_prompt(req.prompt.unwrap_or(""));
-    let forced = req.language.and_then(forced_language);
-    let t = match forced {
-        Some(code) => infer(http, port, wav, code, ac, &prompt).await,
-        None => {
-            let first = infer(http, port, wav, "auto", ac, &prompt).await;
-            match (&first, req.hint) {
-                (Ok(f), Some(code)) if needs_retry(&f.language, Some(code)) => {
-                    infer(http, port, wav, code, ac, &prompt).await
+    let t = if let Some(key) = server.asr_key.clone() {
+        // Qwen3-ASR detects the language itself and needs no text-so-far prompt.
+        infer_asr(http, port, &key, wav).await
+    } else {
+        let prompt = clip_prompt(req.prompt.unwrap_or(""));
+        match req.language.and_then(forced_language) {
+            Some(code) => infer(http, port, wav, code, ac, &prompt).await,
+            None => {
+                let first = infer(http, port, wav, "auto", ac, &prompt).await;
+                match (&first, req.hint) {
+                    (Ok(f), Some(code)) if needs_retry(&f.language, Some(code)) => {
+                        infer(http, port, wav, code, ac, &prompt).await
+                    }
+                    _ => first,
                 }
-                _ => first,
             }
         }
     };
@@ -819,6 +1044,8 @@ pub async fn transcribe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MEDIUM: &str = "whisper-medium";
 
     /// A 16-bit PCM WAV like the UI's encoder writes.
     fn wav(rate: u32, channels: u16, samples: usize) -> Vec<u8> {
@@ -935,11 +1162,18 @@ mod tests {
     #[test]
     fn tiers() {
         assert_eq!(auto_tier(true, 2), TURBO);
-        assert_eq!(auto_tier(false, 10), MEDIUM);
-        assert_eq!(auto_tier(false, 8), MEDIUM);
+        assert_eq!(auto_tier(false, 10), QWEN_ASR);
+        assert_eq!(
+            auto_tier(true, 8),
+            QWEN_ASR,
+            "CPU only: beside the GPU chat model"
+        );
+        assert_eq!(auto_tier(true, 6), TURBO);
         assert_eq!(auto_tier(false, 6), SMALL);
         assert_eq!(auto_tier(false, 1), SMALL);
-        for id in [TURBO, MEDIUM, SMALL] {
+        let ids: Vec<_> = speech_entries().map(|e| e.id).collect();
+        assert_eq!(ids, [QWEN_ASR, TURBO, MEDIUM, SMALL], "best first");
+        for id in [QWEN_ASR, TURBO, MEDIUM, SMALL] {
             assert!(speech_by_id(id).is_some(), "{id} in the catalog");
             assert!(is_model_setting(id));
         }
@@ -968,6 +1202,17 @@ mod tests {
         assert_eq!(choose("bge-m3", MEDIUM, &[MEDIUM]), (MEDIUM, Some(MEDIUM)));
         // nothing downloaded: the one to download
         assert_eq!(choose("auto", MEDIUM, &[]), (MEDIUM, None));
+        // auto prefers Qwen3-ASR wherever it is installed; a chosen whisper model still wins
+        assert_eq!(
+            choose("auto", TURBO, &[TURBO, QWEN_ASR]),
+            (QWEN_ASR, Some(QWEN_ASR))
+        );
+        assert_eq!(
+            choose(TURBO, SMALL, &[TURBO, QWEN_ASR]),
+            (TURBO, Some(TURBO))
+        );
+        // Qwen3-ASR wanted but missing: the best whisper model that is there
+        assert_eq!(choose("auto", QWEN_ASR, &[SMALL]), (QWEN_ASR, Some(SMALL)));
     }
 
     #[test]
@@ -1043,6 +1288,52 @@ mod tests {
                 .unwrap()
                 .contains("name=\"prompt\"\r\n\r\nok\r\n")
         );
+    }
+
+    #[test]
+    fn asr_reply_is_parsed() {
+        // The pinned llama.cpp: language in the reasoning, the transcript in the content.
+        assert_eq!(
+            parse_asr(
+                "مرحبا  بكم
+",
+                "language Arabic"
+            ),
+            ("arabic".into(), "مرحبا بكم".into())
+        );
+        // The raw form: `language X<asr_text>...`.
+        assert_eq!(
+            parse_asr(
+                "language English<asr_text>Open the settings.</asr_text>",
+                ""
+            ),
+            ("english".into(), "Open the settings.".into())
+        );
+        assert_eq!(
+            parse_asr("language None<asr_text>", ""),
+            (String::new(), String::new())
+        );
+        assert_eq!(parse_asr("hello", ""), (String::new(), "hello".into()));
+    }
+
+    #[test]
+    fn asr_runs_on_the_cpu_only() {
+        let a: Vec<String> = asr_args(Path::new("m.gguf"), Path::new("mmproj-m.gguf"), 4321, "k")
+            .iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        let val = |f: &str| a.iter().position(|x| x == f).map(|i| a[i + 1].as_str());
+        assert_eq!(val("--device"), Some("none"));
+        assert!(a.iter().any(|x| x == "--no-mmproj-offload"));
+        assert_eq!(val("-ngl"), Some("0"));
+        assert_eq!(val("--mmproj"), Some("mmproj-m.gguf"));
+        assert_eq!(val("--host"), Some("127.0.0.1"));
+        assert_eq!(val("--api-key"), Some("k"));
+        assert_eq!(val("--parallel"), Some("1"));
+        assert!(!a.iter().any(|x| x == "--rpc"));
+        let e = speech_by_id(QWEN_ASR).unwrap();
+        assert_eq!(e.kind, Kind::Asr);
+        assert!(e.mmproj.is_some());
     }
 
     #[test]

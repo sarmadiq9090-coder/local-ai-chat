@@ -940,8 +940,16 @@ impl Engine for LlamaEngine {
                 };
                 for entry in rd.flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    let is_model =
-                        valid_model_id(&name) && !name.to_ascii_lowercase().starts_with("mmproj");
+                    // Helpers (speech to text, OCR) are not chat models: never listed.
+                    let helper = super::catalog::by_file(&name).is_some_and(|e| {
+                        matches!(
+                            e.kind,
+                            super::catalog::Kind::Asr | super::catalog::Kind::Ocr
+                        )
+                    });
+                    let is_model = valid_model_id(&name)
+                        && !name.to_ascii_lowercase().starts_with("mmproj")
+                        && !helper;
                     let meta = entry.metadata().ok();
                     if is_model && meta.as_ref().is_some_and(|m| m.is_file()) {
                         let mut caps = capabilities(&name);

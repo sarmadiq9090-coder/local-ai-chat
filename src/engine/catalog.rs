@@ -34,6 +34,11 @@ pub enum Kind {
     Embed,
     /// Speech-to-text model for voice chat (whisper.cpp `.bin`, run by `crate::voice`).
     Speech,
+    /// Speech-to-text model run by a second, CPU-only llama-server (`crate::voice`);
+    /// its `mmproj` is the audio encoder. Preferred over [`Kind::Speech`] when installed.
+    Asr,
+    /// Text-from-image helper (`POST /ocr`), loaded into the chat instance on demand.
+    Ocr,
     /// Text-to-speech voice for read-aloud (VITS `.onnx`, run by `crate::voice::tts`).
     Tts,
     /// Image model (stable-diffusion.cpp, run by `crate::imagegen`); only in
@@ -377,6 +382,42 @@ pub const CATALOG: &[CatalogEntry] = &[
             en: "An indexing model for assistants (searching your documents), excellent in Arabic. Not for chat.",
         },
     },
+    // Speech to text in llama-server (`crate::voice`, a second instance on the CPU:
+    // `--device none --no-mmproj-offload`, so it sits beside a GPU chat model). The
+    // 2026-11-29 comparison (synthetic Arabic voice, 5 clips): 33.3 % WER on the CPU vs
+    // whisper medium 48.7 %, turbo 51.3 %, small 56.4 %; 1.9 s per clip on an i9-10900; English tie.
+    // Apache-2.0 (model card of Qwen/Qwen3-ASR-1.7B; the repos ship no LICENSE file).
+    CatalogEntry {
+        id: "qwen3-asr-1.7b",
+        name: "Qwen3-ASR 1.7B",
+        kind: Kind::Asr,
+        repo: "ggml-org/Qwen3-ASR-1.7B-GGUF",
+        revision: "3b2c29585c2180452ccb14d3b6b58127f352400d",
+        model: CatalogFile {
+            file: "Qwen3-ASR-1.7B-Q8_0.gguf",
+            size: 2_165_035_232,
+            sha256: "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d",
+        },
+        // The audio encoder (`--mmproj`).
+        mmproj: Some(CatalogFile {
+            file: "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf",
+            size: 355_709_376,
+            sha256: "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883",
+        }),
+        params: "1.7B",
+        moe: false,
+        thinking: false,
+        ctx: 0,
+        starter: false,
+        tools: false,
+        arabic: "good",
+        licence: APACHE,
+        licence_url: "https://huggingface.co/Qwen/Qwen3-ASR-1.7B",
+        desc: Text {
+            ar: "أدق نموذج لتحويل الكلام العربي إلى نص (أخطاؤه أقل بنحو الثلث من Whisper). يعمل على المعالج بجانب نموذج المحادثة، بلا إنترنت. لا يصلح للمحادثة.",
+            en: "The most accurate Arabic speech-to-text model (about a third fewer errors than Whisper). Runs on the CPU next to the chat model, offline. Not for chat.",
+        },
+    },
     CatalogEntry {
         id: "whisper-large-v3-turbo",
         name: "Whisper large-v3 turbo",
@@ -457,6 +498,40 @@ pub const CATALOG: &[CatalogEntry] = &[
         desc: Text {
             ar: "تحويل الكلام إلى نص للأجهزة الضعيفة: سريع جدًا، لكن دقة العربية أقل بوضوح. لا يصلح للمحادثة.",
             en: "Speech to text for slower PCs: very fast, but Arabic accuracy is clearly lower. Not for chat.",
+        },
+    },
+    // Reading text in hard images and scans (`POST /ocr`, run in the chat instance, so it
+    // swaps the GPU model out and back: about 29 s load + 12 s reload). The 2026-11-29
+    // comparison: hard scans 2.5 % CER vs Qwen3.6 vision 4.1 % (39 % fewer errors), 1.6 s
+    // per image; standard images tie. Fine-tuned from Qwen3.5-4B, Apache-2.0 (repo LICENSE).
+    CatalogEntry {
+        id: "nuqta-ocr-4b",
+        name: "Nuqta Arabic OCR 4B",
+        kind: Kind::Ocr,
+        repo: "SalahALHaismawi/Nuqta-Arabic-OCR-4B-GGUF",
+        revision: "f4fdd78f8bfce76caac5f9e9b6f12d5b0bede140",
+        model: CatalogFile {
+            file: "nuqta-ocr-4b-Q4_K_M.gguf",
+            size: 2_899_676_000,
+            sha256: "f404e54dbedd6984058b512c5401fa3288b3debf14f4213cd1bc2ce31e961e5e",
+        },
+        mmproj: Some(CatalogFile {
+            file: "nuqta-ocr-4b-mmproj-f16.gguf",
+            size: 672_423_072,
+            sha256: "69499fb23498321a16c6467084e55cf9a294d69b49809c8b962df5db4ab11026",
+        }),
+        params: "4B",
+        moe: false,
+        thinking: false,
+        ctx: 8192,
+        starter: false,
+        tools: false,
+        arabic: "good",
+        licence: APACHE,
+        licence_url: "https://huggingface.co/SalahALHaismawi/Nuqta-Arabic-OCR-4B-GGUF/blob/main/LICENSE",
+        desc: Text {
+            ar: "يقرأ النص العربي من الصور والصفحات الممسوحة بدقة عالية (أخطاؤه أقل من نموذج المحادثة في الصور الصعبة). يُستعمل عند الطلب فقط، ولا يصلح للمحادثة.",
+            en: "Reads Arabic text from images and scanned pages very accurately (fewer errors than the chat model on hard images). Used only on request; not for chat.",
         },
     },
     // Read-aloud voice (`crate::voice::tts`): Meta's MMS Arabic VITS voice (reads plain,
@@ -762,6 +837,15 @@ mod tests {
         assert_eq!(
             by_file("ggml-large-v3-turbo-q5_0.bin").unwrap().kind,
             Kind::Speech
+        );
+        // The helpers run in llama-server: their projector is required.
+        for id in ["qwen3-asr-1.7b", "nuqta-ocr-4b"] {
+            let e = by_id(id).unwrap();
+            assert!(matches!(e.kind, Kind::Asr | Kind::Ocr) && e.mmproj.is_some());
+        }
+        assert_eq!(
+            by_id("qwen3-asr-1.7b").unwrap().mmproj_name(),
+            "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf"
         );
         // The read-aloud voice, from its repo's onnx/ folder.
         let tts = by_id("mms-tts-ara").unwrap();
