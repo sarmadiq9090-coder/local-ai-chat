@@ -123,8 +123,8 @@ export default [
   {
     id: "online",
     words: ["على الانترنت", "مكان المحادثه", "chatgpt", "gemini", "claude", "جهازي", "online mode", "on my device"],
-    ar: "[[mode_label]] (أعلى النافذة): [[mode_local]] (افتراضي، كل شيء على جهازك) أو [[mode_online]] لفتح مواقع ذكاء اصطناعي بحسابك داخل ليمون؛ ليمون لا يقرأ تلك الصفحات ولا يرسل لها محادثاتك.",
-    en: "[[mode_label]] (top of the window): [[mode_local]] (default, everything on this PC) or [[mode_online]] to open AI sites with your own account inside Lemon; Lemon never reads those pages or sends them your chats.",
+    ar: "[[mode_label]] (أعلى الشريط الجانبي): [[mode_local]] (افتراضي، كل شيء على جهازك) أو [[mode_online]] لفتح مواقع ذكاء اصطناعي بحسابك داخل ليمون؛ ليمون لا يقرأ تلك الصفحات ولا يرسل لها محادثاتك.",
+    en: "[[mode_label]] (top of the sidebar): [[mode_local]] (default, everything on this PC) or [[mode_online]] to open AI sites with your own account inside Lemon; Lemon never reads those pages or sends them your chats.",
   },
   {
     id: "advanced",

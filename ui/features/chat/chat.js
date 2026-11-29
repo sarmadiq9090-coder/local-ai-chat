@@ -749,7 +749,7 @@ export async function send(presetText) {
   if (!conv.title) conv.title = titleFrom(text || attachments[0]?.name) || t("untitled");
 
   setComposer("");
-  offToolBar(text);
+  offToolBar(text).catch(() => {});
   if (isNew) { state.current = conv; emit("current"); } // also renders
   else renderConversation();
   persistConversation(conv);

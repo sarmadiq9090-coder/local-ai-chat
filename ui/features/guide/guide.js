@@ -18,7 +18,7 @@ import { loadCatalog } from "../models/catalog.js";
 import { offerDownload } from "../models/downloads.js";
 import { toolsFor } from "../tools/tools.js";
 import sections from "./sections.js";
-import { isAboutLemon, rankSections, offTools, snapshot, toolPatch, TOOLS } from "./match.js";
+import { isAboutLemon, rankSections, offTools, snapshot, toolPatch, toolState, TOOLS } from "./match.js";
 import { dictionary, resolve, fill } from "./names.js";
 import strings from "./strings.js";
 
@@ -59,7 +59,9 @@ const langOf = text => (/[؀-ۿ]/.test(text) ? "ar" : /[a-z]/i.test(text) ? "en"
 /** The per-turn note for `text`, or "" when it is neither about Lemon nor asks for an off tool. */
 export async function selfNote(text) {
   const s = state.settings || {};
-  const offs = offTools(text, s);
+  const asks = offTools(text, s).length || isAboutLemon(text, sections);
+  const facts = asks || /ارسم|رسم|draw|image|picture|صوره/i.test(text) ? await lemonFacts().catch(() => ({})) : {};
+  const offs = offTools(text, s, facts);
   if (!isAboutLemon(text, sections) && !offs.length) return "";
   const lang = langOf(text);
   const dict = dictionary(lang);
@@ -70,7 +72,6 @@ export async function selfNote(text) {
     if (sec && !picked.includes(sec)) picked.unshift(sec);
   }
   if (!picked.length) picked.push(sections[0]); // a general question about Lemon: where things are
-  const facts = await lemonFacts().catch(() => ({}));
   const names = st => offs.filter(o => o.state === st).map(o => label(TOOLS.find(x => x.id === o.id).label)).join("، ");
   return [
     label("gd_note_head"),
@@ -79,6 +80,8 @@ export async function selfNote(text) {
     snapshot(s, facts, label),
     names("off") && label("gd_note_off", { tools: names("off") }),
     names("ollama") && label("gd_note_ollama", { tools: names("ollama") }),
+    names("missing") && label("gd_note_missing"),
+    names("unsuitable") && label("gd_note_unsuitable"),
   ].filter(Boolean).join("\n") + ")";
 }
 
@@ -95,42 +98,47 @@ export function withSelf(system) {
 export async function enableTool(id) {
   const tool = TOOLS.find(x => x.id === id);
   if (!tool) return false;
+  if (id === "draw" && toolState("draw", state.settings || {}) === "on") { await offerDrawModel(); return true; }
   if (tool.confirm) {
     const ok = await confirmDialog(t(`gd_confirm_${id}`), { title: t("gd_confirm_title"), okText: t("gd_confirm_ok") });
     if (!ok) return false;
   }
   try { await saveSettings(toolPatch(id)); } catch { return false; }
   toast(t("gd_turned_on", { tool: t(tool.label) }), "success", 5000);
-  if (id === "draw") {
-    const img = (await lemonFacts(true)).image;
-    if (img && !img.model && img.entry && img.gate?.mode !== "off") {
-      offerDownload({ ...img.entry, size: Math.max(0, (img.size || 0) - (img.partial || 0)) + (img.engine_download || 0) });
-    }
-  }
+  if (id === "draw") await offerDrawModel();
   factsCache = null;
   return true;
+}
+
+/** Offer the drawing model's download when it is missing (and this PC can draw). */
+async function offerDrawModel() {
+  const img = (await lemonFacts(true)).image;
+  if (img && !img.model && img.entry && img.gate?.mode !== "off") {
+    offerDownload({ ...img.entry, size: Math.max(0, (img.size || 0) - (img.partial || 0)) + (img.engine_download || 0) });
+  }
 }
 
 let bar = null;
 
 /** Show the "this tool is off" bar for `text` (hidden when nothing it asks for is off). */
-export function offToolBar(text) {
-  const offs = offTools(text, state.settings || {});
+export async function offToolBar(text) {
+  const facts = offTools(text, state.settings || {}).length || /ارسم|رسم|draw/i.test(text) ? await lemonFacts().catch(() => ({})) : {};
+  const offs = offTools(text, state.settings || {}, facts);
   bar?.remove();
   bar = null;
   if (!offs.length) return;
   const rows = offs.map(o => {
     const tool = TOOLS.find(x => x.id === o.id);
     const name = t(tool.label);
-    const onBtn = o.state === "off"
+    const onBtn = o.state === "off" || o.state === "missing"
       ? el("button", { class: "btn small primary", type: "button", onclick: async e => {
           e.currentTarget.disabled = true;
           if (await enableTool(o.id)) row.remove(); else e.currentTarget.disabled = false;
           if (bar && !bar.querySelector(".gd-row")) close();
-        } }, t("gd_bar_on"))
+        } }, t(o.state === "missing" ? "gd_bar_get" : "gd_bar_on"))
       : null;
     const row = el("div", { class: "gd-row" },
-      el("span", { class: "gd-text", dir: "auto" }, t(o.state === "ollama" ? "gd_bar_ollama" : "gd_bar_off", { tool: name })), onBtn);
+      el("span", { class: "gd-text", dir: "auto" }, t(`gd_bar_${o.state}`, { tool: name })), onBtn);
     return row;
   });
   const close = () => { bar?.remove(); bar = null; };

@@ -72,13 +72,14 @@ export function rankSections(text, sections, max = 3) {
  */
 export const TOOLS = [
   { id: "web", label: "gd_tool_web", section: "web", kiwi: true, need: ["kiwi_tools", "web_search"],
-    ask: /((ابحث|بحث|دور|فتش|شوف)\b.{0,40}(الانترنت|انترنت|النت|الويب|جوجل|غوغل|google|ويكيبيديا))|((اخر|احدث|اليوم) .{0,10}(الاخبار|اخبار))|(الاخبار اليوم)|(سعر .{0,30} (اليوم|الان))|(search (the )?(web|internet|online))|(look (it |this )?up online)|(latest news)|(on the internet)/ },
+    ask: /((ابحث|بحث|دور|فتش|شوف)\b.{0,40}(الانترنت|انترنت|النت|الويب|جوجل|غوغل|google|ويكيبيديا))|((اخر|احدث|اليوم) .{0,10}(الاخبار|اخبار))|(الاخبار اليوم)|(سعر .{0,30} (اليوم|الان))|(search (the )?(web|internet|online))|(look (it |this )?up online)|(latest news)/ },
   { id: "code", label: "gd_tool_code", section: "coding", kiwi: true, need: ["kiwi_tools", "kiwi_pc_tools", "kiwi_code_tools"], confirm: true,
-    ask: /(powershell|باورشل|بور شل|\bcmd\b|terminal|سكربت|سكريبت|(شغل|نفذ|جرب) (هذا |لي )?(الكود|الامر|السكربت|السكريبت|كود)|run (this |the |a )?(code|command|script)|execute (this|the|a) (code|command|script))/ },
+    // A request to RUN something (not to write a script: the model writes code without tools).
+    ask: /((شغل|نفذ|جرب)( لي)?( هذا| هذه| ذا)? ?(الامر|الكود|السكربت|السكريبت|امر|كود|سكربت|سكريبت|الاوامر)|(شغل|نفذ) .{0,30}(باورشل|powershell|بايثون|python|cmd|terminal)|\b(run|execute) (this |the |a |my |that )?(powershell |python |node )?(code|command|script)s?\b|\brun (it|this) (in|on) (powershell|cmd|the terminal)\b)/ },
   { id: "screen", label: "gd_tool_screen", section: "screen", kiwi: true, need: ["kiwi_tools", "kiwi_screen_tools"], confirm: true,
     ask: /((اضغط|انقر|كبس) على .{0,30}(الشاشه|زر|الزر|ايقونه))|(على شاشتي)|(في شاشتي)|(تحكم (في|ب)(ال)?شاشه)|(حرك (الماوس|الفاره))|(click (on )?(the |this )?(button|icon|screen))|(on my screen)|(control (my|the) screen)/ },
   { id: "pc", label: "gd_tool_pc", section: "pc-tools", kiwi: true, need: ["kiwi_tools", "kiwi_pc_tools"],
-    ask: /(ملفاتي|مجلدي|مجلد (التنزيلات|المستندات|الصور)|سطح المكتب|(احذف|انسخ|انقل|رتب|نظم|افتح|اعد تسميه) (ال)?(ملف|ملفات|مجلد)|افتح (برنامج|تطبيق)|my files|my folder|(the |my )?desktop|downloads folder|(delete|copy|move|rename|organi[sz]e|open) (the |my |this )?(file|files|folder))/ },
+    ask: /(ملفاتي|مجلدي|مجلد (التنزيلات|المستندات|الصور)|(على|في) سطح المكتب|(احذف|انسخ|انقل|رتب|نظم|افتح|اعد تسميه) (ال)?(ملف|ملفات|مجلد)|افتح (برنامج|تطبيق)|my files|my folder|(on|in) (the |my )desktop|downloads folder|(delete|copy|move|rename|organi[sz]e|open) (the |my |this )?(file|files|folder))/ },
   { id: "memory", label: "gd_tool_memory", section: "memory", kiwi: false, need: ["memory_enabled"],
     ask: /(تذكر (ان|اني|انني|هذا|هذه)|احفظ (في|ب)ذاكرتك|احفظ هذه المعلومه|لا تنس (ان|اني)|remember (that|this|my)|save (this|that) (to|in) (your )?memory)/ },
   { id: "draw", label: "gd_tool_draw", section: "draw", kiwi: true, need: ["kiwi_tools"],
@@ -88,21 +89,26 @@ export const TOOLS = [
 /** Whole patch turning tool `id` on (all the switches it needs). */
 export const toolPatch = id => Object.fromEntries((TOOLS.find(x => x.id === id)?.need || []).map(k => [k, true]));
 
-/** "on" | "off" | "ollama" (a Kiwi tool can't run on Ollama) for tool `id` with `settings`. Pure. */
-export function toolState(id, settings = {}) {
+/**
+ * "on" | "off" | "ollama" (a Kiwi tool can't run on Ollama) for tool `id` with `settings`; drawing
+ * also "missing" (its model isn't downloaded) or "unsuitable" (this PC can't draw), from `facts.draw`. Pure.
+ */
+export function toolState(id, settings = {}, facts = {}) {
   const tool = TOOLS.find(x => x.id === id);
   if (!tool) return "off";
   if (tool.kiwi && settings.engine === "ollama") return "ollama";
+  if (id === "draw" && facts.draw === "unsuitable") return "unsuitable";
+  if (id === "draw" && facts.draw === "no") return "missing";
   // memory_enabled defaults to on (missing = on); the others are on only when true.
   const on = k => (k === "memory_enabled" ? settings[k] !== false : !!settings[k]);
   return tool.need.every(on) ? "on" : "off";
 }
 
-/** Tools `text` asks for that can't run now: [{id, state}] ("off" | "ollama"). Pure. */
-export function offTools(text, settings = {}) {
+/** Tools `text` asks for that can't run now: [{id, state}] (toolState's, never "on"). Pure. */
+export function offTools(text, settings = {}, facts = {}) {
   const n = normalizeAr(text);
   return TOOLS.filter(x => x.ask.test(n))
-    .map(x => ({ id: x.id, state: toolState(x.id, settings) }))
+    .map(x => ({ id: x.id, state: toolState(x.id, settings, facts) }))
     .filter(x => x.state !== "on");
 }
 

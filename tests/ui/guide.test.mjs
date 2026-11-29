@@ -41,6 +41,20 @@ test("a request for a tool that is off is found", () => {
   assert.deepEqual(offTools("ما معنى كلمة سلام؟", DEFAULTS), []);
 });
 
+test("writing code or talking about the internet is not a tool request", () => {
+  for (const q of ["اكتب لي سكربت PowerShell يسرد الملفات", "Write a PowerShell script that lists files", "ما هو الإنترنت؟",
+    "explain how the terminal works", "ما هو سطح المكتب في ويندوز؟", "I read it on the internet"]) {
+    assert.deepEqual(offTools(q, DEFAULTS), [], q);
+  }
+  assert.deepEqual(offTools("نفّذ هذا الأمر في باورشل", DEFAULTS), [{ id: "code", state: "off" }]);
+});
+
+test("drawing: a missing model or a weak PC is reported, not hidden", () => {
+  assert.deepEqual(offTools("ارسم لي قطة", DEFAULTS, { draw: "no" }), [{ id: "draw", state: "missing" }]);
+  assert.deepEqual(offTools("ارسم لي قطة", DEFAULTS, { draw: "unsuitable" }), [{ id: "draw", state: "unsuitable" }]);
+  assert.deepEqual(offTools("ارسم لي قطة", DEFAULTS, { draw: "yes" }), []);
+});
+
 test("a child switch counts as off while its parent is off", () => {
   assert.equal(toolState("code", { kiwi_tools: true, kiwi_pc_tools: false, kiwi_code_tools: true }), "off");
   assert.equal(toolState("memory", {}), "on"); // missing = on (config default)
