@@ -30,7 +30,7 @@ Current version: **3.3.0**. What changed in each release: [CHANGELOG.md](CHANGEL
   - **Gemma 4 E2B** is the default model.
   - Also: Gemma 4 E4B, Gemma 4 26B-A4B, Qwen3.5 (0.8B to 9B) and Qwen3.6 35B-A3B.
   - Lemon suggests what fits your PC: Gemma 4 26B-A4B with 32 GB RAM and an 8 GB
-    GPU, Qwen3.6 35B-A3B with about 48 GB RAM.
+    GPU, Qwen3.6 35B-A3B with an 8 GB GPU and about 48 GB RAM.
 - **"Set up Lemon":** one page that lists every capability and what suits this PC,
   with sizes, free disk space and "Download everything".
 - **Lemon's notebook:** long chats are summarised quietly and recalled, so they never
@@ -124,8 +124,8 @@ These are from an earlier version; the 3.x interface has more buttons.
    ```powershell
    (Get-FileHash .\local-ai-chat.exe -Algorithm SHA256).Hash
    ```
-3. On first run, "Set up Lemon" opens: download the engine and the model it
-   suggests for your PC.
+3. On first run you pick the language, then the welcome dialog opens: download the
+   Lemon engine (about 40 MB) there, then the model "Set up Lemon" suggests for your PC.
 
 > Windows SmartScreen may warn about an app that isn't signed with a certificate.
 > Choose "More info → Run anyway", or build it yourself from source.
@@ -197,7 +197,8 @@ assistants, models, WebView2 profile, and exports in `<folder>\exports`).
   reachable from your network.
 - **No telemetry, analytics, accounts or ads.**
 - Lemon only goes online for things you ask for:
-  - downloading the engine (from llama.cpp's GitHub releases) and models (from Hugging Face);
+  - downloading the engine and the optional voice and drawing engines (from their
+    projects' GitHub releases) and models (from Hugging Face), each checked against a pinned SHA-256;
   - the update check against this repository's GitHub Releases, on start and every
     6 hours (can be turned off in Settings);
   - web search, when you turn it on;

@@ -20,6 +20,7 @@
 - [x] **WP8 أدوات كيوي:** بحث InstaFind، وقراءة ملف بعد موافقتك، والتفقيط، وتذكير بملف `.ics`. توسّعت في 3.1 (انظر أدناه).
 - [x] **WP9 حزمة المتجر:** ميزة `store`، وحزمة MSIX لـ x64 وarm64، وCI (`store.yml`).
 - [x] **WP10 سياسة المتجر 11.16:** زر «إبلاغ» تحت كل رد، وتنبيه أن الردود من الذكاء الاصطناعي، وقسم «حول» للخصوصية، والإشعارات القانونية.
+- [ ] **WP11 بوابات الإصدار** (صائد الأخطاء، أدوات التعذيب، مختبر بلا كود، الجودة، فحص المالك): نتيجتها غير مسجّلة في هذا الملف.
 - [ ] **WP12 الإرسال إلى المتجر:** لم يُرسل ليمون إلى المتجر بعد. ينتظر الخطوة 1 من خطوات المالك أدناه (قيم `packaging/msix/identity.json` ما زالت فارغة).
 
 ### ما أُضيف بعد 3.0
@@ -56,7 +57,7 @@
 ### English summary
 **Current version: 3.3.0** (2026-11-29), with a built-in llama.cpp engine; Ollama remains an option. The 3.0 plan (owner-approved council plan, `fastkiwi-ai-brain/projects/lemon/council/2026-11-28-lemon-upgrade-plan.md`) shipped across 3.0.0–3.3.0, except the Store submission. What goes into the next release is not decided yet. The weekly "Monday train" is cancelled (D-109, 2026-12-01): Lemon releases when the owner orders it, each release with its own approval.
 - **Shipped in 3.0:** bundled `llama-server` b12823 Vulkan sidecar with Ollama as an option (WP1); pinned model catalog with verified, resumable downloads (WP2); «على جهازي | على الإنترنت» mode switch and first run, with the starter model inside the Store package (WP3); hybrid BM25 + vector retrieval with InstaFind's Arabic normaliser (WP4); Arabic model evaluation (WP5); online mode tabs (WP6); the Arabic Windows Helper (WP7); Kiwi tools (WP8); the `store` feature, MSIX packaging and `store.yml` (WP9); the report button, AI disclosure, privacy and notices (WP10). `/api/ollama/*` was removed.
-- **Not done:** the Store submission (WP12). The package identity in `packaging/msix/identity.json` is still TODO.
+- **Status not recorded here:** the release gates (WP11). **Not done:** the Store submission (WP12). The package identity in `packaging/msix/identity.json` is still TODO.
 - **Added since:** 3.1.0: Lemon's notebook, wider Kiwi tools behind approval cards, dictation and read-aloud, draw mode, background downloads, 7 themes. 3.2.0: Qwen3.6 35B-A3B, Qwen3-ASR, Nuqta OCR. 3.3.0: "Set up Lemon", self-knowledge, settings tabs, the `Lemon-Setup-x64.exe` installer.
 - **Owner steps:** reserve the name in Partner Center and paste the Product identity; drag the package and screenshots in at submission; the final owner check; the minisign update-signing keys (until then releases ship without `.minisig` and the app checks sha256 only).
 - **Ideas, not decided:** LoRA fine-tune only if the evaluation shows a gap; speculative decoding only with at least 15% speed gain; cache persistence. Nothing paid.
