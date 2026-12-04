@@ -122,7 +122,6 @@ const QWEN36_LICENCE: &str = "https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/m
 const GEMMA_LICENCE: &str = "https://ai.google.dev/gemma/docs/gemma_4_license";
 const MIT_BGE: &str = "https://huggingface.co/BAAI/bge-m3/blob/main/LICENSE";
 const MIT_WHISPER: &str = "https://github.com/openai/whisper/blob/main/LICENSE";
-const CC_BY_NC: &str = "https://creativecommons.org/licenses/by-nc/4.0/";
 
 /// Pinned entries, checked against the HF API on 2026-11-28 (Qwen3.6, Qwen3-ASR and Nuqta on 2026-11-29).
 pub const CATALOG: &[CatalogEntry] = &[
@@ -534,35 +533,6 @@ pub const CATALOG: &[CatalogEntry] = &[
             en: "Reads Arabic text from images and scanned pages very accurately (fewer errors than the chat model on hard images). Used only on request; not for chat.",
         },
     },
-    // Read-aloud voice (`crate::voice::tts`): Meta's MMS Arabic VITS voice (reads plain,
-    // undiacritized Arabic letters; 16 kHz), the ONNX export from Xenova (Transformers.js).
-    // CC-BY-NC-4.0: allowed because Lemon is free (owner decision D-087).
-    CatalogEntry {
-        id: "mms-tts-ara",
-        name: "Arabic voice (MMS)",
-        kind: Kind::Tts,
-        repo: "Xenova/mms-tts-ara",
-        revision: "e9dd80f91dcc6fb96b590806bb15421ec6d381c4",
-        model: CatalogFile {
-            file: "model.onnx",
-            size: 114_259_574,
-            sha256: "2013fb0953a5689568b2abc1c2596ec1711c938d5ddbeabc73e2a41fc8efa08e",
-        },
-        mmproj: None,
-        params: "36M",
-        moe: false,
-        thinking: false,
-        ctx: 0,
-        starter: false,
-        tools: false,
-        arabic: "ok",
-        licence: "CC-BY-NC-4.0",
-        licence_url: CC_BY_NC,
-        desc: Text {
-            ar: "صوت عربي لقراءة الردود بصوت عالٍ (يعمل على المعالج، بلا إنترنت). لا يصلح للمحادثة.",
-            en: "An Arabic voice that reads replies aloud (runs on the CPU, offline). Not for chat.",
-        },
-    },
 ];
 
 /// Image models (`crate::imagegen`), kept out of [`CATALOG`] so the chat model
@@ -860,13 +830,9 @@ mod tests {
             by_id("qwen3-asr-1.7b").unwrap().mmproj_name(),
             "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf"
         );
-        // The read-aloud voice, from its repo's onnx/ folder.
-        let tts = by_id("mms-tts-ara").unwrap();
-        assert_eq!(tts.kind, Kind::Tts);
-        assert_eq!(
-            tts.url(tts.model.file),
-            "https://huggingface.co/Xenova/mms-tts-ara/resolve/e9dd80f91dcc6fb96b590806bb15421ec6d381c4/onnx/model.onnx"
-        );
+        // The read-aloud voice (MMS, CC-BY-NC-4.0) was withdrawn: not offered or downloaded.
+        assert!(by_id("mms-tts-ara").is_none());
+        assert!(CATALOG.iter().all(|e| e.kind != Kind::Tts));
     }
 
     #[test]

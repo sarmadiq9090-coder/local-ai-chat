@@ -4,6 +4,12 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### العربية
+- 🔊 **القراءة بصوت عالٍ بأصوات ويندوز:** لم يعد ليمون يعرض تنزيل الصوت العربي MMS، لأن ترخيصه (CC BY-NC 4.0) يمنع الاستخدام التجاري. تُقرأ الردود العربية بصوت ويندوز العربي، ويشرح ليمون كيف تضيفه مجانًا. من نزّل الصوت من قبل يبقى يعمل عنده كما هو.
+
+### English
+- 🔊 **Read-aloud uses the Windows voices:** Lemon no longer offers the MMS Arabic voice, whose licence (CC BY-NC 4.0) forbids commercial use. Arabic replies are read with a Windows Arabic voice, and Lemon explains how to add one for free. A copy that was already downloaded keeps working.
+
 ## [3.3.0] — 2026-11-29
 
 ### العربية

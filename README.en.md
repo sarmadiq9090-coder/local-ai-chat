@@ -71,10 +71,8 @@ turned off in Settings.
 ### Voice, drawing and writing
 - **Dictation:** speak instead of typing and review the text before sending.
   It uses Qwen3-ASR on the CPU, with Whisper as the fallback.
-- **Read aloud** uses the Windows voices installed on your PC, or an optional
-  Arabic voice (Meta's MMS) that you download yourself.
-  - That voice is licensed **CC BY-NC 4.0 (non-commercial use only)**, and its
-    licence is shown before the download.
+- **Read aloud** uses the Windows voices installed on your PC. For Arabic, add an
+  Arabic voice once in Windows Settings (Time & language → Speech); Lemon shows the steps.
 - **Draw mode:** pictures from a prompt, with Z-Image-Turbo on GPUs and SD-Turbo on the CPU.
 - **Writing tool:** proofreading, Arabic ↔ English translation, formal, simpler
   or shorter rewrites, and ready templates.

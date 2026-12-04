@@ -45,15 +45,18 @@ async fn hardware(s: &AppState) -> Hardware {
 struct FullStatus {
     #[serde(flatten)]
     stt: Status,
-    /// The local read-aloud voice.
-    tts: tts::Status,
+    /// The local read-aloud voice: only when a copy is already downloaded AND its engine is
+    /// there, i.e. it works now (the MMS voice is withdrawn and no longer offered,
+    /// `crate::voice::tts`); else null, and the UI reads Arabic with a Windows voice. A
+    /// copy without its engine is not offered for repair: that would need a download.
+    tts: Option<tts::Status>,
 }
 
 async fn status(State(s): State<AppState>) -> Json<FullStatus> {
     let hw = hardware(&s).await;
     Json(FullStatus {
         stt: voice::status(&s.paths, &hw.setting, &hw.devices, &hw.llama_exe).await,
-        tts: tts::status(&s.paths),
+        tts: Some(tts::status(&s.paths)).filter(|t| t.model && t.engine),
     })
 }
 
