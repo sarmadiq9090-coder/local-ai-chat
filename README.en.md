@@ -2,67 +2,99 @@
 
 [العربية](README.md) · **English**
 
-**Lemon** (Local AI Chat) is a lightweight Windows desktop app
-for chatting and coding with AI models that run **entirely on your own PC**
-through [Ollama](https://ollama.com). It is a single `.exe` with its own
-window, an Arabic-first (RTL) interface with an English translation, and no
-cloud services, accounts or telemetry.
+**Lemon** is a Windows desktop app for chatting with AI models that run
+**entirely on your own PC**. It brings its own engine
+([llama.cpp](https://github.com/ggml-org/llama.cpp)), so it needs no Ollama,
+account or subscription, and it works offline once the engine and a model are
+downloaded. The interface is Arabic-first (right-to-left) with a full English
+translation. No telemetry, accounts or ads.
 
-Under the hood it is a small Rust program: an [axum](https://github.com/tokio-rs/axum)
+Under the hood it is a Rust program: an [axum](https://github.com/tokio-rs/axum)
 server on `127.0.0.1` serves an embedded HTML/JS UI to a native
 [tao](https://github.com/tauri-apps/tao) + [wry](https://github.com/tauri-apps/wry)
-(WebView2) window, and proxies requests to your local Ollama.
+(WebView2) window and runs `llama-server` in the background on the same loopback address.
+
+Current version: **3.3.0**. What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 
 [![CI](https://github.com/sarmadiq9090-coder/local-ai-chat/actions/workflows/ci.yml/badge.svg)](https://github.com/sarmadiq9090-coder/local-ai-chat/actions/workflows/ci.yml)
 
 ## Features
 
-Available now (v2.2):
+### Chat and models
+- Streaming answers with stop, copy, regenerate and edit-and-resend, and
+  "Deep thinking" for models that support it.
+- **Built-in engine:** llama.cpp (Vulkan) on the GPU or the CPU, listening on
+  `127.0.0.1` only and closed with Lemon. Ollama remains an option.
+- **A curated model catalog tested on Arabic.** Every file is pinned by SHA-256,
+  and downloads run in the background and resume after a break.
+  - **Gemma 4 E2B** is the default model.
+  - Also: Gemma 4 E4B, Gemma 4 26B-A4B, Qwen3.5 (0.8B to 9B) and Qwen3.6 35B-A3B.
+  - Lemon suggests what fits your PC: Gemma 4 26B-A4B with 32 GB RAM and an 8 GB
+    GPU, Qwen3.6 35B-A3B with about 48 GB RAM.
+- **"Set up Lemon":** one page that lists every capability and what suits this PC,
+  with sizes, free disk space and "Download everything".
+- **Lemon's notebook:** long chats are summarised quietly and recalled, so they never
+  hit a "context full" error.
+- **Images:** attach a picture for a model that reads images, or use "Read the text
+  from an image accurately" (Nuqta, for scanned Arabic pages).
+- **Lemon explains itself:** questions about its features and settings get answers
+  with the real button and tab names.
 
-- One portable `.exe`, its own window and icon; only one instance runs at a time.
-- ChatGPT/Claude-style chat UI in **Arabic and English** — switch live in Settings,
-  with correct right-to-left / left-to-right layout everywhere.
-- **Custom assistants with a knowledge base (RAG)** — give an assistant your files
-  (PDF, text, code) and notes; it retrieves the relevant passages, answers **only**
-  from them in strict mode, and shows its sources under each answer.
-  Uses a local multilingual embedding model (`bge-m3`).
-  - **Deep understanding** (v2.2, on for new assistants): the chat model reads each
-    document once and writes a structured digest (outline, numbers, conditions),
-    follow-up questions are rewritten into standalone searches, and the model gets
-    the matching passages with their neighbours in a larger context (16k by default).
-    Better answers to broad questions and comparisons; indexing is slower: on an
-    RTX 2070 (8 GB) with qwen3:8b a 6-page Arabic PDF took ~95 s and a 5-page
-    English PDF ~37 s (about 1 s without deep understanding).
-  - Instruction templates (legal, tutor, support, research, HR, technical docs),
-    a "what did it read?" view of each document's extracted text and digest
-    (editable), and a test panel that shows the retrieved passages and the answer.
-  - The embedding model is picked from a suggested list (size, Arabic support,
-    fit for your PC, installed or not) with a download button; any other tag can be typed.
-  - Scanned PDFs (images without text) can't be read: upload an OCR'd copy.
+### Assistants and your knowledge
+- **Custom assistants with a knowledge base (RAG):** give an assistant your files
+  (PDF, text, code) and notes; it answers from them and shows its sources.
+  - Hybrid search: meaning (BGE-M3 embeddings) plus exact words (BM25), with
+    Arabic normalisation (hamza forms, diacritics, digits).
+  - **Deep understanding:** the chat model reads each document once and writes a
+    structured digest, for better answers to broad questions and comparisons.
+  - Instruction templates, a "what did it read?" view and a test panel.
+  - Scanned PDFs (images without text) can't be read: upload a copy with text.
+- **Windows Helper:** a built-in assistant with about 120 short Arabic articles on
+  common Windows 10/11 problems, with an "Open this setting" button.
+
+### Kiwi tools (with your approval)
+Every tool that changes something asks first on a card, and each group can be
+turned off in Settings.
+- Search your files (through InstaFind), and read and summarise a file you pick.
+- Manage files: create, copy, move and rename. Deletion goes to the Recycle Bin
+  only, and changes can be undone.
+- Write Word and PDF documents. Ask about a whole folder, compare two files, and
+  turn PDF tables into Excel.
+- Amounts in words (tafqit), and `.ics` reminders for Remember Me.
+- Long-term memory, and tasks that run in the background.
+- Off until you turn them on:
+  - **Coding:** run code and PowerShell commands, with a card for each run.
+  - **Web search:** only through free official APIs, such as Wikipedia, GitHub,
+    Stack Overflow, open-access papers and the Quran.
+  - **Screen control** (experimental).
+
+### Voice, drawing and writing
+- **Dictation:** speak instead of typing and review the text before sending.
+  It uses Qwen3-ASR on the CPU, with Whisper as the fallback.
+- **Read aloud** uses the Windows voices installed on your PC, or an optional
+  Arabic voice (Meta's MMS) that you download yourself.
+  - That voice is licensed **CC BY-NC 4.0 (non-commercial use only)**, and its
+    licence is shown before the download.
+- **Draw mode:** pictures from a prompt, with Z-Image-Turbo on GPUs and SD-Turbo on the CPU.
+- **Writing tool:** proofreading, Arabic ↔ English translation, formal, simpler
+  or shorter rewrites, and ready templates.
+- **Live preview** of HTML/JS/SVG (small games, pages), with captured errors and an
+  "ask for a fix" button. Syntax highlighting works offline.
+
+### Also
+- **Online mode:** ChatGPT, Claude, DeepSeek and Copilot in tabs inside Lemon, with
+  your own account. Each site has separate data that you can clear. Gemini opens in
+  your browser.
+- Save a reply as Word, PDF or Markdown. Search and rename conversations.
+- 7 colour themes, Arabic or English, and Western (123) or Arabic-Indic (١٢٣) digits.
 - **Auto-update** from GitHub Releases with one click, verified with SHA-256
   (can be turned off in Settings).
-- Streaming answers with stop, copy, regenerate and edit-and-resend.
-- Code blocks with syntax highlighting (bundled highlight.js, works offline).
-- Live preview: run HTML/JS/SVG code (pages, small games) in a sandboxed side panel;
-  console output and runtime errors are captured, with an "ask for a fix" button.
-- Conversations saved on disk, with search, rename and delete.
-- Attach text and source-code files to a message (button or drag & drop).
-- Export a conversation to Markdown.
-- Settings: system prompt, temperature (creativity), context length, light/dark/system theme.
-- Model manager: download (pull) and delete Ollama models from inside the app,
-  with a suggested-models catalog rated against your GPU/RAM.
-- Starts Ollama automatically if it is installed but not running.
-
-- The local server only accepts requests from the app itself (Host/Origin check
+- The local server only accepts requests from the app itself (a Host/Origin check
   against other websites and DNS rebinding).
 
-Planned (see [ROADMAP.md](ROADMAP.md), Arabic):
-
-- Tool calling (read/write files and run commands in a project folder, with
-  your approval for each step), image input for vision models, prompt
-  templates, tray icon and quick-ask window, installer, GPU/memory monitor.
-
 ## Screenshots
+
+These are from an earlier version; the 3.x interface has more buttons.
 
 | English | العربية |
 |---|---|
@@ -73,35 +105,32 @@ Planned (see [ROADMAP.md](ROADMAP.md), Arabic):
 ## Requirements
 
 - **Windows 10 or 11** (64-bit).
-- **Microsoft Edge WebView2 Runtime** — preinstalled on Windows 11 and on
-  up-to-date Windows 10. If missing, get the
+- **Microsoft Edge WebView2 Runtime.** It is preinstalled on Windows 11 and on
+  up-to-date Windows 10. If it is missing, Lemon shows the link to the free
   [Evergreen runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
-- **[Ollama](https://ollama.com/download)** installed locally (the app talks to
-  `http://127.0.0.1:11434` by default; changeable in Settings).
-- **Recommended:** an NVIDIA/AMD GPU with 8 GB+ VRAM and 16 GB+ RAM. Small
-  models (1–4B parameters) also run on CPU only, just slower. The in-app model
-  catalog tells you which models fit your hardware.
+- **Recommended:** a GPU with Vulkan support and 8 GB of VRAM. Small models also
+  run on the CPU alone, more slowly. "Set up Lemon" tells you what fits your PC.
+- An internet connection once, to download the engine (about 40 MB) and a model.
 
 ## Install
 
-1. Install [Ollama](https://ollama.com/download).
-2. Download the installer `Lemon-Setup-x64.exe` from the
+1. Download the installer `Lemon-Setup-x64.exe` from the
    [latest release](https://github.com/sarmadiq9090-coder/local-ai-chat/releases/latest)
-   and run it. It installs for your account only (no admin prompt) into
-   `%LOCALAPPDATA%\Programs\Lemon`, adds Lemon to the Start menu (and optionally the
-   desktop), and appears in Settings → Apps for uninstalling. Uninstalling keeps your
-   chats and settings (`%APPDATA%\LocalAiChat`) and downloaded models
-   (`%LOCALAPPDATA%\LocalAiChat`).
-3. Prefer a portable copy? Download `local-ai-chat.exe` instead, optionally verify it
-   against `local-ai-chat.exe.sha256`, and run it from any folder:
+   and run it.
+   - It installs for your account only (no admin prompt) into
+     `%LOCALAPPDATA%\Programs\Lemon`, and adds Lemon to the Start menu.
+   - Uninstall it from Settings → Apps. Uninstalling keeps your chats and settings
+     (`%APPDATA%\LocalAiChat`) and downloaded models (`%LOCALAPPDATA%\LocalAiChat`).
+2. Prefer a portable copy? Download `local-ai-chat.exe` instead. You can check it
+   against `local-ai-chat.exe.sha256`, then run it from any folder:
    ```powershell
    (Get-FileHash .\local-ai-chat.exe -Algorithm SHA256).Hash
    ```
-4. Open **Models** in the app and download a model (for example a small
-   `qwen` or `gemma` model to start).
+3. On first run, "Set up Lemon" opens: download the engine and the model it
+   suggests for your PC.
 
-> Windows SmartScreen may warn about an unsigned app downloaded from the
-> internet. Choose "More info → Run anyway", or build it yourself from source.
+> Windows SmartScreen may warn about an app that isn't signed with a certificate.
+> Choose "More info → Run anyway", or build it yourself from source.
 
 ## Build from source
 
@@ -119,8 +148,9 @@ cargo build --release
 # -> target\release\local-ai-chat.exe
 ```
 
-The UI in `ui/` is embedded into the exe at build time, so the release binary
-is fully self-contained.
+The UI in `ui/` is embedded into the exe at build time. The engine and the models
+are not part of the build: the app downloads them when needed, each pinned by
+size and SHA-256 (`engine/*.toml`, `src/engine/catalog.rs`).
 
 ### Development mode
 
@@ -149,35 +179,38 @@ cargo clippy           # lints
 | Conversations | `%APPDATA%\LocalAiChat\conversations\` (one JSON file each) |
 | Settings | `%APPDATA%\LocalAiChat\settings.json` |
 | Assistants + knowledge | `%APPDATA%\LocalAiChat\assistants\` |
+| Downloaded models | `%LOCALAPPDATA%\LocalAiChat\models\` |
 | WebView2 profile / cache | `%LOCALAPPDATA%\LocalAiChat\webview\` |
 | Exports | `Documents\LocalAiChat\` |
 | Crash log (why the app last closed unexpectedly; attach it to bug reports) | `%APPDATA%\LocalAiChat\crash.txt` |
-| Models | Managed by Ollama (default `%USERPROFILE%\.ollama\models`) |
 
-To reset the app, close it and delete the `LocalAiChat` folders above. Your
-models are not affected.
+To reset the app, close it and delete the `LocalAiChat` folders above (this also
+removes the downloaded models).
 
 **Portable / separate data:** set the environment variable `LOCALAI_DATA_DIR` to a
 folder and the app keeps everything there instead (settings, conversations,
-assistants, WebView2 profile, and exports in `<folder>\exports`).
+assistants, models, WebView2 profile, and exports in `<folder>\exports`).
 
 ## Privacy
 
-- Everything runs locally. Your prompts, files and conversations never leave
-  your computer; they go only to the Ollama server on your machine.
-- The app's server listens on `127.0.0.1` only, so it is not reachable from
-  your network.
+- Chats with the built-in engine run locally. Your prompts, files and
+  conversations stay on your computer.
+- The app's server and its engine listen on `127.0.0.1` only, so they are not
+  reachable from your network.
 - **No telemetry, analytics, accounts or ads.**
-- The only internet traffic is what you ask for: downloading models (done by
-  Ollama from its registry) and the auto-update check against this
-  repository's GitHub Releases (on start and every 6 hours; can be turned off
-  in Settings).
+- Lemon only goes online for things you ask for:
+  - downloading the engine (from llama.cpp's GitHub releases) and models (from Hugging Face);
+  - the update check against this repository's GitHub Releases, on start and every
+    6 hours (can be turned off in Settings);
+  - web search, when you turn it on;
+  - the sites you open in online mode.
 
 ## Project structure
 
 See [CLAUDE.md](CLAUDE.md) for the architecture, the feature-folder layout
 (`src/server/routes/<feature>.rs`, `ui/features/<feature>/`) and conventions,
-and [docs/API.md](docs/API.md) for the backend ⇄ UI API contract.
+[docs/API.md](docs/API.md) for the backend ⇄ UI API contract, and
+[ROADMAP.md](ROADMAP.md) (Arabic, with an English summary) for the plan.
 
 ## Contributing
 
@@ -192,6 +225,6 @@ Free to use on your own devices; proprietary software, see [LICENSE](LICENSE). �
 The Lemon name and icon are trademarks of FastKiwi (Sarmad): see [TRADEMARKS.md](TRADEMARKS.md).
 
 Third-party components and their licenses are listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Ollama and AI models are not
-part of this project; each model has its own license, which you accept when
-you download it.
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). AI models are not part of this
+project: each model has its own licence, which Lemon shows before you download
+it and which you accept when you do.
