@@ -9,8 +9,8 @@ export default [
   {
     id: "settings",
     words: ["اعدادات", "الاعدادات", "اعداد", "خيارات", "تبويب", "settings", "options", "preferences", "tab"],
-    ar: "الإعدادات: زر [[settings]] أسفل الشريط الجانبي. تبويباتها: [[set_tab_general]] (اللغة، شكل الأرقام، الألوان)، [[set_tab_chat]] (تعليمات النظام، درجة الإبداع، ذاكرة ليمون)، [[set_tab_ai]] (النموذج الرئيسي، [[setup_title]]، المهام)، [[set_tab_tools]] (أدوات كيوي، التحكم بالملفات، البرمجة، التحكم بالشاشة)، [[set_tab_media]] (تحويل الكلام إلى نص، الصوت العربي، الرسم)، [[set_tab_privacy]] (البحث في الإنترنت، التحديثات، بياناتك)، [[set_tab_advanced]] (طول السياق، عنوان Ollama)، [[set_tab_about]]. التغييرات تُحفظ بزر [[save]].",
-    en: "Settings: the [[settings]] button at the bottom of the sidebar. Tabs: [[set_tab_general]] (language, digits, colours), [[set_tab_chat]] (system prompt, creativity, Lemon's memory), [[set_tab_ai]] (main model, [[setup_title]], tasks), [[set_tab_tools]] (Kiwi tools, file control, coding, screen control), [[set_tab_media]] (speech to text, Arabic voice, drawing), [[set_tab_privacy]] (web search, updates, your data), [[set_tab_advanced]] (context length, Ollama address), [[set_tab_about]]. Changes are kept with [[save]].",
+    ar: "الإعدادات: زر [[settings]] أسفل الشريط الجانبي. تبويباتها: [[set_tab_general]] (اللغة، شكل الأرقام، الألوان)، [[set_tab_chat]] (تعليمات النظام، درجة الإبداع، ذاكرة ليمون)، [[set_tab_ai]] (النموذج الرئيسي، [[setup_title]]، المهام)، [[set_tab_tools]] (أدوات كيوي، التحكم بالملفات، البرمجة، التحكم بالشاشة)، [[set_tab_media]] (تحويل الكلام إلى نص، الرسم)، [[set_tab_privacy]] (البحث في الإنترنت، التحديثات، بياناتك)، [[set_tab_advanced]] (طول السياق، عنوان Ollama)، [[set_tab_about]]. التغييرات تُحفظ بزر [[save]].",
+    en: "Settings: the [[settings]] button at the bottom of the sidebar. Tabs: [[set_tab_general]] (language, digits, colours), [[set_tab_chat]] (system prompt, creativity, Lemon's memory), [[set_tab_ai]] (main model, [[setup_title]], tasks), [[set_tab_tools]] (Kiwi tools, file control, coding, screen control), [[set_tab_media]] (speech to text, drawing), [[set_tab_privacy]] (web search, updates, your data), [[set_tab_advanced]] (context length, Ollama address), [[set_tab_about]]. Changes are kept with [[save]].",
   },
   {
     id: "general",
@@ -39,8 +39,8 @@ export default [
   {
     id: "setup",
     words: ["تجهيز", "جهز", "كل شيء", "ينقص", "ناقص", "ما الذي ينقص", "تنزيل الكل", "مكونات", "setup", "everything", "missing", "components", "download all"],
-    ar: "[[setup_title]]: صفحة تعرض كل قدرة (نموذج المحادثة المقترح لجهازك، قارئ الصور، تحويل الكلام إلى نص، الصوت العربي، الرسم، البحث الذكي، قراءة النص من الصور) وحالتها وحجمها، مع زر [[setup_all]] الذي ينزّل الناقص المناسب لجهازك في الخلفية. تفتح من قائمة النموذج ومن تبويب [[set_tab_ai]] في الإعدادات.",
-    en: "[[setup_title]]: a page listing each capability (the recommended chat model for this PC, image reader, speech to text, Arabic voice, drawing, smart search, reading text from images) with its status and size, and [[setup_all]] to download what is missing and suits this PC, in the background. Open it from the model menu or the [[set_tab_ai]] tab in Settings.",
+    ar: "[[setup_title]]: صفحة تعرض كل قدرة (نموذج المحادثة المقترح لجهازك، قارئ الصور، تحويل الكلام إلى نص، الرسم، البحث الذكي، قراءة النص من الصور) وحالتها وحجمها، مع زر [[setup_all]] الذي ينزّل الناقص المناسب لجهازك في الخلفية. تفتح من قائمة النموذج ومن تبويب [[set_tab_ai]] في الإعدادات.",
+    en: "[[setup_title]]: a page listing each capability (the recommended chat model for this PC, image reader, speech to text, drawing, smart search, reading text from images) with its status and size, and [[setup_all]] to download what is missing and suits this PC, in the background. Open it from the model menu or the [[set_tab_ai]] tab in Settings.",
   },
   {
     id: "images",
@@ -99,8 +99,8 @@ export default [
   {
     id: "voice",
     words: ["صوت", "الصوت", "كلام", "تكلم", "اتكلم", "املاء", "ميكروفون", "مايك", "محادثه صوتيه", "اقرا", "بصوت", "voice", "speech", "talk", "dictation", "microphone", "mic", "read aloud", "whisper", "f9"],
-    ar: "الصوت (تبويب [[set_tab_media]]): زر الميكروفون في مربع الكتابة للإملاء، وفي أي حقل نص Ctrl+Shift+Space أو F9؛ و[[voice_mode]] تتكلم ويردّ ليمون بصوته. [[voice_setModel]] «تلقائي حسب جهازك» افتراضيًا؛ يحتاج نموذج الكلام تنزيلًا مرة واحدة. [[voice_speak]] تحت كل رد يقرأ العربية بالصوت العربي (يُنزَّل مرة واحدة). [[voice_setAutoSend]] مطفأ افتراضيًا.",
-    en: "Voice ([[set_tab_media]] tab): the microphone button in the message box dictates; in any text field Ctrl+Shift+Space or F9; [[voice_mode]]: you talk and Lemon answers aloud. [[voice_setModel]] is \"auto for this PC\" by default; the speech model is downloaded once. [[voice_speak]] under every reply reads Arabic with the Arabic voice (downloaded once). [[voice_setAutoSend]] is off by default.",
+    ar: "الصوت (تبويب [[set_tab_media]]): زر الميكروفون في مربع الكتابة للإملاء، وفي أي حقل نص Ctrl+Shift+Space أو F9؛ و[[voice_mode]] تتكلم ويردّ ليمون بصوته. [[voice_setModel]] «تلقائي حسب جهازك» افتراضيًا؛ يحتاج نموذج الكلام تنزيلًا مرة واحدة. [[voice_speak]] تحت كل رد يقرأ بأصوات ويندوز المثبّتة؛ للعربية أضف صوتًا عربيًا من إعدادات ويندوز (الوقت واللغة ← الكلام) مرة واحدة. [[voice_setAutoSend]] مطفأ افتراضيًا.",
+    en: "Voice ([[set_tab_media]] tab): the microphone button in the message box dictates; in any text field Ctrl+Shift+Space or F9; [[voice_mode]]: you talk and Lemon answers aloud. [[voice_setModel]] is \"auto for this PC\" by default; the speech model is downloaded once. [[voice_speak]] under every reply reads with the Windows voices installed; for Arabic, add an Arabic voice once in Windows Settings (Time & language → Speech). [[voice_setAutoSend]] is off by default.",
   },
   {
     id: "assistants",

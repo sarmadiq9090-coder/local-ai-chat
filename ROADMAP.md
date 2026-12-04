@@ -1,33 +1,41 @@
 # خارطة التحسينات — Lemon
 
-**الإصدار الحالي:** 2.3.0 (Rust + WebView2) · **القادم:** 3.0.0 (محرّك محلي مدمج + Microsoft Store)
-**الحالة: أُعيد فتح التطوير في 28 نوفمبر 2026** بموافقة المالك على خطة المجلس. لم تعد Lemon واجهة لـ Ollama فقط: الإصدار 3.0 يحمل محرّكه بنفسه ويعمل بلا إنترنت من أول تشغيل، ويبقى Ollama خيارًا لمن يريده.
-الخطة العامة لكل البرامج في [صفحة الحساب](https://github.com/sarmadiq9090-coder/sarmadiq9090-coder/blob/main/ROADMAP.md). تصدر Lemon في **قطار الاثنين** الساعة 09:00 بتوقيت بغداد (D-035، D-047)، وإصدار واحد في الأسبوع على الأكثر. ما لا يجهز يوم الاثنين ينتقل إلى الاثنين التالي، وتحديث المتجر يصدر في اليوم نفسه.
+**الإصدار الحالي:** 3.3.0 (29 نوفمبر 2026): محرّك llama.cpp مدمج، ويبقى Ollama خيارًا لمن يريده.
+**الحالة:** صدرت خطة 3.0 في الإصدارات من 3.0.0 إلى 3.3.0. ما بقي منها هو الإرسال إلى Microsoft Store. لم يُقرَّر بعد ما يدخل في الإصدار التالي.
+**الإصدارات:** أُلغي «قطار الاثنين» الأسبوعي (D-109، 1 ديسمبر 2026). يصدر ليمون حين يأمر المالك بذلك، ولكل إصدار موافقته الخاصة.
+الخطة العامة لكل البرامج في [صفحة الحساب](https://github.com/sarmadiq9090-coder/sarmadiq9090-coder/blob/main/ROADMAP.md). ما تغيّر في كل إصدار: [CHANGELOG.md](CHANGELOG.md).
 
-## الخطة الحالية: Lemon 3.0.0 (من 28 نوفمبر 2026)
+## خطة 3.0 (من 28 نوفمبر 2026)
 
-الإصدار 3.0.0 رقم رئيسي (SemVer major) لأن Ollama لم يعد مطلوبًا، وواجهة `/api/ollama/*` ستُزال، ونسخة المتجر بلا محدِّث ذاتي. الهدف: **نشر Lemon في Microsoft Store** (حزمة MSIX، والمتجر يوقّعها مجانًا)، مع بقاء النسخة المحمولة.
+الإصدار 3.0.0 رقم رئيسي (SemVer major) لأن Ollama لم يعد مطلوبًا، وأُزيلت واجهة `/api/ollama/*`، ونسخة المتجر بلا محدِّث ذاتي. الهدف: **نشر Lemon في Microsoft Store** (حزمة MSIX، والمتجر يوقّعها مجانًا)، مع بقاء برنامج التثبيت والنسخة المحمولة.
 
-### ما يدخل في 3.0
-- [ ] **WP1 المحرّك المدمج:** `llama-server` من llama.cpp (الإصدار المثبّت b12823، Vulkan، x64 وarm64) يعمل في الخلفية على `127.0.0.1` فقط بمفتاح عشوائي، ويُغلق مع Lemon، ويتفرّغ من الذاكرة بعد 10 دقائق خمول. Ollama يبقى خيارًا («استخدم Ollama الخاص بي»).
-- [ ] **WP2 مدير الموديلات:** قائمة موديلات مختارة ومثبّتة بالبصمة (Qwen3.5 وGemma 4)، تنزيل يُستأنف ويُتحقّق منه، واقتراح حسب الذاكرة.
-- [ ] **WP3 واجهة محايدة ومفتاح الوضع:** «على جهازي | على الإنترنت»، وشاشة أول تشغيل: الموديل المبدئي جاهز بلا إنترنت.
-- [ ] **WP4 المساعدون:** بحث هجين (BM25 + المتجهات) ومُطبِّع العربية من InstaFind.
-- [ ] **WP5 تقييم العربية** على كرت RTX 2070 المحلي لاختيار الموديل المبدئي والإعدادات لكل فئة أجهزة.
-- [ ] **WP6 «على الإنترنت»:** ChatGPT وClaude وDeepSeek وCopilot في تبويبات WebView2 منفصلة بلا حقن، وGemini يفتح في متصفحك، وزر «تسجيل الخروج ومسح البيانات».
-- [ ] **WP7 مساعد ويندوز بالعربية:** نحو 100 مقالة نكتبها بأنفسنا، مع أزرار `ms-settings:`.
-- [ ] **WP8 أدوات كيوي (تجريبي، مطفأة افتراضيًا):** بحث InstaFind، قراءة ملف بعد موافقتك، التفقيط، تذكير بملف `.ics`.
-- [ ] **WP9 حزمة المتجر:** ميزة `store`، وحزمة MSIX لـ x64 وarm64، وCI.
-- [ ] **WP10 سياسة المتجر 11.16:** زر «إبلاغ عن هذا الرد»، وتنبيه أن الردود من الذكاء الاصطناعي، وصفحة الخصوصية، والإشعارات القانونية.
-- [ ] **WP11 بوابات الإصدار** (صائد الأخطاء، أدوات التعذيب، مختبر بلا كود، الجودة، فحص المالك)، ثم **WP12 الإرسال إلى المتجر** في قطار الاثنين.
+### ما دخل في 3.0
+- [x] **WP1 المحرّك المدمج:** `llama-server` من llama.cpp (الإصدار المثبّت b12823، Vulkan، x64 وarm64) يعمل في الخلفية على `127.0.0.1` فقط بمفتاح عشوائي، ويُغلق مع Lemon، ويتفرّغ من الذاكرة بعد الخمول. Ollama يبقى خيارًا.
+- [x] **WP2 مدير الموديلات:** قائمة موديلات مختارة ومثبّتة بالبصمة (Qwen3.5 وQwen3.6 وGemma 4)، وتنزيل يُستأنف ويُتحقّق منه، واقتراح حسب الذاكرة وكرت الشاشة.
+- [x] **WP3 مفتاح الوضع:** «على جهازي | على الإنترنت»، وشاشة أول تشغيل. في نسخة المتجر يأتي الموديل المبدئي (Gemma 4 E2B) جاهزًا داخل الحزمة.
+- [x] **WP4 المساعدون:** بحث هجين (BM25 + المتجهات) ومُطبِّع العربية من InstaFind.
+- [x] **WP5 تقييم العربية** على كرت RTX 2070 المحلي لاختيار الموديل المبدئي والإعدادات لكل فئة أجهزة.
+- [x] **WP6 «على الإنترنت»:** ChatGPT وClaude وDeepSeek وCopilot في تبويبات WebView2 منفصلة بلا حقن، وGemini يفتح في متصفحك، وزر لمسح بيانات كل موقع.
+- [x] **WP7 مساعد ويندوز بالعربية:** نحو 120 مقالة كتبناها بأنفسنا، مع أزرار `ms-settings:`.
+- [x] **WP8 أدوات كيوي:** بحث InstaFind، وقراءة ملف بعد موافقتك، والتفقيط، وتذكير بملف `.ics`. توسّعت في 3.1 (انظر أدناه).
+- [x] **WP9 حزمة المتجر:** ميزة `store`، وحزمة MSIX لـ x64 وarm64، وCI (`store.yml`).
+- [x] **WP10 سياسة المتجر 11.16:** زر «إبلاغ» تحت كل رد، وتنبيه أن الردود من الذكاء الاصطناعي، وقسم «حول» للخصوصية، والإشعارات القانونية.
+- [ ] **WP11 بوابات الإصدار** (صائد الأخطاء، أدوات التعذيب، مختبر بلا كود، الجودة، فحص المالك): نتيجتها غير مسجّلة في هذا الملف.
+- [ ] **WP12 الإرسال إلى المتجر:** لم يُرسل ليمون إلى المتجر بعد. ينتظر الخطوة 1 من خطوات المالك أدناه (قيم `packaging/msix/identity.json` ما زالت فارغة).
 
-### على المالك (3 خطوات فقط)
-1. حجز الاسم في Partner Center ولصق قيم Product identity (قبل WP12، لا قبل البرمجة).
+### ما أُضيف بعد 3.0
+- **3.1.0:** «دفتر ليمون» للمحادثات الطويلة؛ أدوات كيوي أوسع (الملفات، PowerShell، Word وPDF، تشغيل الكود، التحكم بالشاشة، الذاكرة، البحث في الإنترنت عبر واجهات رسمية مجانية، مهام في الخلفية)، وكلها ببطاقة موافقة؛ الإملاء والقراءة بصوت عالٍ؛ وضع «ارسم»؛ تنزيلات في الخلفية؛ 7 ألوان.
+- **3.2.0:** Qwen3.6 35B-A3B للأجهزة القوية؛ Qwen3-ASR للإملاء؛ «اقرأ النص من صورة بدقة» (Nuqta).
+- **3.3.0:** «تجهيز ليمون»؛ ليمون يعرف نفسه؛ إعدادات في تبويبات؛ برنامج التثبيت `Lemon-Setup-x64.exe`.
+
+### على المالك
+1. حجز الاسم في Partner Center ولصق قيم Product identity (قبل WP12).
 2. عند الإرسال: سحب الحزمة والصور إلى Partner Center.
 3. الفحص الأخير على جهازه.
+4. مفاتيح توقيع التحديثات (minisign) كما في [RELEASING.md](RELEASING.md). إلى أن تُضاف، تصدر الإصدارات بلا ملف `.minisig`، ويتحقق البرنامج من sha256 فقط.
 
-### لاحقًا (خارج 3.0)
-التدريب الدقيق (LoRA) إن أظهر التقييم فجوة، وفك الترميز التخميني، وحفظ الذاكرة المؤقتة على القرص، وOCR، والإدخال الصوتي. لا شهادات مدفوعة ولا خدمات مدفوعة.
+### أفكار للمستقبل (لم يُقرَّر شيء منها)
+التدريب الدقيق (LoRA) إن أظهر التقييم فجوة، وفك الترميز التخميني إن حسّن السرعة 15% على الأقل، وحفظ الذاكرة المؤقتة على القرص. لا شهادات مدفوعة ولا خدمات مدفوعة.
 
 ### ما زال قائمًا من الخطة السابقة
 - [ ] winget: لا نلمس طلب 2.2.0 المقبول، ونؤتمت التحديثات (wingetcreate) بعد دمجه.
@@ -36,24 +44,24 @@
 ### قائمة فحص الإصدار والتراجع
 الخطوات الكاملة في [RELEASING.md](RELEASING.md). هنا ملخّصها، وخطة التراجع غير الموجودة هناك:
 1. **CI ناجح** على `main`.
-2. **رقم الإصدار وCHANGELOG يوم الاثنين فقط:** `version` في `Cargo.toml` و`CHANGELOG.md`.
-3. **التشغيل التجريبي:** **Actions ← Release ← Run workflow**. يبني البرنامج ويوقّعه بمفتاح مؤقت، ولا ينشر شيئًا.
-4. **قائمة الملفات:** بالضبط `local-ai-chat.exe` و`local-ai-chat.exe.sha256` و`local-ai-chat.exe.minisig`، والإصدار «Latest» وليس مسودة.
+2. **رقم الإصدار وCHANGELOG في طلب الإصدار فقط:** `version` في `Cargo.toml` وقسم `## [x.y.z]` في `CHANGELOG.md`، ويُدمج حين يأمر المالك.
+3. **التشغيل التجريبي:** **Actions ← Release ← Run workflow**. يبني البرنامج ولا ينشر شيئًا.
+4. **قائمة الملفات:** `local-ai-chat.exe` و`local-ai-chat.exe.sha256` و`Lemon-Setup-x64.exe`، ومعها ملفات `.minisig` بعد إضافة المفاتيح. والإصدار «Latest» وليس مسودة.
 5. **نسخة محدَّثة واحدة:** على جهاز فيه الإصدار السابق: **الإعدادات ← التحديثات ← التحقق من التحديثات ← تحديث الآن**، ثم تأكّد من الرقم الجديد.
 
 **التراجع عن إصدار سيئ:**
 1. حوّل الإصدار السيئ إلى **مسودة**: `gh release edit vX.Y.Z --draft=true -R sarmadiq9090-coder/local-ai-chat`. بعدها لا يراه المحدِّث. إن رفض GitHub ذلك (مثلًا لإصدار غير قابل للتعديل)، فاجعله إصدارًا تجريبيًا (pre-release).
-2. أصلح المشكلة، وأصدر **x.y.z+1** (مثلًا 3.0.1). لا تُعِد استخدام الرقم، ولا تحذف الوسم.
+2. أصلح المشكلة، وأصدر **x.y.z+1** (مثلًا 3.3.1). لا تُعِد استخدام الرقم، ولا تحذف الوسم.
 3. المحدِّث لا ينزل إلى إصدار أقدم أبدًا. من ثبّت الإصدار السيئ يبقى عليه حتى يصدر x.y.z+1.
 
 ### English summary
-**Status: re-opened on 2026-11-28** (owner-approved council plan, `fastkiwi-ai-brain/projects/lemon/council/2026-11-28-lemon-upgrade-plan.md`). Lemon releases on the **Monday train** (09:00 Baghdad, D-035/D-047), at most once a week; a release that isn't ready rolls to the next Monday, and its Store update ships the same day.
-- **Next: 3.0.0**, a SemVer major: Ollama is no longer required, `/api/ollama/*` goes away, and the Store build has no self-updater.
-- **Target: Microsoft Store** (MSIX, Store-signed for free), plus the portable build.
-- **Scope:** bundled llama.cpp `llama-server` b12823 Vulkan sidecar with Ollama as an option (WP1); pinned model catalog and verified, resumable downloads (WP2); neutral API, «على جهازي | على الإنترنت» mode switch and an offline first run with a bundled starter model (WP3); hybrid BM25 + vector retrieval with InstaFind's Arabic normaliser (WP4); Arabic model evaluation on the local RTX 2070 (WP5); online mode with plain WebView2 tabs, Gemini and Google sign-in in the system browser (WP6); a self-written Arabic Windows knowledge pack (WP7); experimental Kiwi tools, off by default (WP8); the `store` feature and MSIX packaging (WP9); policy 11.16 report button, AI disclosure, privacy and notices (WP10); release gates (WP11) and Store submission (WP12).
-- **Owner steps:** reserve the name in Partner Center and paste the Product identity; drag the package and screenshots in at submission; the final owner check.
-- **Later:** LoRA fine-tune only if the evaluation shows a gap; speculative decoding; cache persistence; OCR; voice. Nothing paid.
-- **Release checklist:** CI green; version bump and CHANGELOG on Monday only; dry run (**Actions → Release → Run workflow**); assets exactly `local-ai-chat.exe`, `.sha256`, `.minisig`; one updated install. Details are in [RELEASING.md](RELEASING.md).
+**Current version: 3.3.0** (2026-11-29), with a built-in llama.cpp engine; Ollama remains an option. The 3.0 plan (owner-approved council plan, `fastkiwi-ai-brain/projects/lemon/council/2026-11-28-lemon-upgrade-plan.md`) shipped across 3.0.0–3.3.0, except the Store submission. What goes into the next release is not decided yet. The weekly "Monday train" is cancelled (D-109, 2026-12-01): Lemon releases when the owner orders it, each release with its own approval.
+- **Shipped in 3.0:** bundled `llama-server` b12823 Vulkan sidecar with Ollama as an option (WP1); pinned model catalog with verified, resumable downloads (WP2); «على جهازي | على الإنترنت» mode switch and first run, with the starter model inside the Store package (WP3); hybrid BM25 + vector retrieval with InstaFind's Arabic normaliser (WP4); Arabic model evaluation (WP5); online mode tabs (WP6); the Arabic Windows Helper (WP7); Kiwi tools (WP8); the `store` feature, MSIX packaging and `store.yml` (WP9); the report button, AI disclosure, privacy and notices (WP10). `/api/ollama/*` was removed.
+- **Status not recorded here:** the release gates (WP11). **Not done:** the Store submission (WP12). The package identity in `packaging/msix/identity.json` is still TODO.
+- **Added since:** 3.1.0: Lemon's notebook, wider Kiwi tools behind approval cards, dictation and read-aloud, draw mode, background downloads, 7 themes. 3.2.0: Qwen3.6 35B-A3B, Qwen3-ASR, Nuqta OCR. 3.3.0: "Set up Lemon", self-knowledge, settings tabs, the `Lemon-Setup-x64.exe` installer.
+- **Owner steps:** reserve the name in Partner Center and paste the Product identity; drag the package and screenshots in at submission; the final owner check; the minisign update-signing keys (until then releases ship without `.minisig` and the app checks sha256 only).
+- **Ideas, not decided:** LoRA fine-tune only if the evaluation shows a gap; speculative decoding only with at least 15% speed gain; cache persistence. Nothing paid.
+- **Release checklist:** CI green; the version bump and CHANGELOG only in the release PR, merged when the owner orders it; dry run (**Actions → Release → Run workflow**); assets `local-ai-chat.exe`, `.sha256`, `Lemon-Setup-x64.exe`, plus `.minisig` files once the keys exist; one updated install. Details are in [RELEASING.md](RELEASING.md).
 - **Rollback:** turn the bad release back into a draft (`gh release edit vX.Y.Z --draft=true`), or mark it pre-release if GitHub refuses. Then ship x.y.z+1. Updaters never downgrade.
 
 ---
