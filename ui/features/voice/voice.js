@@ -1,8 +1,9 @@
 // voice.js — voice chat, fully local:
 //  • read aloud: a speaker button on every assistant reply; each paragraph gets an Arabic
-//    or English voice by its script. Arabic: Lemon's own local voice (POST
-//    /api/app/voice/speak, MMS Arabic with ONNX Runtime, a few sentences at a time, the
-//    next ones fetched while these play), else a Windows Arabic voice; English: a Windows
+//    or English voice by its script. Arabic: a Windows Arabic voice, or Lemon's own local
+//    voice where a copy is already downloaded (POST /api/app/voice/speak, MMS Arabic with
+//    ONNX Runtime, a few sentences at a time, the next ones fetched while these play; the
+//    MMS voice is withdrawn and no longer offered, so /voice/status has `tts` only then); English: a Windows
 //    voice (Web Speech `speechSynthesis`, local voices only, never online ones);
 //  • speech-to-text: the mic button records (getUserMedia + AudioWorklet at 16 kHz) and
 //    stops on silence (RMS). While the user talks, the utterance is cut at short pauses

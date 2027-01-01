@@ -56,8 +56,8 @@ Statically linked into `local-ai-chat.exe`.
 | pdf-extract | 0.12.1 | MIT |
 | reqwest | 0.13.5 | MIT OR Apache-2.0 |
 | rust-embed | 8.13.0 | MIT |
-| serde | 1.0.229 | MIT OR Apache-2.0 |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 |
+| serde | 1.0.230 | MIT OR Apache-2.0 |
+| serde_json | 1.0.158 | MIT OR Apache-2.0 |
 | sha2 | 0.11.1 | MIT OR Apache-2.0 |
 | tafqit | 0.1.0 | Proprietary (FastKiwi own code, vendored) |
 | tao | 0.37.2 | Apache-2.0 |

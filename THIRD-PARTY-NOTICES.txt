@@ -148,7 +148,7 @@ Rust crates (227):
   parking_lot_core 0.9.12 - MIT OR Apache-2.0
   pdf-extract 0.12.1 - MIT
   percent-encoding 2.3.2 - MIT OR Apache-2.0
-  pin-project-lite 0.2.17 - Apache-2.0 OR MIT
+  pin-project-lite 0.2.19 - Apache-2.0 OR MIT
   pom 1.1.0 - MIT
   postscript 0.14.1 - Apache-2.0/MIT
   potential_utf 0.1.6 - Unicode-3.0
@@ -177,10 +177,10 @@ Rust crates (227):
   ryu 1.0.23 - Apache-2.0 OR BSL-1.0
   same-file 1.0.6 - Unlicense/MIT
   scopeguard 1.2.0 - MIT OR Apache-2.0
-  serde 1.0.229 - MIT OR Apache-2.0
-  serde_core 1.0.229 - MIT OR Apache-2.0
-  serde_derive 1.0.229 - MIT OR Apache-2.0
-  serde_json 1.0.154 - MIT OR Apache-2.0
+  serde 1.0.230 - MIT OR Apache-2.0
+  serde_core 1.0.230 - MIT OR Apache-2.0
+  serde_derive 1.0.230 - MIT OR Apache-2.0
+  serde_json 1.0.158 - MIT OR Apache-2.0
   serde_path_to_error 0.1.20 - MIT OR Apache-2.0
   serde_urlencoded 0.7.1 - MIT/Apache-2.0
   sha2 0.10.9 - MIT OR Apache-2.0
@@ -1026,7 +1026,7 @@ LICENSE-APACHE: text [5] below
 LICENSE-MIT: text [69] below
 
 ==============================================================================
-pin-project-lite 0.2.17
+pin-project-lite 0.2.19
 Licence: Apache-2.0 OR MIT
 Source: https://github.com/taiki-e/pin-project-lite
 LICENSE-APACHE: text [7] below
@@ -1229,28 +1229,28 @@ LICENSE-APACHE: text [5] below
 LICENSE-MIT: text [129] below
 
 ==============================================================================
-serde 1.0.229
+serde 1.0.230
 Licence: MIT OR Apache-2.0
 Source: https://github.com/serde-rs/serde
 LICENSE-APACHE: text [7] below
 LICENSE-MIT: text [4] below
 
 ==============================================================================
-serde_core 1.0.229
+serde_core 1.0.230
 Licence: MIT OR Apache-2.0
 Source: https://github.com/serde-rs/serde
 LICENSE-APACHE: text [7] below
 LICENSE-MIT: text [4] below
 
 ==============================================================================
-serde_derive 1.0.229
+serde_derive 1.0.230
 Licence: MIT OR Apache-2.0
 Source: https://github.com/serde-rs/serde
 LICENSE-APACHE: text [7] below
 LICENSE-MIT: text [4] below
 
 ==============================================================================
-serde_json 1.0.154
+serde_json 1.0.158
 Licence: MIT OR Apache-2.0
 Source: https://github.com/serde-rs/json
 LICENSE-APACHE: text [7] below
@@ -1846,7 +1846,7 @@ SHA-256 checked; the licence of each is its author's, not Lemon's):
     BGE-M3 (BAAI) has no LICENSE file: its model card declares MIT, and the text is the MIT text
     of the authors' FlagEmbedding repository (vendor/licenses/SOURCE).
 
-Other catalog models (Qwen3.5 0.8B, Qwen3.5 2B, Qwen3.5 4B, Qwen3.5 9B, Gemma 4 E4B, Gemma 4 26B-A4B, Qwen3.6 35B-A3B, Qwen3-ASR 1.7B, Whisper large-v3 turbo, Whisper medium, Whisper small, Nuqta Arabic OCR 4B, Arabic voice (MMS), Z-Image-Turbo, Qwen3-4B-Instruct-2507, FLUX.1 VAE, SD-Turbo) are not part of the package: the user downloads
+Other catalog models (Qwen3.5 0.8B, Qwen3.5 2B, Qwen3.5 4B, Qwen3.5 9B, Gemma 4 E4B, Gemma 4 26B-A4B, Qwen3.6 35B-A3B, Qwen3-ASR 1.7B, Whisper large-v3 turbo, Whisper medium, Whisper small, Nuqta Arabic OCR 4B, Z-Image-Turbo, Qwen3-4B-Instruct-2507, FLUX.1 VAE, SD-Turbo) are not part of the package: the user downloads
 them from Hugging Face on request, and the Models screen shows each one's licence and link.
 Qwen3.5 is by the Qwen team and Gemma 4 by Google; the catalog lists both as Apache-2.0.
 

@@ -6,8 +6,12 @@
 //!   `engine/TTS_PIN.toml`, fetched at BUILD time by `tools/fetch_tts.py`), loaded
 //!   by full path on the first use; never downloaded at run time. Debug builds may
 //!   point elsewhere with `LEMON_TTS_DIR` and at another model with `LEMON_TTS_MODEL`.
-//! - The voice is the catalog's [`Kind::Tts`] entry [`MODEL_ID`], downloaded from
-//!   «الموديلات» like any other model. It reads plain Arabic letters (no diacritics,
+//! - The voice is [`VOICE`] ([`MODEL_ID`]), Meta's MMS Arabic voice, licensed
+//!   CC-BY-NC-4.0. Lemon 3.1-3.3 offered it in the catalog; it is withdrawn now
+//!   (non-commercial licence; council verdict 2026-11-28 "Windows voices first, MMS
+//!   no"), so it is no longer offered or downloaded and read-aloud uses the Windows
+//!   voices. A copy the user already downloaded keeps working while its engine is
+//!   there: `/voice/status` lists the voice only then. It reads plain Arabic letters (no diacritics,
 //!   no phonemizer); digits become Arabic words first (tafqit); everything else
 //!   (Latin letters, symbols) is skipped. English stays with the Windows voices.
 //! - The session stays loaded for [`IDLE`] after the last use (about 150 MB of RAM).
@@ -21,7 +25,7 @@ use ort::value::Tensor;
 use serde::Serialize;
 
 use crate::config::Paths;
-use crate::engine::catalog::{self, CatalogEntry, Kind};
+use crate::engine::catalog::{CatalogEntry, CatalogFile, Kind, Text};
 
 /// ONNX Runtime version in `engine/TTS_PIN.toml` (keep in step).
 pub const PINNED_ORT: &str = "1.28.2";
@@ -86,10 +90,38 @@ pub fn engine_dir() -> PathBuf {
     crate::engine::extras::dir(crate::engine::extras::Extra::Tts)
 }
 
+/// The withdrawn MMS voice (see the module docs): not in `catalog::CATALOG`, so it is never
+/// listed or downloaded; kept to find and check a copy that is already on disk. ONNX
+/// export by Xenova (Transformers.js) of facebook/mms-tts-ara, from the repo's `onnx/`.
+pub const VOICE: CatalogEntry = CatalogEntry {
+    id: MODEL_ID,
+    name: "Arabic voice (MMS)",
+    kind: Kind::Tts,
+    repo: "Xenova/mms-tts-ara",
+    revision: "e9dd80f91dcc6fb96b590806bb15421ec6d381c4",
+    model: CatalogFile {
+        file: "model.onnx",
+        size: 114_259_574,
+        sha256: "2013fb0953a5689568b2abc1c2596ec1711c938d5ddbeabc73e2a41fc8efa08e",
+    },
+    mmproj: None,
+    params: "36M",
+    moe: false,
+    thinking: false,
+    ctx: 0,
+    starter: false,
+    tools: false,
+    arabic: "ok",
+    licence: "CC-BY-NC-4.0",
+    licence_url: "https://creativecommons.org/licenses/by-nc/4.0/",
+    desc: Text {
+        ar: "صوت عربي لقراءة الردود بصوت عالٍ (يعمل على المعالج، بلا إنترنت). لا يصلح للمحادثة.",
+        en: "An Arabic voice that reads replies aloud (runs on the CPU, offline). Not for chat.",
+    },
+};
+
 pub fn entry() -> &'static CatalogEntry {
-    catalog::by_id(MODEL_ID)
-        .filter(|e| e.kind == Kind::Tts)
-        .expect("the read-aloud voice is in the catalog")
+    &VOICE
 }
 
 /// The downloaded voice (or the debug override).
@@ -520,5 +552,11 @@ mod tests {
             assert!(a.contains(&format!("ship = [\"{ORT_DLL}\"]")));
         }
         assert_eq!(entry().id, MODEL_ID);
+        // Withdrawn: never offered or downloaded again.
+        assert!(crate::engine::catalog::by_id(MODEL_ID).is_none());
+        assert_eq!(
+            VOICE.url(VOICE.model.file),
+            "https://huggingface.co/Xenova/mms-tts-ara/resolve/e9dd80f91dcc6fb96b590806bb15421ec6d381c4/onnx/model.onnx"
+        );
     }
 }
